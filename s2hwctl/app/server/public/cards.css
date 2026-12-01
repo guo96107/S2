@@ -1,0 +1,53 @@
+/* ============================================================
+   cards.css —— 同子类卡片容器（出现外来卡即生效，单卡同样出标签条）
+   与 1.4.22 清爽卡片风 UI 配套；无外来卡片时不产生视觉。
+   ============================================================ */
+.s2c-bar{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  margin:2px 0 10px;padding-bottom:9px;border-bottom:1px solid var(--line);
+}
+.s2c-tab{
+  appearance:none;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+  padding:6px 12px;border-radius:7px;
+  font:11.5px/1 var(--sans);letter-spacing:0;color:var(--txt-2);
+  border:1px solid var(--line);background:var(--panel-2);box-shadow:none;
+  transition:color .16s,border-color .16s,background .16s;user-select:none;
+}
+.s2c-tab:hover{color:var(--brand);border-color:var(--brand-2)}
+.s2c-tab i{width:7px;height:7px;border-radius:50%;border:1px solid var(--txt-3)}
+.s2c-tab.on{color:#fff;border-color:var(--brand);background:var(--brand);
+  box-shadow:0 3px 8px -5px rgba(37,99,235,.9)}
+.s2c-tab.on i{background:#fff;border-color:#fff}
+.s2c-tab.v4.on{background:var(--violet);border-color:var(--violet)}
+.s2c-tab.standby{opacity:.55;color:var(--txt-3)}
+.s2c-tab.standby:hover{opacity:1;color:var(--brand)}
+.s2c-tab.standby i{border-color:var(--txt-3)}
+.s2c-lk{
+  display:inline-flex;align-items:center;margin-left:7px;padding:1px 7px;border-radius:5px;
+  font:700 10px/1.6 var(--mono);letter-spacing:.04em;color:#0b6b3a;background:#3ddc84;border:0;
+  cursor:default;user-select:none;white-space:nowrap;
+}
+.s2c-tab.standby .s2c-lk{opacity:1}
+.s2c-menu{
+  position:fixed;z-index:9999;min-width:132px;padding:4px;border-radius:9px;
+  border:1px solid var(--line);background:var(--panel);box-shadow:0 14px 30px -10px rgba(16,24,40,.45);
+}
+.s2c-menu-t{padding:3px 7px 5px;font:9.5px/1.4 var(--mono);color:var(--txt-3);border-bottom:1px solid var(--line);margin-bottom:3px}
+.s2c-menu-i{
+  appearance:none;width:100%;text-align:left;cursor:pointer;padding:6px 8px;border:0;border-radius:6px;
+  background:transparent;font:11px/1.2 var(--mono);color:var(--txt-1);box-shadow:none;
+}
+.s2c-menu-i:hover:not(:disabled){background:var(--brand-soft);color:var(--brand)}
+.s2c-menu-i:disabled{color:var(--txt-3);cursor:default}
+.s2c-bar .s2c-note{margin-left:auto;font:9px/1 var(--mono);color:var(--txt-3)}
+.s2c-sel{
+  margin-left:10px;padding:4px 8px;border-radius:7px;font:11px/1.2 var(--mono);
+  color:var(--txt-1);background:var(--panel);border:1px solid var(--line);outline:none;cursor:pointer;
+}
+.s2c-sel:focus{border-color:var(--brand)}
+.s2c-pane{display:block}
+.s2c-pane[hidden]{display:none}
+.s2c-ext{display:block}
+.s2c-ext .s2c-ext-loading{font:11px/1.6 var(--mono);color:var(--txt-3);padding:12px 2px}
+.fp-radio{position:relative}
+.fp-radio.live::after{content:"";position:absolute;inset:-4px -8px;border:1px solid var(--ok);border-radius:7px;pointer-events:none}

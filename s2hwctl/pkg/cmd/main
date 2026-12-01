@@ -1,0 +1,363 @@
+#!/bin/bash
+# =============================================================
+# cmd/main —— S2 硬件控制台 启停 / 状态
+#
+# 端口优先级（飞牛官方推荐做法）：
+#   1) ${TRIM_PKGETC}/settings.conf 里的 PORT（安装向导 / 应用设置写入）
+#   2) $TRIM_SERVICE_PORT（系统注入，来自 manifest service_port，首次安装后固定）
+#   3) 内置默认 18899
+# TRIM_SERVICE_PORT 在改端口后不会重新注入，所以必须以 settings.conf 为准。
+#
+# 退出码：start/stop 成功 0、失败 1；status 运行中 0、未运行 3
+# =============================================================
+APP_NAME="${TRIM_APPNAME:-wocyber_S2}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APP_NAME}/etc}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
+# TRIM_APPDEST 在不同 fnOS 版本下指向不同目录：
+#   旧版  : /var/apps/<App>            → 真实文件在 <DEST>/target/server
+#   1.1.31+: /vol4/@appcenter/<App>     → 真实文件已在根，<DEST>/server
+# 必须双路径检测，禁止硬编码单一路径（否则新版会"无法启用"）。
+DEST="${TRIM_APPDEST:-/var/apps/${APP_NAME}}"
+SERVER_DIR=""
+if [ -d "${DEST}/server" ]; then
+    SERVER_DIR="${DEST}/server"
+elif [ -d "${DEST}/target/server" ]; then
+    SERVER_DIR="${DEST}/target/server"
+elif [ -d "/var/apps/${APP_NAME}/target/server" ]; then
+    SERVER_DIR="/var/apps/${APP_NAME}/target/server"
+elif [ -d "/var/apps/${APP_NAME}/server" ]; then
+    SERVER_DIR="/var/apps/${APP_NAME}/server"
+fi
+SETTINGS="${ETC_DIR}/settings.conf"
+APP_CMD="/var/apps/${APP_NAME}/cmd/main"
+LOG_OUT="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+mkdir -p "$VAR_DIR" "$ETC_DIR" 2>/dev/null
+# 0.0.7.5：app-center 调用时 PATH 可能很精简，systemctl / hwclock 找不到会让关机识别失效
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+
+# shellcheck disable=SC1090
+[ -f "$SETTINGS" ] && . "$SETTINGS"
+PORT="${PORT:-${TRIM_SERVICE_PORT:-18899}}"
+
+PID_FILE="$VAR_DIR/app.pid"
+LOG_FILE="$VAR_DIR/server.log"
+# 与 s2hw-daemon 约定的「交还硬件」标记：写它 → 停守护 → 守护退出前把灯 / 风扇交还系统
+HANDOFF_FLAG="/run/s2hw-handback"
+
+PY=""
+for p in python3 /usr/bin/python3 python; do
+    if command -v "$p" >/dev/null 2>&1; then PY="$(command -v "$p")"; break; fi
+done
+
+SCHED_SH="/usr/local/sbin/s2-power-schedule.sh"
+# 开关机声光特效（独立于应用的 systemd 单元，但生命周期是否跟随应用由「固定」标记决定）
+GLOW_SH="/usr/local/sbin/s2-led-glow.sh"
+GLOW_CONF="/etc/s2hwctl/glow-persist.conf"
+GLOW_MARK="/etc/s2hwctl/glow-installed"
+GLOW_SRC="${VAR_DIR}/scripts/20-开关机声光特效.sh"
+
+log_msg() { echo "$(date '+%F %T') - $1" >> "$LOG_FILE" 2>/dev/null; }
+
+# 0.0.3.2：take_over_ledset / ledset_exists 都要查 led-set.service，
+# 原写法各跑一次 systemctl list-unit-files（枚举全部单元，单次 0.3~1.5s）。
+# 0.0.6.8：连缓存后那唯一一次 systemctl D-Bus 往返也去掉，直接读 systemd 单元目录，
+# 输出仍是每行一个 <名称>.service/.timer，判定口径不变（与两个 callback 同口径）。
+_UNIT_LIST_INIT=""
+_UNIT_LIST=""
+_unit_list() {
+    if [ -n "$_UNIT_LIST_INIT" ]; then printf '%s\n' "$_UNIT_LIST"; return 0; fi
+    _UNIT_LIST="$(
+        for d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system \
+                 /run/systemd/system /usr/local/lib/systemd/system; do
+            [ -d "$d" ] || continue
+            for f in "$d"/*.service "$d"/*.timer; do
+                [ -e "$f" ] || continue
+                printf '%s\n' "${f##*/}"
+            done
+        done
+    )"
+    _UNIT_LIST_INIT=1
+    printf '%s\n' "$_UNIT_LIST"
+}
+[ -d /run/systemd/system ] && _unit_list >/dev/null 2>&1
+# 单元是否存在：只读内存缓存，零 fork，替代 _unit_list | grep。
+_unit_exists() {
+    case $'\n'"$_UNIT_LIST"$'\n' in
+        *$'\n'"$1"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+
+# 定时开关机也是「应用层」：停用应用就要把 timer / wake 单元停掉、RTC 闹钟清零，
+# 不能留着它在后台到点关机。单元文件与 /etc/s2-power-schedule.conf 保留，
+# 下次「启动」时由 s2-power-schedule.sh apply 按配置重新武装。
+#
+# 0.0.7.5：fnOS 关机时 system_shutdown.service 会调 app-center 的 stop-all
+# （is_power_off_stop=true），也就是关机也会走到本脚本的 stop。旧版这里不分场景
+# 一律清 RTC 闹钟，导致「定时关机后永远不会定时开机」。现在：
+#   · 识别到正在关机/重启 → 不清闹钟、不 disable wake 单元，反而顺手刷新一次闹钟；
+#   · 真·用户停用 → 照旧撤销，并写一枚「停用标记」（boot_id + uptime），
+#     供关机钩子 s2-power-wake.shutdown 判断：标记是本次开机、且在关机前 300 秒内
+#     写的，说明识别漏判、其实是关机流程里的 stop → 钩子在断电前仍会重新武装闹钟。
+DISARM_MARK="/etc/s2hwctl/power-disarm"
+WAKE_HELPER="/usr/local/sbin/s2-power-wake.sh"
+
+# 关机识别：三路信号任一命中即视为关机流程。原因写进 SHUTDOWN_WHY 方便日志排查。
+SHUTDOWN_WHY=""
+is_shutting_down() {
+    SHUTDOWN_WHY=""
+    [ -d /run/systemd/system ] || return 1
+    local st jobs
+    st="$(systemctl is-system-running 2>/dev/null)"
+    if [ "$st" = "stopping" ]; then SHUTDOWN_WHY="state=stopping"; return 0; fi
+    jobs="$(systemctl list-jobs --no-legend 2>/dev/null)"
+    if printf '%s\n' "$jobs" | grep -qE '(poweroff|reboot|halt|kexec|shutdown)\.target'; then
+        SHUTDOWN_WHY="job=$(printf '%s\n' "$jobs" | grep -oE '(poweroff|reboot|halt|kexec|shutdown)\.target' | head -n 1)"
+        return 0
+    fi
+    if [ -e /run/nologin ] || [ -e /run/systemd/shutdown/scheduled ]; then
+        SHUTDOWN_WHY="scheduled-shutdown"; return 0
+    fi
+    SHUTDOWN_WHY="state=${st:-unknown}"
+    return 1
+}
+
+disarm_schedule() {
+    if is_shutting_down; then
+        # 关机：闹钟必须留着。再写一次「下一次开机时间」，并在 NTP 已同步时校准 RTC。
+        if [ -x "$WAKE_HELPER" ]; then
+            "$WAKE_HELPER" --sync >/dev/null 2>&1 || true
+        fi
+        log_msg "system shutting down (${SHUTDOWN_WHY}); scheduled wake kept armed"
+        return 0
+    fi
+    mkdir -p "$(dirname "$DISARM_MARK")" 2>/dev/null
+    printf 'BOOT_ID=%s\nUPTIME=%s\n' \
+        "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" \
+        "$(cut -d. -f1 /proc/uptime 2>/dev/null)" > "$DISARM_MARK" 2>/dev/null || true
+    log_msg "app stop is not a shutdown (${SHUTDOWN_WHY})"
+    if [ -d /run/systemd/system ]; then
+        systemctl disable --now s2-power-shutdown.timer >/dev/null 2>&1 || true
+        systemctl disable --now s2-power-wake.service >/dev/null 2>&1 || true
+    fi
+    for p in /sys/class/rtc/rtc*/wakealarm; do
+        if [ -w "$p" ]; then echo 0 > "$p" 2>/dev/null || true; fi
+    done
+    log_msg "scheduled power-off/wake disarmed"
+}
+
+arm_schedule() {
+    [ -x "$SCHED_SH" ] || return 0
+    rm -f "$DISARM_MARK" 2>/dev/null
+    "$SCHED_SH" apply >/dev/null 2>&1 && log_msg "scheduled power-off/wake armed from conf"
+}
+
+glow_persist() {
+    # 1（缺省）= 固定：卸载 / 停用都不动它；0 = 跟随应用：停用即撤、卸载即删
+    v=1
+    [ -f "$GLOW_CONF" ] && v="$(sed -n 's/^GLOW_PERSIST=//p' "$GLOW_CONF" 2>/dev/null | tail -1)"
+    case "$v" in
+        0|off|false|False|OFF|FALSE) echo 0 ;;
+        *) echo 1 ;;
+    esac
+}
+
+arm_glow() {
+    if [ "$(glow_persist)" = "1" ]; then
+        # 固定：只补一次 enable（脚本不在时 enable 会失败，忽略）
+        [ -x "$GLOW_SH" ] && systemctl enable s2-boot-glow.service s2-shutdown-glow.service >/dev/null 2>&1
+        return 0
+    fi
+    # 跟随应用：装过才装回（停用撤掉、启用恢复）；没装过就别自作主张
+    [ -f "$GLOW_MARK" ] || return 0
+    if [ -x "$GLOW_SH" ] && [ -f /etc/systemd/system/s2-boot-glow.service ]; then
+        return 0
+    fi
+    if [ -f "$GLOW_SRC" ]; then
+        if sh "$GLOW_SRC" install >>"$LOG_FILE" 2>&1; then
+            log_msg "glow reinstalled from app scripts (persist=0)"
+        else
+            log_msg "glow reinstall failed (persist=0)"
+        fi
+    else
+        log_msg "glow not reinstalled: $GLOW_SRC missing"
+    fi
+    return 0
+}
+
+disarm_glow() {
+    # 固定：一个字都不动
+    [ "$(glow_persist)" = "1" ] && { log_msg "glow kept (persist=1)"; return 0; }
+    # 真关机流程里不要删文件：systemd 正在 stopping 时只让 unit 自己收尾
+    [ "$(systemctl is-system-running 2>/dev/null)" = "stopping" ] && { log_msg "system stopping; glow left alone"; return 0; }
+    [ -x "$GLOW_SH" ] || { log_msg "glow absent, nothing to disarm"; return 0; }
+    sh "$GLOW_SH" --revert >>"$LOG_FILE" 2>&1 || true
+    log_msg "glow stopped and removed (persist=0)"
+    return 0
+}
+
+port_busy() {
+    [ -z "$PY" ] && return 1
+    "$PY" - "$PORT" <<'EOF' 2>/dev/null && return 0 || return 1
+import socket,sys
+s=socket.socket()
+s.settimeout(0.5)
+rc=s.connect_ex(('127.0.0.1',int(sys.argv[1])))
+s.close()
+sys.exit(0 if rc==0 else 1)
+EOF
+}
+
+alive() {
+    [ -f "$PID_FILE" ] || return 1
+    pid="$(head -n 1 "$PID_FILE" 2>/dev/null | tr -d '[:space:]')"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    return 0
+}
+
+take_over_ledset() {
+    # 与安装期同一口径：本应用启动就把原生 LED 值守收回，否则两套程序每拍都在
+    # 写同一批 LED（谁后写谁赢，灯会乱闪）。「系统默认」方案是例外——那时风扇
+    # 交给 pwm-fancontrol，但 LED 依然归本应用，所以只有 led-set 需要收回。
+    if _unit_exists 'led-set.service'; then
+        if systemctl is-active --quiet led-set 2>/dev/null; then
+            systemctl disable --now led-set >/dev/null 2>&1 || true
+            log_msg "led-set stopped (LED taken over by s2hw-daemon)"
+        fi
+    fi
+    return 0
+}
+
+start_process() {
+    # 硬件守护跟着应用一起起：应用中心「启动」后灯 / 风扇必须真的有人管
+    rm -f "$HANDOFF_FLAG" 2>/dev/null
+    if [ -d /run/systemd/system ]; then
+        take_over_ledset
+        systemctl start s2hw-daemon >/dev/null 2>&1 || true
+    fi
+    arm_schedule
+    arm_glow
+    if alive; then log_msg "already running"; return 0; fi
+    if [ -z "$PY" ]; then
+        echo "未找到 python3，无法启动 S2 硬件控制台。" > "$LOG_OUT"
+        return 1
+    fi
+    mkdir -p "$VAR_DIR/scripts" "$VAR_DIR/jobs" "$VAR_DIR/logs" 2>/dev/null
+    if [ -z "$SERVER_DIR" ] || [ ! -f "${SERVER_DIR}/server.py" ]; then
+        echo "未找到 server.py（TRIM_APPDEST=${TRIM_APPDEST:-未设置}，已尝试 ${DEST}/server 与 ${DEST}/target/server）" > "$LOG_OUT"
+        log_msg "server.py not found"
+        return 1
+    fi
+    log_msg "starting on port ${PORT}"
+    PORT="$PORT" \
+    ACCESS_TOKEN="${ACCESS_TOKEN:-}" \
+    S2_APP_CMD="$APP_CMD" S2_ETC_DIR="$ETC_DIR" S2_VAR_DIR="$VAR_DIR" \
+    S2_APP_DEST="$DEST" S2_PID_FILE="$PID_FILE" S2_APP_NAME="$APP_NAME" \
+    setsid nohup "$PY" "${SERVER_DIR}/server.py" >> "$LOG_FILE" 2>&1 &
+    disown 2>/dev/null
+    for _ in $(seq 1 20); do
+        sleep 0.5
+        alive && { log_msg "started"; return 0; }
+    done
+    echo "启动失败（端口 ${PORT} 可能被占用或 python 报错），详情见 ${LOG_FILE}" > "$LOG_OUT"
+    log_msg "start failed"
+    return 1
+}
+
+ledset_exists() {
+    _unit_exists 'led-set.service'
+}
+
+handover_mode() {
+    # 停用时盘位灯怎么交还：
+    #   ledset - 本机有原生 led-set.service，交回它（系统默认的实现）
+    #   steady - 没有 led-set，且用户在 led-override.conf 里写了 HANDOVER_SATA=steady，
+    #            则交成 trigger=none + 亮度 1 常亮（停用瞬间就亮，但不再"读写才闪"）
+    #   ata    - 默认：交回 ataN 触发器，保持 DTB 原生语义（读写才闪、空闲灭）
+    #            实机 [ata1] 就是这个状态；盘醒着/有读写时灯是亮的
+    if ledset_exists; then
+        echo ledset
+        return 0
+    fi
+    if grep -q '^HANDOVER_SATA=steady' /etc/s2hwctl/led-override.conf 2>/dev/null; then
+        echo steady
+        return 0
+    fi
+    echo ata
+}
+
+restore_ledset() {
+    mode="$(handover_mode)"
+    case "$mode" in
+        ledset)
+            systemctl enable --now led-set >/dev/null 2>&1 || true
+            if systemctl is-active --quiet led-set 2>/dev/null; then
+                log_msg "led-set restored (native LED default)"
+            else
+                log_msg "led-set enabled but not active"
+            fi
+            ;;
+        steady)
+            if [ -x /usr/local/bin/s2hw-daemon ]; then
+                /usr/local/bin/s2hw-daemon --handback --steady-sata >/dev/null 2>&1 || true
+                log_msg "sata LEDs handed back as steady green (HANDOVER_SATA=steady)"
+            fi
+            ;;
+        *)
+            log_msg "sata LEDs handed back to ata trigger (native; flash on IO, dark when idle)"
+            ;;
+    esac
+    return 0
+}
+
+stop_process() {
+    log_msg "stopping"
+    # 停止应用 = 放弃全部应用层：守护、定时开关机、内置服务器，一个都不能留在后台跑。
+    #   1) 写标记，守护收到 SIGTERM 后走 release_all（灯回 default-on/ataN、风扇回内核 thermal）；
+    #   2) 守护没跑 / 单元被屏蔽时，直接调一次性 --handback 兜底（幂等，可重复执行）；
+    #   3) 定时开关机：停 timer 与 wake 单元、RTC 闹钟清零（否则停用了还会到点关机）。
+    if [ -d /run/systemd/system ]; then
+        # 标记内容告诉守护这次要怎么写盘位灯：steady 才写常亮，其余按 ataN 原生交还
+        if [ "$(handover_mode)" = "steady" ]; then
+            echo steady > "$HANDOFF_FLAG" 2>/dev/null
+        else
+            : > "$HANDOFF_FLAG" 2>/dev/null
+        fi
+        systemctl stop s2hw-daemon >/dev/null 2>&1
+        if [ -x /usr/local/bin/s2hw-daemon ] \
+           && ! systemctl is-active --quiet s2hw-daemon 2>/dev/null; then
+            if [ "$(handover_mode)" = "steady" ]; then
+                /usr/local/bin/s2hw-daemon --handback --steady-sata >/dev/null 2>&1 || true
+            else
+                /usr/local/bin/s2hw-daemon --handback >/dev/null 2>&1 || true
+            fi
+        fi
+    elif [ -x /usr/local/bin/s2hw-daemon ]; then
+        /usr/local/bin/s2hw-daemon --handback >/dev/null 2>&1 || true
+    fi
+    rm -f "$HANDOFF_FLAG" 2>/dev/null
+    # 4) 灯交回系统后，把原生 led-set 拉起来，硬盘灯立刻回到「系统默认」而不是等 IO
+    restore_ledset
+    disarm_schedule
+    disarm_glow
+    if [ -f "$PID_FILE" ]; then
+        pid="$(head -n 1 "$PID_FILE" 2>/dev/null | tr -d '[:space:]')"
+        if [ -n "$pid" ]; then
+            kill -TERM "$pid" 2>/dev/null
+            local n=0
+            while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 1; n=$((n+1)); done
+            kill -KILL "$pid" 2>/dev/null
+        fi
+    fi
+    rm -f "$PID_FILE"
+    return 0
+}
+
+case "$1" in
+    start)  start_process; exit $? ;;
+    stop)   stop_process;  exit 0 ;;
+    status) if alive; then exit 0; else rm -f "$PID_FILE"; exit 3; fi ;;
+    *)      exit 1 ;;
+esac

@@ -1,0 +1,33 @@
+# ---- 构建产物 ----
+s2hwctl/pkg/app.tgz
+s2hwctl/.pack_state.json
+releases/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# ---- 测试产物 ----
+s2-uitest/profile-9333/
+s2-uitest/out-*/
+s2-uitest/*.png
+s2-uitest/*.log
+s2-uitest/.perp-*
+
+# ---- 本地产物与备份 ----
+s2hwctl/_mojibake_backup_*/
+*.fpk
+*.bak
+*.tmp
+
+# ---- 工具/编辑器 ----
+.workbuddy-ai/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

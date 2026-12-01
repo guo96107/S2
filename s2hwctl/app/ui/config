@@ -1,0 +1,13 @@
+{
+    ".url": {
+        "wocyber_S2.main": {
+            "title": "S2硬件控制",
+            "icon": "images/icon-{0}.png",
+            "type": "url",
+            "protocol": "http",
+            "port": "${wizard_port}",
+            "url": "/",
+            "allUsers": false
+        }
+    }
+}

@@ -1,0 +1,219 @@
+/* ============================================================
+   apple-design.css — v2.0「Apple 级仪器面板」视觉层
+   ------------------------------------------------------------
+   设计观点：精密 = 信息秩序，不是视觉强度。
+   借用 Apple 的长处——字体真实层级、带色调的中性色、极克制的层次深度、
+   药丸形控件、留白节奏——把它们收敛到一台硬件控制台该有的克制里。
+   明暗双主题同构；本文件最后加载，纯加性覆盖，不动任何 DOM / 功能 / 断言锚点。
+   ============================================================ */
+
+:root{
+  /* 字体：Apple 原生栈优先，Windows/Linux 优雅回退 */
+  --a-font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI",system-ui,sans-serif;
+  --a-font-num:ui-monospace,"SF Mono","SF Mono Rounded","Segoe UI Variable","Segoe UI",var(--a-font);
+  /* 浅色：带极淡冷调的中性色，非纯白纯灰 */
+  --a-bg:#f4f5f7;
+  --a-surface:#ffffff;
+  --a-surface-2:#f7f8fa;
+  --a-surface-3:#eceef2;
+  --a-text:#1c1d21;
+  --a-text-2:#656b75;
+  --a-text-3:#969ca6;
+  --a-line:rgba(28,32,40,.09);
+  --a-line-2:rgba(28,32,40,.16);
+  --a-accent:#0071e3;
+  --a-accent-hi:#0077ed;
+  --a-green:#12924f;
+  --a-orange:#c47d05;
+  --a-red:#cf2f35;
+  --a-purple:#7352cf;
+  --a-shadow-1:0 1px 2px rgba(16,24,40,.05);
+  --a-shadow-2:0 1px 2px rgba(16,24,40,.05),0 10px 28px -14px rgba(16,24,40,.16);
+  --a-shadow-hi:0 2px 4px rgba(16,24,40,.06),0 18px 42px -18px rgba(16,24,40,.22);
+  --a-r-card:16px;
+  --a-r-ctl:10px;
+  --a-ease:cubic-bezier(.2,.8,.2,1);
+}
+[data-theme="dark"]{
+  --a-bg:#0e1013;
+  --a-surface:#1a1d22;
+  --a-surface-2:#21252b;
+  --a-surface-3:#2a2f36;
+  --a-text:#f2f4f7;
+  --a-text-2:#a6adb8;
+  --a-text-3:#737c88;
+  --a-line:rgba(255,255,255,.09);
+  --a-line-2:rgba(255,255,255,.16);
+  --a-accent:#0a84ff;
+  --a-accent-hi:#3b9bff;
+  --a-green:#34c76a;
+  --a-orange:#f0a636;
+  --a-red:#f2555a;
+  --a-purple:#a78bfa;
+  --a-shadow-1:none;
+  --a-shadow-2:none;
+  --a-shadow-hi:none;
+}
+
+/* ---- 1. 全局字体与层级 ---- */
+html,body{font-family:var(--a-font)}
+body{font-size:13.5px;line-height:1.5;letter-spacing:.005em;color:var(--a-text)}
+h1,h2,h3{letter-spacing:-.01em}
+::selection{background:color-mix(in srgb,var(--a-accent) 20%,transparent);color:var(--a-text)}
+:focus-visible{outline:3px solid var(--a-accent);outline-offset:2px;border-radius:8px}
+.mono,.n,.num{font-family:var(--a-font-num);font-variant-numeric:tabular-nums}
+
+/* ---- 2. 顶栏：清晰的工具栏，去贴纸感 ---- */
+.topbar{background:var(--a-surface);border-bottom:1px solid var(--a-line);
+  box-shadow:0 1px 0 var(--a-line),0 8px 24px -20px rgba(16,24,40,.35)}
+.topbar-inner{height:60px;gap:12px}
+.brand{padding-right:16px;border-right:1px solid var(--a-line)}
+.brand-mark{border-radius:9px;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.topbar .pill{border:1px solid var(--a-line-2);border-radius:999px;padding:3px 10px;font-weight:600;
+  background:var(--a-surface-2)}
+.topbar .pill.ok{border-color:color-mix(in srgb,var(--a-green) 38%,transparent)}
+.topbar .pill.warn{border-color:color-mix(in srgb,var(--a-orange) 38%,transparent)}
+
+/* ---- 3. 摘要条 / 工具栏 ---- */
+.status-strip{background:var(--a-surface);border:1px solid var(--a-line);border-radius:12px;
+  box-shadow:var(--a-shadow-1);padding:11px 14px}
+.status-strip .ss-item{color:var(--a-text-2);font-weight:500}
+.status-strip .ss-sep{color:var(--a-text-3)}
+.toolbar-hint{color:var(--a-text-3);font-weight:500}
+.grid{gap:16px}
+
+/* ---- 4. 卡片：圆角 + 极克制阴影 + 呼吸感 ---- */
+.card{background:var(--a-surface);border:1px solid var(--a-line);border-radius:var(--a-r-card);
+  padding:18px 20px;box-shadow:var(--a-shadow-2)}
+.card-hd{padding-bottom:12px;min-height:46px;border-bottom:1px solid var(--a-line)}
+.card-hd h2{font-size:15px;font-weight:650;color:var(--a-text)}
+.card-hd .sub{font-size:12px;color:var(--a-text-2)}
+.zone-badge{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;
+  border:1px solid color-mix(in srgb,var(--zone) 38%,transparent)}
+.card-alert{border-radius:999px;box-shadow:0 0 0 3px color-mix(in srgb,var(--a-red) 15%,transparent)}
+.help{color:var(--a-text-3)}
+@media(hover:hover){.card:hover{box-shadow:var(--a-shadow-hi)}}
+
+/* ---- 5. Hero 仪表：更大数值、更细弧线、更轻刻度 ---- */
+.gbar{border-radius:var(--a-r-card);border:1px solid var(--a-line);box-shadow:var(--a-shadow-2);
+  padding:8px 0 10px;background:var(--a-surface)}
+.gauge{padding:16px 6px 18px}
+.gauge+.gauge{border-left:1px solid var(--a-line)}
+.gauge svg{max-width:200px}
+@media(min-width:1280px){.gauge svg{max-width:224px}}
+.gauge .trk{stroke-width:9;stroke:var(--a-surface-3)}
+.gauge .arc{stroke-width:9;stroke-linecap:round}
+.gauge .cut{stroke:var(--a-surface);stroke-width:1}
+.gauge .zw,.gauge .zc{stroke-width:2.2;opacity:.75}
+.gauge text{fill:var(--a-text-3);font-size:10px}
+.gauge .gv{font-size:32px;font-weight:650;letter-spacing:-.035em}
+.gauge .gv .gu{font-size:14px;font-weight:600;letter-spacing:0}
+.gauge .needle{fill:var(--a-green)}
+.gauge .hub{stroke-width:2.4}
+.gauge .lb{margin-top:-2px}
+.gauge .lb b{font-size:14px;font-weight:600;color:var(--a-text)}
+.gauge .lb small{font-size:11px;color:var(--a-text-2)}
+.gauge.warn .needle,.gauge.crit .needle{fill:currentColor}
+.gauge.warn .gv,.gauge.crit .gv{letter-spacing:-.035em}
+.gauge.na .gv{color:var(--a-text-3)}
+
+/* ---- 6. 分段控件：Apple 中性药丸，选中项浮起 ---- */
+.seg{background:var(--a-surface-3);border:1px solid var(--a-line);border-radius:9px;padding:2px;gap:2px}
+.seg button{border:0;border-right:0;border-radius:7px;padding:5px 12px;color:var(--a-text-2);font-weight:500;
+  transition:background .18s var(--a-ease),color .18s var(--a-ease),box-shadow .18s var(--a-ease)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--a-surface);color:var(--a-text);font-weight:650;
+  box-shadow:0 1px 3px rgba(16,24,40,.16)}
+[data-theme="dark"] .seg button[aria-pressed="true"]{background:var(--a-surface-3);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+@media(hover:hover){.seg button:hover:not([aria-pressed="true"]){color:var(--a-text);background:color-mix(in srgb,var(--a-surface) 60%,transparent)}}
+
+/* ---- 7. 按钮：主次分明，轻按反馈 ---- */
+.btn{border-radius:var(--a-r-ctl);border:1px solid var(--a-line-2);background:var(--a-surface);
+  color:var(--a-text);box-shadow:var(--a-shadow-1);font-weight:550;padding:8px 15px;
+  transition:transform .16s var(--a-ease),box-shadow .2s var(--a-ease),background .18s var(--a-ease)}
+.btn.sm{border-radius:8px}
+.btn.ghost{background:transparent;border-color:var(--a-line);box-shadow:none}
+@media(hover:hover){.btn:hover:not(:disabled){background:var(--a-surface-2);transform:translateY(-1px);box-shadow:0 3px 8px rgba(16,24,40,.12)}}
+.btn:active:not(:disabled){transform:translateY(0);box-shadow:none}
+.btn.primary{background:var(--a-accent);border-color:transparent;color:#fff;box-shadow:0 1px 3px color-mix(in srgb,var(--a-accent) 40%,transparent)}
+.btn.primary:hover:not(:disabled){background:var(--a-accent-hi)}
+.btn.danger{color:var(--a-red);border-color:color-mix(in srgb,var(--a-red) 35%,transparent)}
+
+/* ---- 8. 徽标 / 服务行 / 芯片 ---- */
+.chip{border-radius:999px;background:var(--a-surface-3);color:var(--a-text-2);font-weight:600;padding:3px 10px}
+.svc-row,.svc .row{border-radius:9px}
+.bulb{filter:saturate(1.05)}
+.zone-mark .card-hd h2{letter-spacing:-.015em}
+
+/* ---- 9. 趋势图：更轻的网格与标题 ---- */
+.chart .gridline{stroke:var(--a-line)}
+.chart .axis{fill:var(--a-text-3)}
+.chart-stats b{background:var(--a-surface-2);border:1px solid var(--a-line);border-radius:999px;
+  padding:2px 9px;font-weight:650;color:var(--a-text)}
+.legend{color:var(--a-text-2);font-weight:500}
+.legend i{border-radius:999px}
+
+/* ---- 10. 风扇卡：读数带更聚焦 ---- */
+/* v2.0 修正：v1.4.91 让 .fan-read 独占 flex:1，行高变高后全部留白堆到主读数上方形成空洞。
+   改为读数带回到自然高度、由 space-between 把余量均匀分到各段，主数字留在卡的上半部。 */
+#ov-fan .flip-front{justify-content:space-between}
+#ov-fan .fan-read{flex:0 0 auto;gap:14px}
+#ov-fan .big{letter-spacing:-.035em;font-weight:650}
+#ov-fan .bar{height:8px;border-radius:999px;background:var(--a-surface-3);overflow:hidden}
+#ov-fan .bar>.fill{border-radius:999px}
+.fan-row{padding:10px 0}
+.fan-row .a{color:var(--a-text-3)}
+
+/* ---- 11. 开关 / 滑块 / 输入 ---- */
+.switch input:focus-visible+.track{outline:3px solid var(--a-accent);outline-offset:2px}
+input[type=time],input[type=password],input[type=text],textarea{
+  border-radius:9px;border:1px solid var(--a-line-2);background:var(--a-surface-2);color:var(--a-text)}
+input::placeholder{color:var(--a-text-3)}
+input[type=range]{accent-color:var(--a-accent)}
+
+/* ---- 12. 日志 / 终端卡 ---- */
+.logbox{font-family:var(--a-font-num)}
+.term-tabs button[aria-pressed="true"]{font-weight:650}
+.tkill{border-radius:8px}
+
+/* ---- 13. Toast / 弹窗 ---- */
+.toast{border-radius:12px;box-shadow:var(--a-shadow-hi);backdrop-filter:saturate(1.4)}
+.modal-box{border-radius:var(--a-r-card);box-shadow:var(--a-shadow-hi);border:1px solid var(--a-line)}
+.cmdk-box{border-radius:var(--a-r-card);box-shadow:var(--a-shadow-hi);border:1px solid var(--a-line);overflow:hidden}
+.cmdk-list li{border-radius:9px}
+
+/* ---- 14. 窄屏：保留呼吸但收紧到可用密度 ---- */
+@media(max-width:620px){
+  .card{border-radius:14px;padding:15px 16px}
+  .grid{gap:12px}
+  .card-hd{min-height:42px;padding-bottom:10px}
+  .topbar-inner{height:54px}
+  .gauge .gv{font-size:28px}
+}
+
+/* ---- 15. v2.1 硬件控制：灯光(电源/硬盘)/蜂鸣/端口 一行各占 1/4 ---- */
+/* 60 列网格：span 15 = 1/4。这四张卡在 DOM 中相邻，强制同处 grid-row:3。 */
+@media(min-width:1101px){
+  .view[data-mode="ops"]>.grid>#card-plug,
+  .view[data-mode="ops"]>.grid>#card-disk,
+  .view[data-mode="ops"]>.grid>#card-buzzer,
+  .view[data-mode="ops"]>.grid>#card-port{
+    grid-column:span 15!important;grid-row:2!important
+  }
+  /* 定时开关机顺延到下一行，与系统信息/脚本等卡共同以 span 30 排布 */
+  .view[data-mode="ops"]>.grid>#sch-card{grid-row:3!important}
+}
+/* 窄屏ops：四卡两列，每列 1/2，避免 1/4 过窄 */
+@media(max-width:1100px){
+  .view[data-mode="ops"]>.grid>#card-plug,
+  .view[data-mode="ops"]>.grid>#card-disk,
+  .view[data-mode="ops"]>.grid>#card-buzzer,
+  .view[data-mode="ops"]>.grid>#card-port{grid-column:span 30!important}
+}
+/* 端口卡独立后不再需要继承系统信息卡里的顶部分隔线 */
+#card-port .port-block{border-top:0;margin-top:0;padding-top:0}
+
+/* 尊重减弱动效 */
+@media(prefers-reduced-motion:reduce){
+  .btn,.seg button,.card{transition:none!important;transform:none!important}
+}

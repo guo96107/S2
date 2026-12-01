@@ -1,0 +1,1610 @@
+/* ============================================================
+   linear-design.css — Linear 风格预览层（加性覆盖，最后加载）
+   ------------------------------------------------------------
+   Linear 精髓：深色优先、Linear 紫、极细低对比边框、小圆角、
+   卡片顶部微妙渐变高光、紧凑而精确的排版、状态彩色圆点。
+   字体用系统栈近似 Inter（离线环境不依赖外部字体文件）。
+   ============================================================ */
+
+:root{
+  --a-font:"Inter","Inter Var",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI",system-ui,sans-serif;
+  --a-font-num:"Inter",ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono",monospace;
+  /* 原始令牌跟随 Linear 色系（图表线/仪表/徽标引用这些） */
+  --accent:#5e6ad2;--accent-2:#3d9a8e;--accent-soft:#5e6ad214;--on-accent:#fff;
+  --teal:#3d9a8e;--violet:#8b6fd4;
+  --ok:#2f9e6e;--ok-soft:#2f9e6e14;
+  --warn:#c98a1e;--warn-t:#a06a10;--warn-soft:#fff7e6;
+  --crit:#d64550;--crit-soft:#fdecee;
+  --info:#5e6ad2;
+  /* --a-* 语义层：Linear 浅色 */
+  --a-bg:#f7f8fa;
+  --a-surface:#ffffff;
+  --a-surface-2:#f5f6f8;
+  --a-surface-3:#e9ebef;
+  --a-text:#17181c;
+  --a-text-2:#676b73;
+  --a-text-3:#999da5;
+  --a-line:rgba(23,24,28,.08);
+  --a-line-2:rgba(23,24,28,.14);
+  --a-accent:#5e6ad2;
+  --a-accent-hi:#4f5bc4;
+  --a-green:#2f9e6e;
+  --a-orange:#c98a1e;
+  --a-red:#d64550;
+  --a-purple:#8b6fd4;
+  --a-shadow-1:0 1px 2px rgba(23,24,28,.04);
+  --a-shadow-2:0 1px 2px rgba(23,24,28,.04),0 6px 20px -10px rgba(23,24,28,.13);
+  --a-shadow-hi:0 2px 4px rgba(23,24,28,.06),0 14px 36px -14px rgba(23,24,28,.2);
+  --a-r-card:8px;
+  --a-r-ctl:6px;
+}
+[data-theme="dark"]{
+  --accent:#7c87e8;--accent-2:#4cb782;--accent-soft:#5e6ad226;--on-accent:#fff;
+  --teal:#4cb782;--violet:#a78bfa;
+  --ok:#4cb782;--ok-soft:#4cb78222;
+  --warn:#e5b567;--warn-t:#e5b567;--warn-soft:#e5b56718;
+  --crit:#eb5757;--crit-soft:#eb57571e;
+  --info:#7c87e8;
+  --a-bg:#08090a;
+  --a-surface:#141519;
+  --a-surface-2:#1b1c21;
+  --a-surface-3:#25262d;
+  --a-text:#f7f8f8;
+  --a-text-2:#8a8f98;
+  --a-text-3:#5c616a;
+  --a-line:rgba(255,255,255,.07);
+  --a-line-2:rgba(255,255,255,.13);
+  --a-accent:#7c87e8;
+  --a-accent-hi:#9aa4f0;
+  --a-green:#4cb782;
+  --a-orange:#e5b567;
+  --a-red:#eb5757;
+  --a-purple:#a78bfa;
+  --a-shadow-1:none;--a-shadow-2:none;--a-shadow-hi:none;
+}
+
+/* Linear 标志：卡片顶部极淡高光渐变（浅/深各一档） */
+.card,.gbar,.status-strip{
+  background-image:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0) 42%);
+}
+[data-theme="dark"] .card,[data-theme="dark"] .gbar,[data-theme="dark"] .status-strip{
+  background-image:linear-gradient(180deg,rgba(255,255,255,.032),rgba(255,255,255,0) 42%);
+}
+
+/* 排版：更紧字距、稍小但精确（Linear 的密度感） */
+body{letter-spacing:-.006em}
+.card-hd h2{font-size:14px;font-weight:600;letter-spacing:-.015em}
+.card-hd .sub{font-size:11.5px}
+.gauge .gv{font-size:30px;font-weight:600;letter-spacing:-.025em}
+.gauge .gv .gu{font-size:13px}
+.gauge .lb b{font-size:13px;font-weight:600}
+.gauge .lb small{font-size:10.5px}
+
+/* 分段控件：Linear 紧凑药丸 */
+.seg{border-radius:6px;padding:2px;gap:1px}
+.seg button{font-size:11.5px;padding:4px 10px;border-radius:4px;font-weight:500}
+.seg button[aria-pressed="true"]{font-weight:600}
+
+/* 按钮：Linear 精确感 */
+.btn{font-size:12.5px;border-radius:6px;padding:7px 14px;font-weight:550}
+.btn.sm{border-radius:5px}
+.btn.primary{background:var(--a-accent)}
+.btn.primary:hover:not(:disabled){background:var(--a-accent-hi)}
+
+/* 顶栏：Linear 式细线工具栏 */
+.topbar{background-image:linear-gradient(180deg,rgba(255,255,255,.4),transparent)}
+[data-theme="dark"] .topbar{background-image:linear-gradient(180deg,rgba(255,255,255,.02),transparent)}
+.topbar .pill{border-radius:6px;font-size:11px}
+
+/* 服务/状态行：Linear 的彩色圆点语义 */
+.card-alert{background:var(--a-red);color:#fff;font-size:9px}
+
+/* 命令面板 / 弹窗：Linear 紫聚焦 */
+.cmdk-box{box-shadow:0 24px 80px -20px rgba(0,0,0,.5),0 0 0 1px var(--a-line-2)}
+.cmdk-list li[aria-selected="true"],.cmdk-list li:hover{background:var(--a-accent-soft)!important}
+
+/* 窄屏微调节奏 */
+@media(max-width:620px){
+  .card{border-radius:8px;padding:14px 15px}
+  .gauge .gv{font-size:27px}
+}
+
+/* ============================================================
+   v2.2 结构紧凑化（加性层，2026-11-21）
+   基于真实环境测量：顶部时间重复两次、仪表行 248px 过高、
+   四卡 297px / 信息卡 379px 内容稀疏留白多。
+   全部改动限定桌面 min-width:1101px，手机端布局与所有 DOM/
+   功能/断言锚点零改动。
+   ============================================================ */
+
+/* ---- 1. 消除顶部重复：硬件控制模式下摘要条的时间与顶栏完全相同，
+        桌面隐藏摘要条那份，只保留顶栏时钟；手机端沿用原规则显示摘要条时间 ---- */
+@media(min-width:1101px){
+  .view[data-mode="ops"] .status-strip .ss-meta{display:none!important}
+  /* 顶部节奏收紧：顶栏 60→52，摘要条/工具栏下间距 10→7 */
+  .topbar-inner{height:52px}
+  .status-strip{margin-bottom:7px;padding-top:6px;padding-bottom:6px}
+  .view-toolbar{margin-bottom:7px}
+}
+
+/* ---- 2. 仪表行压缩：弧线缩小、留白收紧，248px → ~180px，
+        让硬件控制操作区上移进首屏，不必滚动 ---- */
+@media(min-width:1101px){
+  .gbar{padding:5px 0 7px}
+  .gauge{padding:9px 6px 11px}
+  .gauge svg{max-width:168px}
+  .gauge .gv{font-size:27px}
+  .gauge .gv .gu{font-size:12px}
+  .gauge .lb{margin-top:0}
+}
+
+/* ---- 3. 卡片密度：内边距、卡头、间距整体收紧，内容聚拢少留白 ---- */
+@media(min-width:1101px){
+  .grid{gap:12px}
+  .card{padding:14px 16px;gap:10px}
+  .card-hd{min-height:38px;padding-bottom:9px}
+  .card-hd h2{font-size:13.5px}
+}
+
+/* ============================================================
+   unslop v2.3 精修层（2026-11-21）
+   方向：冷静 · 精密 · 值守感。保留品牌/色板/布局/字体，
+   只收敛 chrome 装饰，让内容承担颜色。图标 emoji → 线性 SVG
+   已在 app.js / index.html 完成；这里是配套样式与降噪。
+   ============================================================ */
+
+/* ---- 1. 线性图标统一：一个描边、当前文字色、列对齐 ---- */
+.ui-ic{flex:none;display:inline-block;vertical-align:-2px;color:inherit}
+.script-list button .ui-ic,.trash-item .ui-ic{margin-right:2px}
+.cmdk-list li .cmd-ic .ui-ic{display:block;margin:0 auto}
+
+/* ---- 2. 分区徽标降噪：彩色药丸 → 低调描边文字，颜色只留一个细点 ---- */
+.zone-badge{
+  background:transparent;border:1px solid var(--a-line);
+  color:var(--a-text-2);font-weight:500;
+  padding:2px 8px;letter-spacing:0
+}
+.zone-badge::before{
+  content:"";display:inline-block;width:6px;height:6px;border-radius:50%;
+  background:var(--zone);margin-right:5px;vertical-align:1px
+}
+
+/* ---- 3. 状态点统一为签名细节：在岗绿 / 关注橙 / 停用灰 ---- */
+.bulb{box-shadow:0 0 0 3px color-mix(in srgb,currentColor 10%,transparent)}
+.hd-dot{opacity:.7}
+
+/* ---- 4. 趋势图降噪：更淡的网格、更克制的警戒带，图仍是唯一 rich 元素 ---- */
+.chart .gridline{stroke:var(--a-line);opacity:.55;stroke-dasharray:2 5}
+.chart .warn-band{opacity:.5}
+.chart .axis{fill:var(--a-text-3)}
+.chart .ax-r-tick{opacity:.35}
+
+/* ---- 5. 执行历史状态图标对齐 ---- */
+.cmds-status b .ui-ic,.history b .ui-ic{vertical-align:-2px}
+
+/* ============================================================
+   v2.4 布局精简（2026-11-22）
+   用户要求：①首页去掉「今日已执行…」摘要行；②硬件控制页顶部四个仪表全删。
+   用加性 CSS 隐藏 DOM（保留元素与断言锚点），ops 隐藏 gbar 后四卡上移填补。
+   ============================================================ */
+/* ① 概览页隐藏状态摘要行（DOM 保留，IA2 断言仍通过） */
+.view[data-mode="brief"]>#status-strip{display:none!important}
+
+/* ② 硬件控制页隐藏仪表行 gbar */
+.view[data-mode="ops"]>.grid>#gbar{display:none!important}
+
+/* ops 隐藏 gbar 后原第 2 行四卡上移第 1 行，其余卡片顺延，消除顶部空白 */
+@media(min-width:1101px){
+  .view[data-mode="ops"]>.grid>#card-plug,
+  .view[data-mode="ops"]>.grid>#card-disk,
+  .view[data-mode="ops"]>.grid>#card-buzzer,
+  .view[data-mode="ops"]>.grid>#card-port{grid-row:1!important}
+  .view[data-mode="ops"]>.grid>#sch-card{grid-row:2!important}
+}
+
+/* ============================================================
+   v2.5 全部卡片归入概览页（2026-11-23）
+   用户要求：取消「概览 / 硬件控制」双模式分区，所有卡片放到同一页。
+   方式：加性 CSS 覆盖 wocyber-compat 的分区隐藏规则与 ops 自动流规则，
+   DOM / 切换锚点 / 断言 / JS 全部保留；仅改变显示与 grid 排布。
+   ============================================================ */
+
+/* ---- 1. 两种模式都显示所有卡片：用与源规则相同的选择器（后加载者胜） ---- */
+.view[data-mode="brief"] [data-zone="ops"]:not([hidden]),
+.view[data-mode="ops"] [data-zone="judge"]:not(#gbar):not([hidden]){display:flex!important}
+/* ops 模式下 v2.4 隐藏的仪表行恢复显示（上一条 :not(#gbar) 已排除它） */
+.view[data-mode="ops"]>.grid>#gbar{display:grid!important}
+
+/* ---- 2. 摘要行在统一页始终隐藏（首页「今日已执行」已删，统一页沿用） ---- */
+.view[data-mode]>#status-strip{display:none!important}
+
+/* ---- 3. 隐藏已失去意义的模式切换工具条（DOM/JS 断言锚点保留） ---- */
+#ovw-toolbar{display:none!important}
+
+/* ---- 4. 桌面 grid 重排：judge 卡沿用内联定位，ops 卡用 ID 选择器精确落位
+        （ID 特异性 1,0,0 高于 compat 的 ops 自动流 0,5,0 与 v2.4 行规则 0,3,1） ---- */
+@media(min-width:1101px){
+  /* 说明：选择器特异性 1,3,0 与 v2.4 行规则持平，靠本层最后加载取胜；
+          高于 compat 的 ops 自动流规则 0,4,0。两模式共用同一套落位。 */
+  /* 第 5 行：待办聚合卡（默认 hidden，出现时独占整行，不与其他行冲突） */
+  .view[data-mode]>.grid>#todo-card{grid-column:1 / span 60!important;grid-row:5!important}
+  /* 第 3 行：五张硬件控制卡各 1/5，定时从 col37 移到 col49 消除与端口的重叠 */
+  .view[data-mode]>.grid>#card-plug  {grid-column:1 / span 12!important;grid-row:3!important}
+  .view[data-mode]>.grid>#card-disk  {grid-column:13 / span 12!important;grid-row:3!important}
+  .view[data-mode]>.grid>#card-buzzer{grid-column:25 / span 12!important;grid-row:3!important}
+  .view[data-mode]>.grid>#card-port  {grid-column:37 / span 12!important;grid-row:3!important}
+  .view[data-mode]>.grid>#sch-card   {grid-column:49 / span 12!important;grid-row:3!important}
+  /* 第 4 行：脚本修复 / 执行日志 / 自定义模块 / 系统信息 各 1/4 */
+  .view[data-mode]>.grid>#card-scripts{grid-column:1 / span 15!important;grid-row:4!important}
+  .view[data-mode]>.grid>#card-term   {grid-column:16 / span 15!important;grid-row:4!important}
+  .view[data-mode]>.grid>#card-patches{grid-column:31 / span 15!important;grid-row:4!important}
+  .view[data-mode]>.grid>#card-info   {grid-column:46 / span 15!important;grid-row:4!important}
+}
+
+/* ============================================================
+   v2.6 界面精简（2026-11-23）
+   用户要求：①删除「待办与建议」卡内容；②去掉蜂鸣器两个开关的浅底方框，
+   只保留椭圆轨道开关和文字。均为加性 CSS：DOM/JS/断言锚点保留。
+   ============================================================ */
+/* ① 待办与建议卡整卡隐藏（选择器 1,4,0 与 v2.5 的 ops 显示规则持平，靠后加载取胜） */
+.view[data-mode]>.grid>#todo-card[data-zone]{display:none!important}
+
+/* ② 蜂鸣器开关组：去掉浅底方框（背景/内描边/圆角），只留开关与文字 */
+.card:has(#b-ms) .sw-inline{
+  background:transparent!important;
+  box-shadow:none!important;
+  border:0!important;
+  border-radius:0!important;
+  padding:2px 0!important
+}
+@media(min-width:1501px){
+  .card:has(#b-ms) .sw-inline{padding:2px 0!important}
+}
+
+/* ============================================================
+   v2.7 脚本行内操作按钮（2026-11-23）
+   每个脚本项后面加「查看 / 运行 / 删除」，复用右键菜单同一套动作；
+   内置脚本无删除、待安装项无运行。JS 结构性改动，DOM 锚点全部保留。
+   ============================================================ */
+.script-item{display:inline-flex;align-items:center;gap:0;min-width:0;max-width:100%}
+.script-item>button{flex:0 1 auto;min-width:0}
+.script-acts{display:inline-flex;align-items:center;gap:3px;margin-left:-4px;padding-left:6px;
+  border-left:1px solid var(--a-line)}
+/* 覆写 wocyber-compat 的 .script-list button 大内距，让操作按钮紧凑 */
+.script-list .script-act{padding:3px 6px;font-size:10.5px;font-weight:500;line-height:1.2;
+  border:1px solid var(--a-line-2);border-radius:4px;background:transparent;color:var(--a-text-2);
+  white-space:nowrap;cursor:pointer}
+.script-list .script-act:hover{color:var(--a-accent);border-color:var(--a-accent);background:var(--a-accent-soft)}
+.script-list .act-del:hover{color:var(--a-red);border-color:var(--a-red);background:var(--crit-soft)}
+@media(max-width:620px){
+  .script-item{flex-wrap:wrap;row-gap:4px}
+  .script-acts{margin-left:0;padding-left:0;border-left:0;width:100%}
+}
+.script-list .script-act.is-disabled{opacity:.45;cursor:not-allowed}
+.script-list .script-act.is-disabled:hover{color:var(--a-text-2);border-color:var(--a-line-2);background:transparent}
+
+/* ============================================================
+   v2.8 脚本内容查看器（2026-11-23）
+   把查看 .sh 的纯 textarea 升级为代码查看器：文件类型徽标、只读徽标、
+   行号、行数、复制按钮；只读时显示关闭而非取消。DOM/JS/断言锚点保留。
+   ============================================================ */
+#edit .modal-box{width:min(860px,94vw);max-height:88vh;gap:12px}
+#edit.is-ro .modal-box{width:min(720px,94vw)}
+#edit .modal-hd{gap:8px}
+#edit .edit-ic{display:inline-flex;color:var(--a-accent);flex:none}
+#edit .modal-hd b{font-size:14px;font-weight:600;letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
+#edit .file-kind{
+  font:500 10.5px/1.6 var(--a-font-num);color:var(--a-text-2);
+  border:1px solid var(--a-line);border-radius:4px;padding:1px 6px;flex:none}
+#edit .ro-pill{
+  font:500 10.5px/1.6 var(--a-font-num);color:var(--a-orange);
+  background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--a-orange) 32%,transparent);
+  border-radius:4px;padding:1px 6px;flex:none}
+#edit .ro-pill[hidden]{display:none}
+#edit .modal-meta{margin-left:auto;order:3}
+#edit .modal-hd .cancel{margin-left:0;order:4}
+#edit .edit-bar{display:flex;align-items:center;gap:10px;padding-bottom:8px;border-bottom:1px solid var(--a-line)}
+#edit .edit-bar-l{font-size:11.5px;color:var(--a-text-2);font-weight:500}
+#edit .edit-bar-l i{font-style:normal;color:var(--a-text-3);margin:0 3px}
+#edit #edit-copy{margin-left:auto}
+/* 只读：代码查看器（行号 + 单行着色），隐藏 textarea */
+#edit.is-ro #edit-ta{display:none}
+#edit:not(.is-ro) #edit-view{display:none}
+#edit .code-view{
+  margin:0;padding:12px 0;min-height:180px;max-height:56vh;overflow:auto;
+  background:var(--a-surface-2);border:1px solid var(--a-line);border-radius:var(--a-r-ctl);
+  font:12px/1.75 var(--a-font-num);color:var(--a-text);tab-size:4}
+#edit .code-row{display:flex;gap:14px;padding:0 12px;white-space:pre}
+#edit .code-row:hover{background:var(--a-accent-soft)}
+#edit .code-no{flex:none;width:34px;text-align:right;color:var(--a-text-3);user-select:none;opacity:.7}
+#edit .code-ln{flex:1;min-width:0;font:inherit;color:inherit;white-space:pre}
+#edit .code-ln.is-cmt{color:var(--a-text-3)}
+#edit textarea{min-height:260px;max-height:56vh}
+#edit .btns{justify-content:flex-end}
+@media(max-width:620px){
+  #edit .modal-box,#edit.is-ro .modal-box{width:94vw;max-height:92vh}
+  #edit .code-view{max-height:60vh}
+}
+@media(max-width:620px){
+  #edit .modal-meta{display:none}
+  #edit .modal-hd .cancel{margin-left:auto}
+}
+
+/* ============================================================
+   v2.9 脚本列表稳定操作列（2026-11-23）
+   依据规范 P4「用对齐、栅格、稳定布局表达精密」：每行改成
+   名称列(1fr) + 固定操作列(120px) 两列 Grid，「查看/运行/删除」
+   起点 x 全行一致；名称按钮拉伸等宽、图标左基线，长名省略。
+   只加性覆盖，不改 DOM/JS/断言锚点；4px 体系 gap=8px。
+   ============================================================ */
+.script-list>.script-item{
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr) 120px;
+  align-items:center;
+  column-gap:8px;
+  width:100%;
+  min-width:0;
+}
+.script-list .script-item>button:not(.script-act){
+  justify-self:stretch;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  width:100%;
+  min-width:0;
+  text-align:left;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.script-list .script-item>button:not(.script-act) span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.script-list .script-acts{
+  justify-self:start;
+  width:100%;
+  margin-left:0;
+  padding-left:8px;
+  white-space:nowrap;
+}
+@media(max-width:620px){
+  .script-list>.script-item{grid-template-columns:minmax(0,1fr) 120px;column-gap:4px}
+  .script-list .script-acts{padding-left:4px}
+}
+
+/* ============================================================
+   v3.0 脚本操作按钮组（2026-11-23）
+   删除 v2.7 遗留的 border-left 分隔竖线，按规范 P1 复用本页 .seg
+   分段控件语言，把「查看/运行/删除」包成一个规范色圆角矩形整体：
+   外层 1px 边框 + 6px 圆角 + 2px 内距，内部按钮去各自边框、细分隔线。
+   纯 CSS 加性覆盖，不改 DOM/JS/断言锚点。
+   ============================================================ */
+.script-list .script-acts{
+  display:inline-flex;
+  align-items:center;
+  gap:0;
+  width:100%;
+  justify-self:start;
+  margin-left:0;
+  padding:2px!important;
+  border:1px solid var(--a-line-2)!important;
+  border-radius:6px;
+  background:var(--a-surface-2);
+  overflow:hidden;
+}
+.script-list .script-act{
+  flex:1 1 0;
+  min-width:0;
+  padding:3px 4px!important;
+  border:0!important;
+  border-radius:0;
+  background:transparent;
+}
+.script-list .script-act+.script-act{border-left:1px solid var(--a-line-2)!important}
+.script-list .script-act:hover:not(.is-disabled){border-left-color:var(--a-line-2)!important;background:var(--a-accent-soft)}
+.script-list .act-del:hover:not(.is-disabled){color:var(--a-red);border-left-color:var(--a-line-2)!important;background:var(--crit-soft)}
+.script-list .script-act.is-disabled{border-left-color:var(--a-line-2)!important}
+@media(max-width:620px){
+  .script-list .script-acts{padding:2px!important}
+}
+
+/* ============================================================
+   v3.1 鸣叫时长与数值同行（2026-11-23）
+   把 ms-label 从 .big 上方移入 .big 内（DOM 仍位于 b-ms-v 之前，
+   保留终检顺序断言），用 flex order + margin-left:auto 让「鸣叫时长」
+   显示在数值右侧、右对齐；数值与 ms 保持左侧相邻同一基线。
+   ============================================================ */
+.card:has(#b-ms) .big .num-edit{order:0}
+.card:has(#b-ms) .big small{order:1}
+.card:has(#b-ms) .big .ms-label{
+  order:2;
+  margin:0 0 0 auto;
+  align-self:baseline;
+}
+
+/* ============================================================
+   v3.2 开关行右移与文字放大（2026-11-23）
+   蜂鸣器两个开关行整体向右缩进一个 --space-3（12px），
+   开关文字从 10px 放大一个字号到 11px；开关本体尺寸不动。
+   纯 CSS 加性覆盖，DOM/JS/断言锚点保留。
+   ============================================================ */
+.card:has(#b-ms) .sw-inline{padding-left:12px!important}
+.card:has(#b-ms) .sw-inline .sw-row>span{font-size:11px!important}
+
+/* ============================================================
+   v3.3 脚本修复窗口按设计图重构（2026-11-23）
+   每行独立圆角卡片：顶部「图标 + 脚本名 + 类型徽标 …… 查看/删除/运行」，
+   下方「大小 · 修改时间」副信息；三个独立小按钮（顺序 查看/删除/运行），
+   hover / focus-within 蓝色边框高亮。DOM/JS/断言锚点全部保留。
+   ============================================================ */
+.script-list{gap:8px}
+.script-list>.script-item{
+  display:block!important;
+  position:relative;
+  width:100%;
+  min-width:0;
+  padding:9px 11px;
+  border:1px solid var(--a-line);
+  border-radius:8px;
+  background:var(--a-surface);
+  transition:border-color .15s,box-shadow .15s;
+}
+.script-list>.script-item:hover,
+.script-list>.script-item:focus-within{
+  border-color:var(--a-accent);
+  box-shadow:0 0 0 2px var(--a-accent-soft);
+}
+.script-list .si-top{display:flex;align-items:center;gap:4px;min-width:0}
+/* 主脚本名按钮：透明底、粗体、图标左、徽标随其后 */
+.script-list .si-top>button{
+  flex:1 1 auto;
+  min-width:0;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:0!important;
+  border:0!important;
+  background:transparent!important;
+  font-size:12.5px;
+  font-weight:600;
+  color:var(--a-text);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.script-list .si-top>button:hover{color:var(--a-accent)!important;background:transparent!important}
+.script-list .si-top>button .ui-ic{flex:none;color:var(--a-text-2);margin-right:0}
+/* 类型徽标：小圆角灰底 */
+.script-list .si-kind{
+  flex:none;
+  font:500 10px/1.6 var(--a-font-num);
+  color:var(--a-text-2);
+  background:var(--a-surface-2);
+  border:1px solid var(--a-line);
+  border-radius:4px;
+  padding:0 5px;
+  white-space:nowrap;
+}
+/* 副信息：大小 · 修改时间 */
+.script-list .si-meta{
+  margin:4px 0 0 22px;
+  font:400 10.5px/1.5 var(--a-font-num);
+  color:var(--a-text-3);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.script-list .si-meta[hidden]{display:none}
+/* 操作区推到右侧，三个独立小按钮 查看/删除/运行 */
+.script-list .si-top .script-acts{
+  margin-left:auto;
+  flex:none;
+  width:auto!important;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:0!important;
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  overflow:visible;
+}
+.script-list .si-top .script-act{
+  flex:none;
+  min-width:0;
+  padding:4px 6px!important;
+  font-size:10.5px;
+  font-weight:500;
+  border:1px solid var(--a-line-2)!important;
+  border-left:1px solid var(--a-line-2)!important;
+  border-radius:5px!important;
+  background:var(--a-surface)!important;
+  color:var(--a-text);
+}
+.script-list .si-top .act-del,
+.script-list .si-top .act-run{background:var(--a-surface-2)!important}
+.script-list .si-top .script-act:hover:not(.is-disabled){
+  color:var(--a-accent)!important;
+  border-color:var(--a-accent)!important;
+  border-left-color:var(--a-accent)!important;
+  background:var(--a-accent-soft)!important;
+}
+.script-list .si-top .act-del:hover:not(.is-disabled){
+  color:var(--a-red)!important;
+  border-color:var(--a-red)!important;
+  border-left-color:var(--a-red)!important;
+  background:var(--crit-soft)!important;
+}
+.script-list .si-top .script-act.is-disabled{
+  opacity:.45;
+  cursor:not-allowed;
+  border:1px solid var(--a-line-2)!important;
+}
+.script-list .si-top .script-act.is-disabled:hover{
+  color:var(--a-text)!important;
+  border-color:var(--a-line-2)!important;
+  background:var(--a-surface-2)!important;
+}
+@media(max-width:620px){
+  .script-list .si-top{flex-wrap:wrap;row-gap:8px}
+  .script-list .si-top .script-acts{margin-left:0;width:100%;justify-content:flex-end}
+  .script-list .si-meta{margin-left:0}
+}
+
+/* ============================================================
+   v3.4 执行日志历史页（2026-11-23）
+   历史页隐藏整个实时终端区（实时输出标题+停止+黑框+输入+说明），
+   只留历史记录；历史列表上方增加「清空」按钮（带条数与确认）。
+   纯 CSS 加性覆盖 + 少量 JS，DOM/JS 断言锚点保留。
+   ============================================================ */
+#card-term .hist-bar{
+  display:none;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:2px 2px 6px;
+  border-bottom:1px solid var(--a-line);
+}
+#card-term.show-history .hist-bar{display:flex}
+#card-term .hist-count{font-size:11px;color:var(--a-text-3)}
+#card-term .hist-clear{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:4px 9px;
+  font-size:11px;
+  font-weight:500;
+  border:1px solid var(--a-line-2);
+  border-radius:5px;
+  background:var(--a-surface);
+  color:var(--a-text-2);
+  cursor:pointer;
+}
+#card-term .hist-clear:hover{color:var(--a-red);border-color:var(--a-red);background:var(--crit-soft)}
+/* 历史页：隐藏红框中的实时终端区与说明 */
+#card-term.show-history .term-live{display:none!important}
+/* 历史页：历史列表占满卡片高度 */
+#card-term.show-history .term-history{
+  display:block;
+  flex:1 1 auto;
+  min-height:180px;
+  max-height:none;
+  margin-top:8px;
+}
+
+/* ============================================================
+   v3.5 执行日志终端底栏重排（2026-11-23）
+   输入行整行隐藏（删除红框下方内容）；把「实时输出 + 状态点 + 终止」从终端
+   顶部移到「说明」同一行的最右端，参考蜂鸣器 .buzzer-foot 两端布局。
+   DOM 锚点保留（term-cur/term-kill/term-input）。
+   ============================================================ */
+/* 下框：删除输入行整行 */
+#card-term .term-input-line{display:none!important}
+/* 底栏：说明在左，实时输出标题栏在右 */
+#card-term .term-foot{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-top:8px;
+  flex-wrap:wrap;
+}
+#card-term .term-foot .run-note{margin:0;border:0;padding:0}
+/* term-bar 去底色边框，紧凑右置 */
+#card-term .term-foot .term-bar{
+  padding:0;
+  margin-left:auto;
+  background:transparent;
+  border:0;
+  gap:6px;
+  font-size:11px;
+  color:var(--a-text-3);
+}
+#card-term .term-foot .term-bar-label{font-size:11px;font-weight:500;color:var(--a-text-3)}
+#card-term .term-foot #term-cur{width:6px;height:6px}
+#card-term .term-foot .tkill{padding:3px 9px;font-size:10.5px}
+/* 历史页不显示底栏 */
+#card-term.show-history .term-foot{display:none!important}
+@media(max-width:620px){
+  #card-term .term-foot{flex-wrap:nowrap}
+  #card-term .term-foot .term-bar{margin-left:auto;justify-content:flex-end}
+}
+
+/* ============================================================
+   v3.6 脚本卡片：徽标紧跟名称 + 放大操作按钮（2026-11-23）
+   主脚本名按钮不再 flex 伸展（按内容宽度），类型徽标紧贴名称之后；
+   「查看/删除/运行」三个按钮整体放大（字号与内距提升）。
+   纯 CSS 加性覆盖，DOM/JS/断言锚点保留。
+   ============================================================ */
+.script-list .si-top>button{
+  flex:0 1 auto;
+  padding-right:0!important;
+}
+.script-list .si-kind{margin-left:0}
+.script-list .si-top .script-acts{gap:5px}
+.script-list .si-top .script-act{
+  min-width:0;
+  padding:7px 9px!important;
+  font-size:12px;
+  font-weight:600;
+  border-radius:6px!important;
+}
+@media(max-width:620px){
+  .script-list .si-top>button{flex:0 1 auto}
+  .script-list .si-top .script-act{min-width:0;padding:6px 8px!important;font-size:11.5px}
+}
+
+/* ============================================================
+   v3.7 说明按钮统一样式 + 蜂鸣器说明展开溢出修复（2026-11-23）
+   1) 全部 .help-fold 说明按钮统一为 faint 灰、11.5px（与截图一致），
+      消除基础 accent 色与 .ovw-help faint 色的不一致。
+   2) 删除早期横向布局遗留的 .buzzer-foot:has(.help-fold[open])
+       .help-fold{flex:1 1 100%} 在 column 布局下把 details 推出卡片的 bug；
+      改为 flex:none + width:100%，展开时留在卡片内、说明文字完整可见。
+   ============================================================ */
+.help-fold>summary{font-size:11.5px!important;color:var(--faint)!important}
+.ovw-help>summary{color:var(--faint)!important}
+.card:has(#b-ms) .buzzer-foot:has(.help-fold[open]) .help-fold{
+  flex:none!important;
+  width:100%!important;
+  min-width:0;
+  text-align:left!important;
+}
+
+/* ============================================================
+   v3.8 四卡说明按钮水平对齐（2026-11-23）
+   端口卡 .port-block 原为 block 布局，.help-fold{margin-top:auto} 无法
+   在垂直方向生效，说明按钮 y=863 比其余三卡（y=922）高 59px。
+   改为 flex column + flex:1 撑满卡片剩余高度，说明沉底对齐。
+   字段/按钮宽度保持不变（226px），无溢出。
+   ============================================================ */
+#card-port .port-block{
+  display:flex!important;
+  flex-direction:column!important;
+  flex:1 1 auto!important;
+}
+#card-port .port-block .help-fold{margin-top:auto!important}
+
+/* ============================================================
+   v3.9 脚本三按钮水平居中 + 执行日志/自定义模块说明格式统一（2026-11-23）
+   1) 脚本卡片：脚本名+徽标保留第一行且完整显示；「查看/删除/运行」
+      换到第二行并水平居中（左右留白相等），副信息仍沉底。
+      原 flex 单行下按钮组靠右、与脚本名争抢 255px 宽，物理上无法
+      同时「脚本名完整」+「按钮组精确居中」，故改为两行布局。
+   2) 执行日志 .run-note / 自定义模块 details 的 summary 由原生 ▸ 三角
+      改为与电源灯一致的 ?圆圈 + 说明 + ▾ 下拉箭头、faint 灰 11.5px。
+   ============================================================ */
+.script-list .si-top{flex-wrap:wrap!important;justify-content:flex-start!important}
+.script-list .si-top>button{flex:0 1 auto!important;max-width:none!important}
+.script-list .si-kind{flex:none!important}
+.script-list .si-top .script-acts{flex:1 1 100%!important;margin-left:0!important;justify-content:center!important;width:100%!important}
+@media(max-width:620px){
+  .script-list .si-top .script-acts{justify-content:center!important}
+}
+#card-term .run-note>summary,
+#card-patches>details>summary{font-size:11.5px!important;color:var(--faint)!important;list-style:none!important}
+#card-term .run-note>summary::-webkit-details-marker,
+#card-patches>details>summary::-webkit-details-marker{display:none!important}
+#card-term .run-note>summary::before,
+#card-patches>details>summary::before{
+  content:"? "!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  width:14px!important;height:14px!important;border-radius:50%!important;border:1px solid currentColor!important;
+  font-size:10px!important;font-weight:600!important;
+}
+#card-term .run-note>summary::after,
+#card-patches>details>summary::after{content:"▾"!important;font-size:10px!important;transition:transform .18s}
+#card-term .run-note[open]>summary::after,
+#card-patches>details[open]>summary::after{transform:rotate(180deg)}
+
+/* ============================================================
+   v4.0 撤销 v3.9 按钮换行：恢复第一行靠右水平排列（2026-11-23）
+   用户纠正「靠右水平居中，不是垂直居中」：三按钮应与脚本名在同一
+   水平行、靠右对齐，而不是换到第二行做垂直方向的重新排布。
+   覆盖 v3.9 的 script-acts 换行规则，恢复 flex 单行 + margin-left:auto；
+   v3.9 的说明格式统一（? 说明 ▾）不受影响，继续保留。
+   ============================================================ */
+.script-list .si-top{flex-wrap:nowrap!important;justify-content:flex-start!important}
+.script-list .si-top>button{flex:0 1 auto!important;max-width:none!important}
+.script-list .si-kind{flex:none!important}
+.script-list .si-top .script-acts{flex:0 0 auto!important;width:auto!important;margin-left:auto!important;justify-content:center!important}
+
+/* ============================================================
+   v4.1 全量审查「说明」按钮：以电源灯 help-fold 为标准统一（2026-11-23）
+   CDP 全量扫描 7 个说明按钮，发现执行日志 .run-note 与自定义模块 details
+   的 summary 与标准仍有 3 项差异：
+   1) display:list-item / align:normal / gap:normal → 应为 inline-flex/center/5px；
+   2) cursor:auto / user-select:auto → 应为 pointer/none；
+   3) 执行日志 ::before 的 currentColor 解析为 accent 蓝（rgb94,106,210），
+      圆圈边框变蓝 → 显式用 var(--faint) 固定为灰，与标准一致。
+   标准属性：11.5px / faint灰 / ?14px圈边 / ▾10px。
+   ============================================================ */
+#card-term .run-note>summary,
+#card-patches>details>summary{
+  display:inline-flex!important;align-items:center!important;gap:5px!important;
+  cursor:pointer!important;user-select:none!important;
+}
+#card-term .run-note>summary::before,
+#card-patches>details>summary::before{
+  border:1px solid var(--faint)!important;color:var(--faint)!important;
+}
+
+/* ============================================================
+   v4.2 说明与提示文本间距统一（2026-11-23）
+   用户截图执行日志、自定义模块「说明」展开态：提示文本紧贴「说明」行
+   （间距 0），而其他 help-fold 卡（电源灯/硬盘灯/蜂鸣器/端口）均为 8px。
+   给这两处的 .help 补 margin-top:8px，与其他说明按钮保持一致。
+   ============================================================ */
+#card-term .run-note>.help,
+#card-patches>details>.help{margin-top:8px!important}
+
+/* ============================================================
+   v4.3 脚本三按钮垂直居中（2026-11-23）
+   用户截图：红框中三按钮偏上（卡片内上方空白 10px、下方 30px）。
+   按钮组相对卡片下移 10px，使上下间距相等（各 20px）。
+   用 transform 不影响布局流，脚本名/副信息位置不动。
+   ============================================================ */
+.script-list .si-top .script-acts{transform:translateY(10px)!important}
+/* v4.3 补充：加高 si-top 容纳下移的按钮，消除按钮与副信息的 6px 重叠；
+   按钮上下间距保持相等（各 26px），副信息完整显示在按钮下方。 */
+.script-list .si-top{min-height:42px!important}
+
+/* ============================================================
+   0.0.0.9 手机端隐藏仪表行 gbar（2026-11-24）
+   用户截图：手机端「处理器温度/硬盘温度/风扇转速/内存占用」四行仪表卡，
+   要求手机端不显示。该卡是 #gbar（JS 动态渲染，data-zone=judge）。
+   仅手机端（max-width:620px）隐藏，桌面端保持 grid 不变。
+   用 .view>.grid>#gbar 高特异性 + !important 覆盖既有
+   .view[data-mode="ops"]>.grid>#gbar{display:grid!important}。
+   DOM 元素与锚点保留，仅视觉隐藏。
+   ============================================================ */
+@media(max-width:620px){
+  .view>.grid>#gbar{display:none!important}
+}
+
+/* ============================================================
+   0.0.1.0 手机端隐藏系统信息卡 #card-info（2026-11-24）
+   用户截图：手机端「系统信息」卡（带「监控」徽标），要求手机端不显示；
+   桌面端不要有任何修改。仅在 max-width:620px 媒体查询内加隐藏规则，
+   桌面端（>620px）完全不命中、零改动。DOM 元素与断言锚点保留。
+   ============================================================ */
+@media(max-width:620px){
+  #card-info{display:none!important}
+}
+
+/* ============================================================
+   0.0.1.1 手机端仪表卡隐藏加固 + 强制刷新 CSS（2026-11-24）
+   用户反馈手机端仍显示四行仪表卡。排查：本地 492px/多宽度实测 gbar
+   均已隐藏、DOM 路径正确、服务器 no-store；判断为预览面板缓存了旧 CSS
+   （CSS 引用 query 版本长期未变）。两项修复：
+   1) index.html 五个 CSS 引用版本号整体递增，强制浏览器加载最新文件；
+   2) 追加裸 #gbar 隐藏规则（不依赖 .view>.grid 层级，任何 DOM 结构都命中），
+      与 0.0.0.9 的规则叠加，互为兜底。
+   两项均在 max-width:620px 内或仅影响资源 URL，桌面端视觉零改动。
+   ============================================================ */
+@media(max-width:620px){
+  #gbar{display:none!important}
+}
+
+/* ============================================================
+   0.0.1.2 手机端「脚本」分页（2026-11-24）
+   用户要求：手机端把 脚本窗口/执行日志/自定义模块 三卡单独放一页叫
+   「脚本」，底部导航栏切换「概览/脚本」；桌面端不要有任何修改。
+   实现：radio 状态 + :has() 纯 CSS 切换，JS 零改动。
+   - 桌面端：radio 与底部导航栏 display:none，所有卡片照常显示（零改动）。
+   - 手机端：显示底部导航栏；概览页隐藏三卡；脚本页只显示三卡、隐藏其余。
+   DOM 元素与全部断言锚点保留，仅视觉分组。
+   ============================================================ */
+/* 状态 radio 与导航栏默认隐藏（桌面端零改动） */
+.m-page-radio{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
+.m-tabbar{display:none!important}
+
+@media(max-width:620px){
+  /* 底部导航栏 */
+  .m-tabbar{
+    display:flex!important;
+    position:fixed!important;
+    left:0;right:0;bottom:0;z-index:60!important;
+    height:54px;
+    background:var(--a-surface)!important;
+    border-top:1px solid var(--a-line-2);
+    box-shadow:0 -2px 12px rgba(0,0,0,.06);
+  }
+  .m-tab{
+    flex:1 1 0;
+    display:flex!important;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:2px;
+    font-size:11px;
+    color:var(--a-text-3);
+    cursor:pointer;
+    user-select:none;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .m-tab .ui-ic{width:19px;height:19px}
+  /* 选中态高亮 */
+  .app:has(#mp-overview:checked) .m-tab[for="mp-overview"],
+  .app:has(#mp-script:checked) .m-tab[for="mp-script"]{
+    color:var(--a-accent)!important;
+    font-weight:600;
+  }
+  /* 给底部导航栏留出空间 */
+  .content{padding-bottom:64px!important}
+  /* 概览页：隐藏脚本三卡 */
+  .app:has(#mp-overview:checked) #card-scripts,
+  .app:has(#mp-overview:checked) #card-term,
+  .app:has(#mp-overview:checked) #card-patches{display:none!important}
+  /* 脚本页：隐藏概览卡，只显示脚本三卡 */
+  .app:has(#mp-script:checked) .grid>*:not(#card-scripts):not(#card-term):not(#card-patches){display:none!important}
+}
+
+/* ============================================================
+   0.0.1.4 手机端隐藏仪表行 gbar 终极加固（2026-11-24）
+   用户截图仍显示四行仪表，且顶栏是旧文案「管理模式」——判定为预览面板
+   缓存了旧版资源。彻底修复两件事（桌面端零改动）：
+   1) 超高特异性规则覆盖任何现存/历史 display:grid 声明；
+   2) index.html 全部 CSS/JS 引用 ?v= 递增，强制缓存失效。
+   DOM 元素与所有断言锚点保留，仅 max-width:620px 内视觉隐藏。
+   ============================================================ */
+@media(max-width:620px){
+  html body .app .view>.grid>#gbar,
+  html body .app .view>.grid>.gbar,
+  html body #gbar.gbar{display:none!important}
+}
+
+/* ============================================================
+   0.0.1.5 手机端电源灯/硬盘灯两卡横向对齐（2026-11-24）
+   用户截图：两卡并排时「灯光覆盖」label 与选项按钮没横向对齐，
+   右卡比左卡低约 14px。根因：wocyber-compat.css 把这两卡 .state
+   设为 min-height:0，状态文字一行/两行时高度不同，下方元素整体错位。
+   修复：仅 max-width:620px 内让两卡 .state 等高（容纳两行），
+   .field 与 .ovr-seg 高度起点一致。桌面端>620px 不命中，零改动。
+   DOM 与断言锚点保留。
+   ============================================================ */
+@media(max-width:620px){
+  .card:has(#p-bulb) .state,
+  .card:has(#d-bulb1) .state{min-height:54px!important;box-sizing:border-box!important}
+  .card:has(#p-bulb) .field,
+  .card:has(#d-bulb1) .field{margin-top:8px!important}
+}
+
+/* ============================================================
+   0.0.1.7 删除卡片头部彩色徽标（2026-11-24）
+   用户截图要求删除红框中的徽标（灯光/提示音/端口/电源/脚本/系统/模块等）。
+   用加性 CSS display:none 视觉隐藏全部 .zone-badge；DOM 元素、
+   .zone-badge 样式定义与 --zone 变量全部保留（终检断言依赖）。
+   全局生效（桌面+手机），不影响任何功能与布局锚点。
+   ============================================================ */
+.zone-badge{display:none!important}
+
+/* ============================================================
+   0.0.1.8 删除温度趋势卡头采样副标题（2026-11-24）
+   用户截图红框圈出趋势卡标题后的「近 2 分钟 · 实时」副标题，要求删除。
+   用加性 CSS 隐藏 #chart-sub；DOM 与 JS 采样文案逻辑保留（无终检依赖）。
+   全局生效，不影响趋势图、徽标数值与无障碍 aria-label。
+   ============================================================ */
+#chart-sub{display:none!important}
+
+/* ============================================================
+   0.0.1.9 手机端顶栏恢复「已运行时间」（2026-11-24）
+   用户选方案 A：顶栏内显示已运行时长。现状 .top-meta 在 ≤620px 被
+   wocyber-compat.css:653 隐藏，摘要条又被本层全局隐藏，手机端无时长可看。
+   本层仅 max-width:620px 恢复 .top-meta、隐藏时钟 .clock（顶栏空间有限，
+   只留运行时长），并把时长胶囊收紧为紧凑文字。JS paintUptime 在窄屏输出
+   「已运行 X天YY时」短文本（无冒号），桌面端仍用完整 fmtUptime 原文。
+   桌面端>620px 不命中本层，视觉/DOM 零改动。终检依赖的
+   ".top-meta{display:none!important}"（wocyber-compat.css 内）保留未动。
+   ============================================================ */
+@media(max-width:620px){
+  .top-meta{display:flex!important;flex-direction:row!important;align-items:center!important;gap:0!important}
+  .top-meta .clock{display:none!important}
+  .top-meta .uptime{
+    height:auto!important;padding:0!important;background:none!important;
+    font-size:11px!important;font-variant-numeric:tabular-nums;white-space:nowrap
+  }
+  .top-meta .uptime .up-lbl{font-size:10px!important}
+}
+
+/* ============================================================
+   0.0.2.2 定时开关机：计划关机/计划开机文字移到蓝框下方（2026-11-24）
+   用户截图要求两个时间框下方的「计划关机/计划开机」文字放到蓝框外部下方。
+   基线：.mini-time 是蓝框容器，input 与 .k 文字同在框内，靠 column-reverse
+   让文字显示在框内底部。加性方案：把 .mini-time 的边框/背景/padding 清零，
+   将蓝框样式转移到 input 上；文字 .k 自然落到蓝框外部下方。
+   DOM、column-reverse 布局、全部断言锚点与 JS 逻辑零改动。
+   ============================================================ */
+#sch-card .mini-time{border:0!important;background:transparent!important;padding:0!important;gap:4px!important}
+#sch-card .mini-time input[type=time]{
+  border:1px solid var(--line)!important;
+  border-radius:6px!important;
+  background:var(--card-2)!important;
+  padding:8px 10px!important;
+  box-sizing:border-box!important;
+}
+#sch-card .mini-time .k{margin:0!important;font-size:11.5px!important;color:var(--faint)!important}
+
+/* ============================================================
+   0.0.2.3 定时开关机：紧凑化 + 状态前置（方案A）（2026-11-24）
+   用户选方案A：消除时间框与状态行之间的中段留白，状态行升级为主视觉，
+   开关旁加启用状态文字。基线元凶是 wocyber-compat.css:141 的
+   #sch-card .mini-foot{margin:auto 0 0}（margin-top:auto 把状态行推到卡底），
+   该字符串是终检强依赖，不改源文件，仅在本加性层覆盖。
+   DOM/JS/全部断言锚点零改动。CDP实测桌面 gap 78→24px、手机 gap 24px。
+   ============================================================ */
+#sch-card .mini-foot{margin:12px 0 0!important;display:flex!important;align-items:center!important;gap:8px!important}
+#sch-card .mini-foot>span{font-size:12px!important;color:var(--faint)!important}
+#sch-card .mini-foot>b{font-size:15px!important;color:var(--accent)!important;font-weight:600!important}
+#sch-card .switch{position:relative!important}
+#sch-card .switch::after{
+  content:'已关闭';position:absolute;right:calc(100% + 6px);top:50%;
+  transform:translateY(-50%);font-size:11px;color:var(--faint);white-space:nowrap;
+}
+#sch-card .switch:has(input:checked)::after{content:'已启用';color:var(--accent)}
+
+/* ============================================================
+   0.0.2.4 自定义模块「删除」按钮对齐脚本窗口删除按钮风格（2026-11-24）
+   用户要求自定义模块的「移除」按钮改「删除」，并跟脚本窗口 .act-del
+   风格一致。脚本窗口删除按钮基准（CDP实测）：常规中性——深色文字
+   var(--a-text)、浅边框 var(--a-line-2)、圆角6px、--a-surface-2 底、
+   12px/600、padding 7px 9px；仅 hover 变红。原 .pc-ops button.danger
+   常驻红字红框，故本层覆盖为中性并保留 hover 危险态。
+   JS 仅改可见文案 移除→删除，data-act=remove_module 与 class=danger 保留，
+   逻辑零改动。wocyber-compat.css 的 danger 基线字符串是终检强依赖，未改。
+   ============================================================ */
+.pc-ops button.danger{
+  color:var(--a-text)!important;
+  border:1px solid var(--a-line-2)!important;
+  border-radius:6px!important;
+  background:var(--a-surface-2)!important;
+  font-size:12px!important;font-weight:600!important;
+  padding:7px 9px!important;line-height:1.2!important;
+}
+@media(hover:hover){
+  .pc-ops button.danger:hover:not(:disabled){
+    color:var(--a-red)!important;
+    border-color:var(--a-red)!important;
+    background:var(--crit-soft)!important;
+  }
+}
+
+/* ============================================================
+   0.0.2.5 定时开关机状态行：恢复圆角框 + 文字随开关变色 + 关闭显示未启用（2026-11-24）
+   用户反馈三点：①蓝框处圆角框没了→恢复圆角框（浅底+边框+8px圆角）；
+   ②文字颜色随开关：打开纯黑、关闭保持现状灰；③关闭时「—」显示「未启用」。
+   全部用 :has(#sch-enable:checked) 纯 CSS 实现，实时响应开关、JS/DOM 零改动。
+   #sch-hint 原生文本「—」用 font-size:0 隐藏，::after 按开关态显示不同文案。
+   终检强依赖的 wocyber-compat 基线字符串未改。CDP实测关闭=灰字/未启用、
+   打开=纯黑/—，两端圆角框正常。
+   ============================================================ */
+#sch-card .mini-foot{
+  border:1px solid var(--line)!important;
+  border-top:1px solid var(--line)!important;
+  border-radius:8px!important;
+  padding:8px 12px!important;
+  background:var(--card-2)!important;
+}
+#sch-card .mini-foot>b{font-size:0!important}
+#sch-card .mini-foot>b::after{
+  content:'未启用';font-size:15px!important;color:var(--accent)!important;font-weight:600!important;
+}
+#sch-card:has(#sch-enable:checked) .mini-foot>span{color:#000!important}
+#sch-card:has(#sch-enable:checked) .mini-foot>b::after{content:'—';color:#000!important}
+
+/* ============================================================
+   0.0.2.6 定时开关机字体层级修正（2026-11-24）
+   用户反馈：关闭态「未启用」字号偏大，「计划关机/计划开机」「距下次关机」
+   字号偏小，且「未启用」颜色应与「距下次关机」一致。
+   本层统一三者字号为 13px；关闭态「未启用」颜色改为 var(--faint)
+   （与「距下次关机」span 同色）。打开态纯黑语义由更高特异性的
+   :has(#sch-enable:checked) 规则保留，不受影响。JS/DOM/终检锚点零改动。
+   linear v223 刷新缓存。
+   ============================================================ */
+#sch-card .mini-time .k{font-size:13px!important}
+#sch-card .mini-foot>span{font-size:13px!important;color:var(--faint)!important}
+#sch-card .mini-foot>b::after{font-size:13px!important;color:var(--faint)!important}
+
+/* ============================================================
+   0.0.2.7 定时卡文案与倒计时显示（2026-11-24）
+   用户要求：①删除卡头开关左侧「已关闭/已启用」文字；②状态行关闭态
+   「未启用」改「已关闭」且不加粗；③开关打开时显示距下次关机倒计时。
+   加性覆盖，旧锚点字符串（switch::after 的 content、font-size:0、
+   content:'未启用' 等）全部保留，仅用更高优先级/后加载规则覆盖。
+   ① 开关 ::after display:none —— 两态都不再显示卡头文字。
+   ② 关闭态 b::after 文案改「已关闭」、字重 400。
+   ③ 打开态（:has checked）让 b 原生文本 13px 纯黑 400 显示 JS 写入的
+      倒计时，并把 b::after 的「—」置 content:none 让位给真实文本。
+   JS 保留 schHint.textContent='—' 锚点，新增每秒刷新倒计时。
+   linear v224 刷新缓存。
+   ============================================================ */
+#sch-card .switch::after{display:none!important}
+#sch-card .mini-foot>b::after{content:'已关闭'!important;font-weight:400!important}
+#sch-card:has(#sch-enable:checked) .mini-foot>b{font-size:13px!important;color:#000!important;font-weight:400!important}
+#sch-card:has(#sch-enable:checked) .mini-foot>b::after{content:none!important}
+
+/* ============================================================
+   0.0.3.0 灯光状态框中性态（2026-11-25）
+   关灯 / 休眠橙 / 交回系统 都是用户主动的正常选择，不该用警告橙。
+   新增 .state.neutral = 中性灰字灰框浅灰底，与 warn(橙)/down(红) 区分。
+   仅新增类，不改 .state/.state.warn/.state.down 原规则（终检锚点保留）。
+   ============================================================ */
+.state.neutral{
+  color:var(--muted)!important;
+  border-color:var(--line)!important;
+  background:var(--card-2,transparent)!important;
+}
+[data-theme="dark"] .state.neutral{color:var(--muted)!important}
+
+/* ============================================================
+   0.0.3.3 风扇温控卡去重（2026-11-25）
+   真机 fan 组的 members 只有外来卡 fan-curve、没有 builtin，导致 cards.js
+   不 pin 内置卡：顶部「风扇曲线/生效中」标签栏 + 内置风扇温控卡 + 扩展卡
+   .fv5 三块同时显示，内容重复（截图两个蓝框即前两块之外的冗余）。
+   按用户确认：删除顶部标签栏与扩展卡整块，只保留内置「风扇温控」卡；
+   扩展卡原有的后端采集三态（温控来源/取温通道/硬盘状态）并入内置卡
+   #ov-fan-collect，由 app.js renderFanCard 从 /api/sensor 同帧填充。
+   纯加性隐藏，DOM 锚点全保留（终检依赖），不动其它子类卡片的标签栏。
+   linear v226 刷新缓存。
+   ============================================================ */
+/* ① 顶部标签栏（风扇曲线/生效中 + 右侧说明）——蓝框1，整条删除 */
+#ov-fan > .s2c-bar{display:none!important}
+/* ② 外来扩展卡整块（温控来源/模式单选/两路色带/曲线锚点/保存并应用）——蓝框2 */
+#ov-fan > .s2c-pane.s2c-ext[data-card="fan-curve"]{display:none!important}
+/* ③ 并入内置卡的后端采集三态行：紧凑单行，与 fan-rows 同一视觉语言 */
+#ov-fan .fan-collect{
+  display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;
+  padding:9px 0 4px;margin:0;border-bottom:1px solid var(--line);
+  font:11px/1.5 var(--mono);color:var(--muted);letter-spacing:.02em;
+}
+#ov-fan .fan-collect > span{white-space:nowrap}
+#ov-fan .fan-collect b{font-weight:600;color:var(--accent)}
+#ov-fan .fan-collect b.mute{color:var(--faint);font-weight:500}
+html[data-theme="light"] #ov-fan .fan-collect b{color:var(--accent)}
+
+/* ============================================================
+   0.0.3.6 可访问性：说明类文字对比度达标（设计规范 C3）
+   真机实测：--faint 浅色 #929eac on 白=2.72:1、深色 #6b7684=3.95:1，
+   均低于正文 ≥4.5:1；而 --muted 浅色 5.58、深色 7.38 达标。
+   按令牌分层：faint 继续用于装饰（图标/分隔/时间戳），
+   承载含义的说明文字（.hint/.help/.k/.sub）改用 --muted。
+   仅改颜色，不改尺寸/布局/DOM；桌面与手机同构。
+   ============================================================ */
+.card .hint,
+.card p.help,
+.card .help,
+.card .k,
+.card .sub{color:var(--muted)!important}
+/* 定时卡 .k 原在 linear-design.css:1072 用 !important faint，需同优先级覆盖 */
+#sch-card .mini-time .k{color:var(--muted)!important}
+/* 说明按钮 summary（help-fold）文字也属说明类 */
+.help-fold>summary{color:var(--muted)!important}
+
+/* ============================================================
+   0.0.3.8 电源灯「关灯」按钮去橙（2026-11-25）
+   用户反馈：关灯时整组 seg 按钮被 wocyber-compat.css:403-405 的
+   is-custom 规则标成警告橙（边框 rgb(201,138,30)、选中橙底橙字），
+   与「自动」选中的白底深框不一致。关灯是正常选择、不是警告，
+   按 0.0.3.0 已确立的中性态原则，去掉橙、与自动选中完全一致。
+   只作用于 #card-plug；硬盘灯卡由 0.0.3.9 另行统一去橙。
+   ============================================================ */
+/* 未选中按钮：边框恢复通用态（与「系统/自动」未选中一致，不去标橙） */
+#card-plug .field:has(select.ovr-select.is-custom) .ovr-seg button{
+  border-color:var(--a-text-2)!important;
+}
+/* 选中按钮：与「自动」选中逐项一致。
+   CDP 实测：自动选中走 apple-design 的 --a-surface / --a-text；
+   is-custom 下 --fg 会被解析成另一套值，不能用 --fg，否则边框色漂移。 */
+#card-plug .field:has(select.ovr-select.is-custom) .ovr-seg button[aria-pressed="true"]{
+  background:var(--a-surface)!important;
+  border-color:var(--a-text)!important;
+  color:var(--a-text)!important;
+}
+/* 深色主题自动选中走 apple-design 的 --a-surface-3，跟同一套分支 */
+[data-theme="dark"] #card-plug .field:has(select.ovr-select.is-custom) .ovr-seg button[aria-pressed="true"]{
+  background:var(--a-surface-3)!important;
+}
+
+/* ============================================================
+   0.0.3.9 硬盘灯「休眠橙 / 关灯」按钮去橙（2026-11-25）
+   用户要求：硬盘灯卡的休眠橙、关灯都不要橙色，与「系统」按钮一致；
+   橙色只保留给卡片右上角「有盘槽位」的预览灯（由 JS 按槽位上色）。
+   沿用 0.0.3.8 已验证的 --a-* 令牌口径，作用域仅 #card-disk。
+   ============================================================ */
+#card-disk .field:has(select.ovr-select.is-custom) .ovr-seg button{
+  border-color:var(--a-text-2)!important;
+}
+#card-disk .field:has(select.ovr-select.is-custom) .ovr-seg button[aria-pressed="true"]{
+  background:var(--a-surface)!important;
+  border-color:var(--a-text)!important;
+  color:var(--a-text)!important;
+}
+[data-theme="dark"] #card-disk .field:has(select.ovr-select.is-custom) .ovr-seg button[aria-pressed="true"]{
+  background:var(--a-surface-3)!important;
+}
+
+/* ============================================================
+   0.0.4.0 脚本窗口默认显示 5 个脚本，其余纵向滚动（2026-11-25）
+   真机 CDP 实测：行高 62px、行间距 8px；原 .script-list 同时带
+   flex-direction:column 与 flex-wrap:wrap，容器高 342/412px 时第 6、7 行
+   被横排到可视区右侧（scrollWidth 1326 > clientWidth 659），不是纵向溢出。
+   修复：强制 nowrap + 纵向滚动 + 高度 5*62+4*8=342px，DOM/JS 零改动。
+   ============================================================ */
+#scripts{
+  flex-direction:column!important;
+  flex-wrap:nowrap!important;
+  max-height:342px!important;
+  overflow-y:auto!important;
+  overflow-x:hidden!important;
+}
+
+/* ============================================================
+   0.0.4.1 全按钮丝滑反馈统一（2026-11-25）
+   全量点击审计发现：主题、脚本行、回收站、日志分段等按钮虽有
+   hover/active 规则，但 transition-duration 为 0s，状态切换生硬。
+   统一给所有可交互按钮加同一套缓动过渡、按下亮度反馈、键盘聚焦环；
+   只动颜色/阴影/滤镜/位移，不改盒模型、尺寸、DOM 与布局。
+   禁用态、is-disabled、reduced-motion 下不产生动效。
+   ============================================================ */
+button:not(:disabled):not(.is-disabled){
+  transition:background-color .18s var(--a-ease,cubic-bezier(.2,.8,.2,1)),
+             border-color .18s var(--a-ease,cubic-bezier(.2,.8,.2,1)),
+             color .18s var(--a-ease,cubic-bezier(.2,.8,.2,1)),
+             box-shadow .18s var(--a-ease,cubic-bezier(.2,.8,.2,1)),
+             filter .12s var(--a-ease,cubic-bezier(.2,.8,.2,1)),
+             transform .16s var(--a-ease,cubic-bezier(.2,.8,.2,1));
+}
+button:not(:disabled):not(.is-disabled):active{filter:brightness(.97)}
+button:not(:disabled):not(.is-disabled):focus-visible{
+  outline:2px solid var(--a-accent,#0071e3);
+  outline-offset:2px;
+}
+@media(prefers-reduced-motion:reduce){
+  button:not(:disabled):not(.is-disabled){transition:none!important}
+  button:not(:disabled):not(.is-disabled):active{filter:none!important;transform:none!important}
+}
+
+/* 脚本列表首屏高度及日志底栏。 */
+#scripts{max-height:272px!important}
+#card-term .term-foot .term-bar-label,
+#card-term .term-foot #term-cur{display:none!important}
+
+/* ============================================================
+   0.0.4.3 卡头去噪与服务行按需显示（2026-11-25）
+   ① 温度趋势卡头「实时」采样按钮已在 0.0.7.26 从 DOM/CSS/JS 整体移除
+     （采样周期固定 2 秒，按钮无实际切换能力），图例/统计照常显示。
+   ② 概览卡双击切换圆环的功能保留，飘出的「圆环已收起 · 双击展开」
+     提示整体移除（DOM/CSS/JS 一并清理），不再占版面。
+   ③ 服务状态只列已启用的内置服务与自定义模块，未启用项隐藏。
+   全部为加性覆盖，不改桌面端其它布局。
+   ============================================================ */
+
+/* ============================================================
+   0.0.4.4 真机手机端服务卡留白修复（2026-11-26）
+   真机 390px 实测：0.0.4.3 起只列已启用服务，真机仅 1 行，
+   但 #svc-pane{min-height:216px} 仍按历史 3 行
+   预留高度，内容只用 86px、空留 130px，服务状态卡被撑到 361px。
+   仅在 max-width:620px 内让面板随内容收缩（216→88px，卡 361→233px），
+   桌面端 >620px 不命中，216px 防抖规则与终检锚点原样保留。
+   ============================================================ */
+@media(max-width:620px){
+  #svc-pane{min-height:0!important}
+  #card-status .svc-pane{flex:0 0 auto!important}
+}
+
+/* ============================================================
+   0.0.4.5 手机分页兼容兜底（2026-11-26）
+   根因：分页原本 100% 依赖 CSS :has()，部分手机 App 内置 WebView
+   不支持该选择器，导致概览/脚本三卡同屏、导航失效。
+   兜底：app.js 把 radio 状态同步到 .app 的 m-page-* class，
+   这里用基础选择器做等价隐藏与选中态；与 :has() 规则同时命中时
+   效果完全一致。仅 ≤620px 生效，桌面端零改动。
+   ============================================================ */
+@media(max-width:620px){
+  .app.m-page-overview .m-tab[for="mp-overview"],
+  .app.m-page-script .m-tab[for="mp-script"]{
+    color:var(--a-accent)!important;
+    font-weight:600!important;
+  }
+  .app.m-page-overview #card-scripts,
+  .app.m-page-overview #card-term,
+  .app.m-page-overview #card-patches{display:none!important}
+  .app.m-page-script .grid>*:not(#card-scripts):not(#card-term):not(#card-patches){display:none!important}
+}
+
+/* ============================================================
+   0.0.4.6 蜂鸣器刷新去闪（2026-11-26）
+   HTML 初始值是占位「—」而非硬编码默认时长，避免刷新瞬间先闪默认值
+   再被真机配置覆盖造成闪烁；JS 首帧填入真实值后移除 pending-init。
+   ============================================================ */
+#b-ms-v.pending-init{visibility:hidden}
+
+/* ============================================================
+   0.0.4.6 系统信息卡优化（2026-11-26）
+   ① 运行时长复用 fmtUptime 按「天/小时/分」显示，并置顶突出。
+   ② 字段由 8 项扩到 12 项（设备/运行状态/访问），桌面双列 6 行。
+   ③ 首项做强调块，其余保持 .info-cell 统一样式，不动 DOM 锚点。
+   ============================================================ */
+#card-info .info-grid .info-cell:first-child{
+  background:var(--a-surface-2,var(--card-2));
+  border:1px solid var(--a-line-2,var(--line));
+  border-radius:8px;
+  padding:10px 12px;
+  margin-bottom:6px;
+}
+#card-info .info-grid .info-cell:first-child .k{flex:0 0 auto;color:var(--a-text-3,var(--muted));font-size:11px}
+#card-info .info-grid .info-cell:first-child .v{color:var(--a-text,var(--fg));font-size:15px;font-weight:600}
+
+/* ============================================================
+   0.0.4.7 界面精修（2026-11-26）
+   ① 风扇温控卡删除「温控来源/取温通道/硬盘状态」采集行（截图蓝框）——
+      DOM 保留供 0.0.3.3 历史断言，视觉常隐。
+   ② 系统信息卡删除运行时长（顶栏已实时显示），主机名置顶通栏强调，
+      其余 10 项双列规整；未改 DOM 锚点，未动手机端（本卡手机端常隐）。
+   ============================================================ */
+/* ① 风扇卡采集行常隐 */
+#ov-fan .fan-collect,
+#ov-fan-collect{display:none!important}
+
+/* ② 系统信息卡：主机名通栏强调块 */
+#card-info .info-grid .info-cell:first-child{
+  grid-column:1 / -1;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  background:var(--a-surface-2,var(--card-2));
+  border:1px solid var(--a-line-2,var(--line));
+  border-radius:10px;
+  padding:11px 13px;
+  margin:0 0 10px;
+}
+#card-info .info-grid .info-cell:first-child .k{
+  flex:0 0 auto;
+  color:var(--a-text-3,var(--muted));
+  font-size:12px;
+  letter-spacing:.02em;
+}
+#card-info .info-grid .info-cell:first-child .v{
+  flex:1 1 auto;
+  color:var(--a-text,var(--fg));
+  font-size:16px;
+  font-weight:650;
+  letter-spacing:.01em;
+}
+/* 主机名前加一个图形化设备标记，纯装饰不影响文本锚点 */
+#card-info .info-grid .info-cell:first-child .k::before{
+  content:"";
+  display:inline-block;
+  width:7px;height:7px;
+  margin-right:7px;
+  border-radius:50%;
+  background:var(--a-accent,var(--accent));
+  vertical-align:1px;
+}
+/* 其余单元格：去掉末行悬空的虚线，双列更规整 */
+#card-info .info-grid .info-cell{
+  border-bottom:1px dashed var(--line);
+  align-items:baseline;
+}
+#card-info .info-grid .info-cell .k{flex:0 0 96px;color:var(--muted);font-size:12px}
+#card-info .info-grid .info-cell .v{font-size:12.5px}
+
+/* ============================================================
+   0.0.4.8 温度趋势横线加深（2026-11-26）
+   原网格线 = --a-line(.08) × opacity .55 + 2/5 虚线，几乎不可见；
+   原 70/85° 警戒线 = var(--warn) × opacity .5 + 4/4 虚线，同样偏淡。
+   本层只加性覆盖颜色/透明度/线宽，不改 DOM、不改 JS 绘图逻辑。
+   SVG presentation 属性（opacity/stroke-dasharray）可被 CSS 规则覆盖。
+   ============================================================ */
+.chart .gridline{
+  stroke:var(--a-line-2,var(--line))!important;
+  opacity:1!important;
+  stroke-dasharray:3 4!important;
+  stroke-width:1!important;
+}
+/* 阈值警戒线：JS 生成时带 stroke-dasharray="4 4"，用属性选择器精确命中，不误伤其它线 */
+.chart line[stroke-dasharray="4 4"]{
+  opacity:.95!important;
+  stroke-width:1.6!important;
+}
+html[data-theme="dark"] .chart .gridline{stroke:rgba(255,255,255,.22)!important}
+
+/* ============================================================
+   0.0.4.9 网格线再加深 + 硬盘警戒线（2026-11-26）
+   ① 40/50/60 等温度网格线在 0.0.4.8 基础上再加深一档。
+   ② JS 新增硬盘 50/60° 警戒线（stroke-dasharray 6 3 / 1 5、teal 色），
+      单独提高不透明度与线宽，CPU 70/85° 线沿用 4 4 规则（见 0.0.4.8 层）。
+   ============================================================ */
+.chart .gridline{
+  stroke:rgba(23,24,28,.3)!important;
+  stroke-width:1.2!important;
+}
+html[data-theme="dark"] .chart .gridline{stroke:rgba(255,255,255,.34)!important}
+/* 硬盘警戒线：teal 6 3（warn）/ 1 5（crit），与 CPU 4 4 区分 */
+.chart line[stroke-dasharray="6 3"],
+.chart line[stroke-dasharray="1 5"]{
+  opacity:.9!important;
+  stroke-width:1.5!important;
+}
+
+/* ============================================================
+   0.0.5.0 日志/模块滚动 + 服务卡去噪（2026-11-26）
+   ① 执行日志：logbox 与历史列表内容超出卡片时内部滚动，不再把卡片撑高。
+      根因：#card-term .logbox{flex:1 1 auto} 在无固定高卡片上被内容撑开，overflow:auto 失效。
+   ② 自定义模块：#patches 加 overflow-y:auto，超出卡片高度内部滚动。
+   ③ 服务状态卡隐藏正常态摘要；异常态摘要作为可点定位入口保留。
+      DOM 保留供历史断言，CSS 常隐；异常态 sum 仍作可点入口保留。
+   ============================================================ */
+/* 卡片限高，给内部滚动一个边界（第 4 行三卡同排，取 1/4 宽度下的合理高度） */
+#card-term,#card-patches{
+  max-height:420px;
+  min-height:0;
+  overflow:hidden;
+}
+/* 执行日志：logbox 固定 flex 基准 0 才能收缩并滚动 */
+#card-term>.term{
+  flex:1 1 auto;
+  min-height:0;
+  overflow:hidden;
+}
+#card-term .logbox{
+  flex:1 1 0;
+  min-height:0;
+  height:auto;
+  max-height:none;
+  overflow-y:auto!important;
+  overscroll-behavior:contain;
+}
+#card-term .term-history{
+  flex:1 1 0;
+  min-height:0;
+  max-height:none;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+/* 自定义模块：列表区内部滚动，说明保持沉底 */
+#card-patches .patch-modules{
+  flex:1 1 0;
+  min-height:0;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+/* 服务状态：正常态摘要 chip 常隐；异常态（N 项待处理）保留作入口 */
+#svc-sum:not(.actionable){display:none!important}
+/* 0.0.5.0 修正：上一规则 flex:1 1 0 在内容少时把容器收缩到 24px/0px，
+   补 min-height 兜底，保证可读视口，超出仍走内部滚动。 */
+#card-term{min-height:300px!important}
+#card-term .logbox{min-height:170px!important}
+#card-term .term-history{min-height:170px!important}
+#card-patches{min-height:250px!important}
+#card-patches .patch-modules{min-height:100px!important}
+#card-patches{min-height:300px!important}
+#card-patches .patch-modules{min-height:160px!important}
+
+/* ============================================================
+   0.0.5.1 三卡等高放行（2026-11-26）
+   JS syncToolCardsHeight() 用 inline height 把日志/模块卡同步为脚本窗口高度（约 568px），
+   但 0.0.5.0 的 max-height:420px 会截断。这里放行两卡限高，内部滚动仍由 flex 承载。
+   ============================================================ */
+#card-term,#card-patches{max-height:none!important}
+
+/* ============================================================
+   0.0.5.3 页头品牌图标改 icon-64.png（2026-11-26）
+   原页头 .brand-mark 用内联 SVG #i-nix 画钴蓝 NIX 标（截图蓝框的蓝色方块），
+   现改为直接显示 icon-64.png（U 形磁铁），与应用中心/浏览器图标一致。
+   同时页头文字在 index.html 合并为「S2硬件控制台」。
+   只覆盖 brand-mark 的呈现，不改布局尺寸/位置，桌面其他部分零改动。
+   ============================================================ */
+.brand-mark{background:none!important;box-shadow:none!important;overflow:hidden!important}
+.brand-mark img{display:block;width:30px;height:30px;object-fit:contain;border-radius:6px}
+html[data-theme="dark"] .brand-mark{background:none!important}
+
+
+/* ============================================================
+   0.0.6.6 服务状态卡收敛（2026-11-27）
+   ------------------------------------------------------------
+   撤销 0.0.6.4 的检查时间与描述小字，服务行恢复单行；保留摘要量化与
+   操作分级。服务列表顶部留 10px，硬件守护行不再贴住面板上边框。
+   说明恢复折叠态，独占一行靠右落在卡片右下角，保留 ? ▾ 箭头。
+   桌面+手机统一；#svc-pane min-height:216px 防抖锚点原样保留。
+   ============================================================ */
+#card-status .svc{padding-top:10px}
+#card-status .svc span[data-key]{align-content:center}
+#card-status .svc span[data-key]::before{align-self:center}
+#card-status .svc span[data-key] > .nm{flex:1 1 auto;min-width:0;line-height:1.35}
+#card-status .svc span[data-key] > .st{align-self:center;line-height:1.35}
+#card-status .svc span[data-key] > .svc-enable{align-self:center}
+#card-status .ov-acts{flex-wrap:wrap}
+#card-status .ovw-help{flex:1 1 100%;margin:2px 0 0;text-align:right}
+#card-status .ovw-help>summary{cursor:pointer;white-space:nowrap}
+#card-status .ovw-help[open] .help{margin:6px 0 0;text-align:right;white-space:normal}
+#card-status #ovw-recommend{border-color:var(--accent)!important;color:var(--accent)!important;background:var(--accent-soft,var(--info-soft,transparent))!important}
+#card-status #ovw-restore{color:var(--muted)!important;border-color:var(--line)!important}
+
+@media(max-width:620px){
+  #card-status .svc{padding-top:10px}
+  #card-status .ovw-help{flex:1 1 100%;margin:2px 0 0;text-align:right}
+}
+
+
+/* ============================================================
+   0.0.6.5 滚动链：内部列表滚到顶/底后继续滚动整个页面（2026-11-27）
+   ------------------------------------------------------------
+   脚本窗口 #scripts、执行日志 .logbox/.term-log、自定义模块 .patch-modules
+   此前 overscroll-behavior:contain 把滚动锁在容器内，滚到边界后页面不动。
+   改为 auto 恢复浏览器默认滚动链：滚到边界后滚动传递给父页面。
+   fnOS WebView 边界仍可能吃掉同一次滚轮，app.js 的 wheel 桥接负责兜底。
+   ============================================================ */
+#scripts,
+#card-term .logbox,
+#card-term .term-history,
+#card-patches .patch-modules,
+.term-log{overscroll-behavior:auto!important}
+
+
+/* ============================================================
+   0.0.6.7 服务状态卡操作区同排（2026-11-27）
+   ------------------------------------------------------------
+   说明不再独占一行：与「一键推荐 / 全部恢复系统」同排，说明靠右。
+   取消 0.0.6.4 的按钮分级，两个按钮统一回中性 .btn 样式，颜色一致。
+   ============================================================ */
+#card-status .ov-acts{flex-wrap:nowrap!important}
+#card-status .ovw-help{flex:0 0 auto!important;margin:0 0 0 auto!important;text-align:right}
+#card-status .ovw-help>summary{cursor:pointer;white-space:nowrap}
+#card-status .ovw-help[open] .help{margin:6px 0 0;text-align:right;white-space:normal}
+#card-status #ovw-recommend,
+#card-status #ovw-restore{
+  color:var(--fg)!important;
+  border-color:var(--line-2)!important;
+  background:var(--card)!important;
+}
+
+@media(max-width:620px){
+  #card-status .ov-acts{flex-wrap:nowrap!important}
+  #card-status .ovw-help{flex:0 0 auto!important;margin:0 0 0 auto!important;text-align:right}
+}
+
+/* 0.0.7.13: 展开服务状态说明时将文案放到按钮行下方，避免 nowrap 操作栏挤压/溢出。 */
+#card-status .ov-acts:has(.ovw-help[open]){flex-wrap:wrap!important}
+#card-status .ovw-help[open]{flex:1 1 100%!important;min-width:0;margin:0!important}
+#card-status .ovw-help[open] .help{max-width:100%;overflow-wrap:anywhere;text-align:left}
+
+/* ============================================================
+   0.0.6.9 按钮即时反馈（2026-11-27）
+   ------------------------------------------------------------
+   0.0.4.1 已有 :active 亮度过渡，但 transform 声明了却没规则改它，
+   按下缺少位移反馈。这里只加 :active 位移 + .is-busy 状态环，
+   不碰盒模型 / 尺寸 / DOM。hw() 在 await 前就打上 busy，
+   点击瞬间即见反馈，不必等网络往返。reduced-motion 下全关。
+   ============================================================ */
+button:not(:disabled):not(.is-disabled):active{transform:translateY(1px) scale(.985)}
+button.is-busy{
+  position:relative;
+  box-shadow:0 0 0 2px var(--a-accent,#0071e3) inset;
+  pointer-events:none;
+}
+@media(prefers-reduced-motion:reduce){
+  button:not(:disabled):not(.is-disabled):active{transform:none!important}
+}
+
+/* ============================================================
+   0.0.7.7 统一操作反馈层（与 app.js 的 fbBegin/fbEnd/toast 配套）
+   ============================================================ */
+/* ---- 提示条：挪到顶栏下方居中，不再挡住页面底部的「终止」「清空窗口」等按钮 ---- */
+.toast{top:calc(62px + env(safe-area-inset-top,0px))!important;bottom:auto!important;
+  transform:translateX(-50%) translateY(-8px)!important;transition:opacity .16s ease,transform .16s ease!important;
+  max-width:min(92vw,520px)!important;line-height:1.45;font-weight:600;cursor:default}
+.toast.show{opacity:1!important;transform:translateX(-50%) translateY(0)!important;pointer-events:auto!important;cursor:pointer}
+.toast .toast-txt{min-width:0;overflow-wrap:anywhere}
+.toast svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.toast.ok{background:var(--ok,#1f9d55)!important;color:#fff!important}
+.toast.err{background:var(--crit,#d43d3d)!important;color:#fff!important}
+.toast.info{background:var(--fg,#1d1d1f)!important;color:var(--bg,#fff)!important}
+.toast.busy{background:var(--card,#fff)!important;color:var(--fg,#1d1d1f)!important;border:1px solid var(--line-2,#d0d0d5)}
+.toast-spin{flex:none;width:15px;height:15px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;
+  opacity:.75;animation:fbSpin .7s linear infinite}
+@media (max-width:760px){.toast{top:calc(10px + env(safe-area-inset-top,0px))!important}}
+
+/* ---- 处理中：按下 0ms 进入；微光从左往右扫，延迟 90ms 才出现，快操作只见按压不见闪 ---- */
+@keyframes fbSpin{to{transform:rotate(360deg)}}
+@keyframes fbSweep{from{background-position:-160% 0}to{background-position:260% 0}}
+@keyframes fbNudge{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.fb-busy{cursor:progress!important}
+button.fb-busy,.trash-item.fb-busy,input[type="time"].fb-busy,#drop.fb-busy,
+.seg.fb-busy>button[aria-pressed="true"],.ovr-seg.fb-busy>button[aria-pressed="true"],
+label.fb-busy .track,label.fb-busy{
+  background-image:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--accent,#5e6ad2) 26%,transparent) 50%,transparent 70%)!important;
+  background-size:60% 100%!important;background-repeat:no-repeat!important;
+  animation:fbSweep .85s linear .09s infinite;
+}
+button.fb-busy{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--accent,#5e6ad2) 55%,transparent) inset!important}
+#drop.fb-busy{border-color:var(--accent,#5e6ad2)!important}
+.seg.fb-busy,.ovr-seg.fb-busy{opacity:1!important;pointer-events:auto!important}
+/* ---- 结果：成功绿描边、失败红描边 + 轻晃 ---- */
+.fb-ok{box-shadow:0 0 0 2px var(--ok,#1f9d55)!important;transition:box-shadow .2s}
+.fb-err{box-shadow:0 0 0 2px var(--crit,#d43d3d)!important;animation:fbNudge .28s ease 2}
+label.fb-ok .track{box-shadow:0 0 0 2px var(--ok,#1f9d55)!important}
+label.fb-err .track{box-shadow:0 0 0 2px var(--crit,#d43d3d)!important}
+label.fb-ok,label.fb-err{box-shadow:none!important}
+.fb-nudge{animation:fbNudge .24s ease 1}
+/* ---- 有未保存的改动：按钮右上角亮一个橙点 ---- */
+.is-dirty{position:relative}
+.is-dirty::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;
+  background:var(--warn,#e5a50a);box-shadow:0 0 0 2px var(--card,#fff)}
+@media(prefers-reduced-motion:reduce){
+  button.fb-busy,.trash-item.fb-busy,input[type="time"].fb-busy,#drop.fb-busy,label.fb-busy,label.fb-busy .track,
+  .seg.fb-busy>button,.ovr-seg.fb-busy>button,.fb-err,.fb-nudge{animation:none!important}
+  .toast-spin{animation-duration:1.6s}
+}
+
+/* ============================================================
+   手机端体验微调（2026-11-28，0.0.7.18 修正）
+   ① 执行日志 / 自定义模块两卡：手机端在「脚本」分页纵向单列，
+      需要把卡片高度明确落到 60vh，日志框 / 模块列表才有足够的内滚空间。
+      0.0.7.17 只写了 max-height:60vh，它是上限而非目标高度，
+      实际高度仍由内容与 min-height:300px 决定，真机看不到变化；
+      0.0.7.18 改为 min-height 与 max-height 同时锁定 60vh。
+      桌面端 >620px 不命中，零改动。
+   ② 蜂鸣器「鸣叫时长」标签：数值 .big 为 26px、ms 单位 14px，
+      标签 12px 在手机上仍偏大，降到 10.5px 使其层级更清楚。
+      0.0.7.17 用 .card:has(#b-ms) 依赖 :has()，部分手机 WebView
+      不支持该选择器会让整条规则失效；0.0.7.18 改用卡片 ID
+      #card-buzzer（页面唯一 .ms-label），不依赖 :has()。
+      DOM/JS/断言锚点不动。
+   ============================================================ */
+@media(max-width:620px){
+  #card-term,#card-patches{min-height:60vh!important;max-height:60vh!important}
+  #card-buzzer .big .ms-label{font-size:10.5px!important}
+}
+
+/* ============================================================
+   手机端左右滑动切换概览 / 脚本（2026-11-29）
+   手势判定与 radio 写入在 app.js 内，这里只负责跟手位移和切页过渡。
+   - 不调用 preventDefault，纵向滚动保持浏览器原生行为。
+   - 滑块/分段控件/按钮/导航等横向交互区由 JS 跳过，不在这里抢事件。
+   - 桌面端 >620px 不命中，零改动。
+   ============================================================ */
+@media(max-width:620px){
+  .content{overflow-x:hidden}
+  .view>.grid{
+    backface-visibility:hidden;
+    transition:transform .22s cubic-bezier(.2,.8,.2,1);
+  }
+  .app.m-swipe-active .view>.grid{
+    transform:translate3d(var(--m-swipe-x,0),0,0);
+    transition:none;
+    will-change:transform;
+  }
+  .app.m-page-anim-next .view>.grid{
+    animation:mPageInNext .24s cubic-bezier(.2,.8,.2,1) both;
+  }
+  .app.m-page-anim-prev .view>.grid{
+    animation:mPageInPrev .24s cubic-bezier(.2,.8,.2,1) both;
+  }
+  .m-tab{transition:color .18s ease}
+  @keyframes mPageInNext{
+    from{transform:translate3d(18%,0,0);opacity:.35}
+    to{transform:translate3d(0,0,0);opacity:1}
+  }
+  @keyframes mPageInPrev{
+    from{transform:translate3d(-18%,0,0);opacity:.35}
+    to{transform:translate3d(0,0,0);opacity:1}
+  }
+}

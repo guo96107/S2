@@ -1,0 +1,241 @@
+"""Auto packaging entry point for the S2 console project.
+
+What it does, in order:
+  1. Hash the package-relevant source files.
+  2. Read the current version from pkg/manifest and bump the 4th segment.
+  3. Update pkg/manifest (version + changelog) and README.md version.
+  4. Pick the newest release FPK as the repack input.
+  5. Call repack.py to build the new FPK (it also syncs pkg/app.tgz).
+  6. Verify release structure, checksum and source/package byte equality.
+  7. Write a stamp file so unchanged sources are not packaged twice.
+
+Usage:
+  python s2hwctl/auto_pack.py --message "手机端左右滑动切页"
+  python s2hwctl/auto_pack.py --message "..." --version 0.0.8.1
+  python s2hwctl/auto_pack.py --message "..." --force
+
+Version rule:
+  0.0.7.18 -> 0.0.7.19. The 4th segment is the release revision. When it
+  reaches 99, roll over to the 3rd segment and reset the revision to 1
+  (0.0.7.99 -> 0.0.8.1). Use --version only for an explicit override.
+"""
+import argparse
+import datetime
+import hashlib
+import io
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tarfile
+
+
+W = pathlib.Path(__file__).resolve().parent
+ROOT = W.parent
+MANIFEST = W / "pkg" / "manifest"
+README = ROOT / "README.md"
+RELEASES = ROOT / "releases"
+REPACK = W / "repack.py"
+STAMP = W / ".pack_state.json"
+
+# Files whose content defines a new build. Build artifacts, release outputs and
+# version text are intentionally excluded so packaging itself never re-triggers.
+HASH_PATHS = [
+    W / "app",
+    W / "pkg" / "cmd",
+    W / "pkg" / "wizard",
+    W / "pkg" / "config",
+    REPACK,
+]
+
+
+def version_tuple(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def current_version():
+    text = MANIFEST.read_text(encoding="utf-8")
+    m = re.search(r"(?m)^version\s*=\s*(\d+\.\d+\.\d+\.\d+)\s*$", text)
+    if not m:
+        raise RuntimeError("cannot read version from pkg/manifest")
+    return m.group(1)
+
+
+def next_version(v):
+    parts = list(version_tuple(v))
+    if parts[3] >= 99:
+        parts[2] += 1
+        parts[3] = 1
+    else:
+        parts[3] += 1
+    return ".".join(str(x) for x in parts)
+
+
+def iter_source_files():
+    for base in HASH_PATHS:
+        if base.is_file():
+            yield base
+            continue
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            if "__pycache__" in p.parts or p.suffix == ".pyc":
+                continue
+            yield p
+
+
+def source_hash():
+    h = hashlib.sha256()
+    for p in iter_source_files():
+        rel = p.resolve().relative_to(ROOT).as_posix()
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def load_stamp():
+    if not STAMP.exists():
+        return None
+    try:
+        return json.loads(STAMP.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+
+
+def latest_release():
+    candidates = []
+    for p in RELEASES.glob("*.fpk"):
+        m = re.search(r"(\d+\.\d+\.\d+\.\d+)", p.name)
+        if m:
+            candidates.append((version_tuple(m.group(1)), p.stat().st_mtime, p))
+    if not candidates:
+        raise RuntimeError("no versioned .fpk found in releases/")
+    candidates.sort(key=lambda x: (x[0], x[1]))
+    return candidates[-1][2]
+
+
+def safe_filename(message):
+    s = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", message).strip(" ._")
+    return s[:28] or "自动打包"
+
+
+def update_manifest(version, message):
+    text = MANIFEST.read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^version\s*=.*$", "version = " + version, text, count=1)
+    changelog = "%s｜%s" % (version, message)
+    text = re.sub(r"(?m)^(changelog\s*=\s*).*$",
+                  lambda m: m.group(1) + changelog, text, count=1)
+    MANIFEST.write_text(text, encoding="utf-8", newline="\n")
+
+
+def update_readme(version):
+    text = README.read_text(encoding="utf-8")
+    text, n = re.subn(r"(当前源码版本以 `s2hwctl/pkg/manifest` 为准（)\d+\.\d+\.\d+\.\d+()）",
+                      lambda m: m.group(1) + version + m.group(2) + "）", text, count=1)
+    if n != 1:
+        raise RuntimeError("cannot update version in README.md")
+    README.write_text(text, encoding="utf-8", newline="\n")
+
+
+def verify_package(fp, version):
+    with tarfile.open(fp, "r:gz", encoding="utf-8") as t:
+        names = set(t.getnames())
+        required = {"app.tgz", "manifest", "cmd/main", "cmd/install_callback",
+                    "cmd/uninstall_callback", "cmd/upgrade_callback"}
+        missing = required - names
+        if missing:
+            raise RuntimeError("release missing members: %s" % sorted(missing))
+        manifest = t.extractfile("manifest").read().decode("utf-8")
+        app = t.extractfile("app.tgz").read()
+
+    m = re.search(r"(?m)^version\s*=\s*(\S+)\s*$", manifest)
+    if not m or m.group(1) != version:
+        raise RuntimeError("release version mismatch")
+    c = re.search(r"(?m)^checksum=(\S+)", manifest)
+    if not c:
+        raise RuntimeError("release manifest has no checksum")
+    md5 = hashlib.md5(app).hexdigest()
+    if c.group(1) != md5:
+        raise RuntimeError("checksum != app.tgz md5")
+
+    with tarfile.open(fileobj=io.BytesIO(app), mode="r:gz", encoding="utf-8") as a:
+        for rel in ("linear-design.css", "index.html", "app.js"):
+            src = (W / "app" / "server" / "public" / rel).read_bytes()
+            pkg = a.extractfile("server/public/" + rel).read()
+            if src != pkg:
+                raise RuntimeError("packaged %s is stale" % rel)
+    return md5
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Auto bump version and build FPK")
+    ap.add_argument("--message", default="自动打包：源码更新",
+                    help="changelog text for this build")
+    ap.add_argument("--version", help="explicit version override")
+    ap.add_argument("--force", action="store_true",
+                    help="build even when source hash is unchanged")
+    args = ap.parse_args()
+
+    digest = source_hash()
+    stamp = load_stamp()
+    if not args.force and stamp and stamp.get("hash") == digest:
+        print(json.dumps({"skipped": True, "reason": "no source changes",
+                          "hash": digest, "version": stamp.get("version")},
+                         ensure_ascii=False))
+        return 0
+
+    version = args.version or next_version(current_version())
+    if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version):
+        raise SystemExit("invalid version: %s" % version)
+    if any(version == x.group(1) for x in
+           [re.search(r"(\d+\.\d+\.\d+\.\d+)", p.name)
+            for p in RELEASES.glob("*.fpk")] if x):
+        raise SystemExit("version already released: %s" % version)
+
+    src_fp = latest_release()
+    out_fp = RELEASES / ("S2控制台-%s-%s.fpk" % (version, safe_filename(args.message)))
+    if out_fp.exists():
+        raise SystemExit("output already exists: %s" % out_fp)
+
+    old_manifest = MANIFEST.read_bytes()
+    old_readme = README.read_bytes()
+    try:
+        update_manifest(version, args.message)
+        update_readme(version)
+        subprocess.run([sys.executable, str(REPACK), str(src_fp), str(out_fp)],
+                       check=True)
+        md5 = verify_package(out_fp, version)
+    except Exception:
+        MANIFEST.write_bytes(old_manifest)
+        README.write_bytes(old_readme)
+        if out_fp.exists():
+            out_fp.unlink()
+        raise
+
+    STAMP.write_text(json.dumps({
+        "version": version,
+        "hash": digest,
+        "package": str(out_fp),
+        "message": args.message,
+        "built_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+
+    print(json.dumps({
+        "built": True,
+        "version": version,
+        "input": str(src_fp),
+        "package": str(out_fp),
+        "size": out_fp.stat().st_size,
+        "checksum": md5,
+        "hash": digest,
+    }, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

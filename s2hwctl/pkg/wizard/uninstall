@@ -1,0 +1,21 @@
+[
+    {
+        "stepTitle": "数据处理",
+        "items": [
+            {
+                "type": "radio",
+                "field": "wizard_data_action",
+                "label": "卸载后如何处理本应用的配置与上传脚本",
+                "options": [
+                    { "label": "保留（重新安装可继续使用）", "value": "keep" },
+                    { "label": "删除", "value": "delete" }
+                ],
+                "initValue": "keep"
+            },
+            {
+                "type": "tips",
+                "helpText": "卸载只移除本应用自己的 s2hw-daemon、定时开关机 unit 与配置；DTB、/boot、旧补丁脚本（fan-control / selfheal / install-1014 等）与 patches.d 里的兼容模块都不删（选「删除」才会反安装 patches.d 模块）。"
+            }
+        ]
+    }
+]

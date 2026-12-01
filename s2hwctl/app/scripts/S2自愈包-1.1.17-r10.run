@@ -1,0 +1,974 @@
+#!/bin/bash
+#S2PKG:type=patch ver=1.1.17 root=1 target=server
+# =====================================================================
+# S2è‡ªæ„ˆæœ€å°åŒ….run â€”â€” S2ï¼ˆRK3568 / WITXIAOHUIï¼‰è®¾å¤‡æ ‘æœ€å°è‡ªæ„ˆ å®‰è£…Â·å¸è½½Â·æŸ¥çœ‹ ä¸‰åˆä¸€
+#
+# ä¸€ä¸ªåŒ…ã€ä¸€ä»½æ¸…å•ï¼Œå®‰è£…ä¸å¸è½½æ°¸è¿œåŒç‰ˆæœ¬ï¼š
+#   å®‰è£…ï¼šå®šåˆ¶ DTB + fnEnv è‡ªæ„ˆ + ç¬¬ä¸€æ—¶é—´ç¦ç”¨å…¶ä»–ä¼šæ”¹ fnEnv/dtb çš„é’©å­
+#   å¸è½½ï¼šæŒ‰åŒä¸€ä»½æ¸…å•æŠŠæœ¬åŒ…çš„é’©å­/è„šæœ¬/é…ç½®/çŠ¶æ€å…¨éƒ¨æ‹†æ‰ï¼›ä¸è¿˜åŸã€ä¸äº¤è¿˜ä»»ä½•ä¸œè¥¿ï¼Œåªæç¤ºï¼›
+#         /boot ä¸‹çš„ DTB ä¸ fdtfile ä¸€å¾‹ä¸åŠ¨ â€”â€” æœ¬åŒ…çš„ DTB å…¼å®¹æ—§ç‰ˆï¼Œ
+#         æŠ˜å›æ—§å­—èŠ‚ç­‰äºæŠŠä¸€ä»½æœ‰ç¼ºé™·çš„è®¾å¤‡æ ‘æ”¾å›å¼•å¯¼é“¾ï¼Œæ²¡æœ‰æ„ä¹‰ã€‚
+#         æ—§çš„ dtb å­—èŠ‚æ”¶åœ¨ /var/backups/s2-heal-*.tar.gz é‡Œï¼Œéœ€è¦æ—¶è‡ªå·±å–ã€‚
+#
+# ç”¨æ³•ï¼š
+#   bash <åŒ…>.run --check                     # å… rootï¼šåªæ ¡éªŒåŒ…å®Œæ•´æ€§
+#   bash <åŒ…>.run --status                    # å… rootï¼šåªè¯»æŸ¥çœ‹ç°çŠ¶
+#   bash <åŒ…>.run --install  --dry-run        # å… rootï¼šæ‰“å°å®‰è£…è®¡åˆ’
+#   sudo bash <åŒ…>.run --install              # å®‰è£…
+#   bash <åŒ…>.run --uninstall --dry-run        # å… rootï¼šæ‰“å°å¸è½½è®¡åˆ’
+#   sudo bash <åŒ…>.run --uninstall            # å¸è½½ï¼ˆä¼šå…ˆé—®ä¸€å¥ï¼‰
+#   sudo bash <åŒ…>.run --uninstall --yes      # ä¸é—®ï¼Œç›´æ¥å¸
+#
+# ä¸å…¶ä»–è¡¥ä¸çš„å…³ç³»ï¼ˆæœ¬åŒ…ç«‹åœºï¼‰ï¼š
+#   å®ˆæŠ¤ç­‰çº§ï¼šæœ¬åŒ…åšåˆ°äºŒçº§ã€ŒåŒçº§äº’æ–¥ã€ï¼Œ1.0.0 ä¸å¸‚é¢å¤šæ•° dtb è¡¥ä¸åœåœ¨ä¸€çº§ã€Œçº¯è‡ªæ„ˆã€â€”â€”
+#   è¿™æ˜¯æœ¬åŒ…çš„ä¸»è¦å·®å¼‚ç‚¹ã€‚
+#     ä¸€çº§ çº¯è‡ªæ„ˆ  ï¼šåªé˜² OTA / ç³»ç»Ÿå‡çº§è¦†ç›–è‡ªå·±å£°æ˜çš„ fnEnv ä¸ dtbï¼Œä¸ç®¡åˆ«äººè£…ä»€ä¹ˆã€‚
+#     äºŒçº§ åŒçº§äº’æ–¥ï¼šåœ¨ä¸€çº§ä¹‹ä¸Šï¼Œè¯†åˆ«å¹¶å‹åˆ¶ã€ŒåŒç±»å‹å…¶ä»– DTB è‡ªæ„ˆè¡¥ä¸ã€ï¼Œé˜²æ­¢ä¸¤å¥—è‡ªæ„ˆäº’ç›¸å›æ»šã€‚
+#     ä¸‰çº§ æŠ—æ”»å‡»  ï¼šé˜²æ¶æ„ç¨‹åºç¯¡æ”¹ã€ä¼ªè£…ä¸ç»•è¿‡ï¼›æœ¬åŒ…æœªå®ç°ï¼Œä¹Ÿä¸å£°ç§°å®ç°ã€‚
+#   äºŒçº§çš„åšæ³•ï¼šå‘ç°åˆ«çš„è‡ªæ„ˆå±‚ä¸æ‹’ç»å®‰è£…ï¼Œè£…å®Œç«‹åˆ»å¤„ç½®â€”â€”ä¼šæ”¹ fnEnv/dtb çš„è„šæœ¬ / drop-in /
+#   å…³æœºé’©å­ç›´æ¥ç§»é™¤ï¼ˆåˆ¤æ®å³å†…å®¹ï¼Œåœ¨ã€Œè¯¯è£…ã€æ¨¡å‹ä¸‹ä¸å­˜åœ¨è¯¯æ€ï¼›åˆ å‰è®° è·¯å¾„+md5 åˆ° removed.logï¼‰ï¼Œ
+#   systemd unit æœ¬ä½“åªå†™ drop-in æ¡ä»¶åŒ–ç¦ç”¨ã€ä¸åˆ  unit æ–‡ä»¶ã€‚--uninstall ä¸è¿˜åŸã€ä¸äº¤è¿˜ï¼Œåªæç¤ºã€‚
+#   äºŒçº§ä¸ç­‰äºå®‰å…¨é˜²æŠ¤ï¼šå®ƒé˜²è¯¯è£…ã€ä¸é˜²æ¶æ„ç»•è¿‡ã€‚
+#
+# å‰ç½®ï¼šç°åœ¨çš„ DTB æ˜¯å®Œæ•´åˆè§„çš„ä¸€å¥—ï¼ŒfnOS è‡ªå¸¦æœåŠ¡ä¸é©±åŠ¨å°±èƒ½æ¥ç®¡ç¡¬ä»¶ï¼›
+#       æ—§è¡¥ä¸é‚£å¥—â€œæœ‰ç¼ºé™·çš„ dtb + ä¸€å †æœåŠ¡å»è¡¥â€å·²ç»ä¸æˆç«‹ã€‚
+#
+# ä¸å«å…³æœºé’©å­ï¼šæœ¬åŒ…åªç®¡å¼€æœºä¸å®æ—¶ä¸¤å¤„ï¼ˆ--boot / --realizeï¼‰ã€‚å…³æœºæŒ‡ç¤ºç¯ä¸æç¤ºéŸ³
+# å±äºé€‰è£…çš„ç¾åŒ–åŒ…ï¼ˆled-shutdown.serviceï¼‰ï¼Œè·Ÿæœ¬åŒ…å®Œå…¨åˆ†ç¦»ã€‚
+# 1.1.1 åŠæ›´æ—©è‡ªå¸¦çš„ /etc/systemd/system-shutdown/zz-s2-dtb-guard.sh ä¼šåœ¨å®‰è£…/å¸è½½æ—¶
+# è‡ªåŠ¨é€€å½¹ï¼ˆå…ˆç•™åº•åˆ°å¤‡ä»½ç›®å½•å†åˆ ï¼‰ï¼Œä¸éœ€è¦ä½ æ‰‹å·¥æ¸…ã€‚
+#
+# åŒ…ä¿¡æ¯ï¼šç‰ˆæœ¬ 1.1.17ï¼ˆåˆè§„ç‰ˆ r10ï¼šè¡¥å› drivetemp â€”â€” ç¡¬ç›˜æ¸©åº¦ä¸å†ä¾èµ–æ¶ˆå¤±çš„è£…æœºè„šæœ¬ï¼‰
+# r10 ç›¸å¯¹ r9ï¼šå”¯ä¸€æ”¹åŠ¨æ˜¯æ¸…å•ä¸è½½è·å„åŠ ä¸€é¡¹ /etc/modules-load.d/drivetemp.confï¼ˆ188 Bï¼Œmd5 53361b90â€¦ï¼‰ã€‚
+#             æ—§ä½“ç³»ç”±è£…æœºè„šæœ¬è½ç›˜è¯¥æ–‡ä»¶ã€ä¸” fan-control.sh å¯åŠ¨æ—¶å† modprobeï¼Œä¸¤å¤„åŒä¿é™©ï¼›
+#             æ¢ä»£æˆ s2hw-daemon + æ ‡å‡† hwmon ç›´è¯»åä¸¤å¤„éƒ½é€€å½¹ï¼Œæ–°ä»£ç æ²¡æœ‰ä¸€è¡Œä¼šåŠ è½½ drivetempï¼Œ
+#             /sys/class/hwmon ä¸‹å°±æ²¡æœ‰ drivetemp èŠ‚ç‚¹ï¼Œé£æ‰‡å¡ã€Œå–æ¸©é€šé“ã€åªèƒ½æ˜¾ç¤ºã€Œâ€”ã€ï¼Œ
+#             ç¡¬ç›˜æ¸©åº¦ä¸æ•´æ¡ç¡¬ç›˜æ›²çº¿å¤±æ•ˆã€‚æœ¬åŒ…æŠŠå®ƒé‡æ–°çº³å…¥å¼€æœºåŠ è½½ã€‚
+# r7 ç›¸å¯¹ r6ï¼šé‡‡é›†æé€Ÿâ€”â€”UNITDIRS æŒ‰çœŸå®è·¯å¾„å»é‡ï¼ˆ/lib ä¸ /usr/lib æ˜¯åŒä¸€ç›®å½•ï¼Œè¿‡å»æ•´ç›®å½•æ‰«ä¸¤éï¼‰ï¼›
+#             unit ä¸ drop-in æ”¹ã€Œæ¯ç›®å½•ä¸€æ¬¡ awkã€ï¼Œä¸å†æ¯ä¸ªæ–‡ä»¶ fork ä¸€æ¬¡ grep + ä¸€æ¬¡ awkï¼ˆçœŸæœº CPU 34.8s çš„ä¸»å› ï¼‰ï¼›
+#             /opt æ”¹é€’å½’ï¼ˆè¿‡å»åªæ‰«é¡¶å±‚ï¼Œå­ç›®å½•é‡Œçš„é’©å­æ¼å¤„ç½®ï¼‰ï¼›è„šæœ¬ç›®å½•æ”¹æ‰¹é‡ grep -lEï¼›hit_via_source åŠ ç»“æœç¼“å­˜ï¼›
+#             ä¸‰ä¸ª unit çš„ TimeoutStartSec 90â†’180ï¼Œé˜²ç›®å½•å¢é•¿åè¶…æ—¶
+# r6 ç›¸å¯¹ r5ï¼šè½½è·é¦–ä¿®â€”â€”.path è¡¥ 5 ä¸ªå¯¹æ‰‹è½ç‚¹ï¼›enforce æŒ‰ sha åˆ¤ç›®æ ‡ dtbï¼ˆä¸å†åªçœ‹å­˜åœ¨ï¼‰ï¼›--boot çš„ verify è®¡å…¥é€€å‡ºç ï¼›
+#             æ’æœŸå¤±è´¥æ¸… flagï¼›/boot æ”¹å®Œè¿˜å›åªè¯»ï¼›mv å¤±è´¥æ¸…ä¸´æ—¶æ–‡ä»¶ï¼›--release æç¤ºä¼šè¢« --realize æ’¤é”€
+# r5 ç›¸å¯¹ r4ï¼šè‡ªæ£€æœ‰ âœ˜ æ—¶ä¸å†è°æŠ¥ã€Œwatcher ä»åœæ­¢ã€â€”â€”watcher_on å·²æ‰§è¡Œå°±è¯´ã€Œå·²å°±ä½ã€æ˜¯è‡ªæ£€ä¸ç¬¦ã€
+# r4 ç›¸å¯¹ r3ï¼šè£…/å¸ dry-run éƒ½å… rootï¼›é€€å‡ºç»Ÿä¸€ on_exitï¼ˆå›æŒ‚ /bootã€é‡Šæ”¾ä¸´æ—¶ç›®å½•ã€å¤±è´¥è¯´æ¸… watcher ä¸å›æ»šï¼‰ï¼›
+#             fnEnv ç¼º fdtfile è¡Œåˆ™æ˜¾å¼è¿½åŠ ï¼›è‡ªæ£€æŒ‰ç­‰å€¼æ¯” fdtfileï¼›å¸è½½ race ä¸æœ€ç»ˆæ®‹ç•™åˆ†å¼€å®šæ€§
+#         è½½è· SHA256 e48cdb6275ae71d207260ac65634545882f9017031a002de3a0ce840acddece5
+# =====================================================================
+set -u
+SELF="$0"          # è‡ªè§£å‹è½½ä½“ï¼šä»è‡ªèº«æœ«å°¾å–è½½è·
+
+VERSION='1.1.17'
+PAYLOAD_SHA256='e48cdb6275ae71d207260ac65634545882f9017031a002de3a0ce840acddece5'
+DTB_MD5='5a72e85526b1372ffffaddee7c9da3e2'
+DTB_SIZE='74587'
+EXPECTED_MODEL='Rockchip RK3568 WITXIAOHUI S2 Board NAS'
+DTB_SHA256='6dc95aac914dfe5618f09027d31190ae0b84a7efdcc797fa0fa39ecfbbeeb509'
+
+DTB_NAME='rk3568-witxiaohui-s2.dtb'
+DTB_TARGET="/boot/dtb/rockchip/$DTB_NAME"
+FNENV='/boot/fnEnv.txt'
+SNAPSHOT='/boot/fnEnv.txt.ours'
+FDTFILE_LINE='fdtfile=rockchip/rk3568-witxiaohui-s2.dtb'
+FALLBACK_DTB='/boot/dtb/rockchip/rk3568-nanopi-r5s.dtb'
+GUARD='/usr/local/sbin/s2-dtb-guard.sh'
+GUARD_CONF='/etc/s2-dtb-guard.conf'
+GUARD_STATE='/var/lib/s2-dtb-guard'
+BKROOT='/var/backups'
+OLD_BK='/boot/.s2run-bak'          # æ—§ç‰ˆ 1.0.x çš„å¤‡ä»½ç›®å½•ï¼Œå¸è½½æ—¶ä¹Ÿè®¤
+STAMP=$(date +%Y%m%d-%H%M%S)
+
+R="${S2_ROOT:-}"                   # æµ‹è¯•æ²™ç®±æ ¹ï¼›çœŸæœºä¸ºç©º
+[ -n "$R" ] && export S2_ROOT      # å­è¿›ç¨‹ï¼ˆå®ˆå«è„šæœ¬ï¼‰ä¹Ÿèµ°åŒä¸€ä¸ªæ²™ç®±
+UNITS='fix-fnenv.service s2-dtb-guard.service s2-dtb-guard.path s2-dtb-guard-realize.service scsi-rescan.service'
+ENABLE='multi-user.target:fix-fnenv.service multi-user.target:s2-dtb-guard.service multi-user.target:s2-dtb-guard.path multi-user.target:scsi-rescan.service'
+
+MANIFEST='644|/boot/dtb/rockchip/rk3568-witxiaohui-s2.dtb|files/rk3568-witxiaohui-s2.dtb|5a72e85526b1372ffffaddee7c9da3e2
+644|/boot/dtb/rockchip/rk3568-nanopi-r5s.dtb|files/rk3568-witxiaohui-s2.dtb|5a72e85526b1372ffffaddee7c9da3e2
+755|/usr/local/sbin/fix-fnenv.sh|files/fix-fnenv.sh|666231b98d493278c06a8bc1b63bc108
+755|/usr/local/sbin/s2-dtb-guard.sh|files/s2-dtb-guard.sh|d22ba2993e6d17ba60c692f0a40a51ba
+644|/etc/systemd/system/fix-fnenv.service|files/fix-fnenv.service|f2bd278ee4e81c4df2c106cab39e5d4d
+644|/etc/systemd/system/s2-dtb-guard.service|files/s2-dtb-guard.service|ab31ecce2aaa88b25d0c71ac5afd593f
+644|/etc/systemd/system/s2-dtb-guard.path|files/s2-dtb-guard.path|a69b4ed11818424b3c2fd80eed3916cf
+644|/etc/systemd/system/s2-dtb-guard-realize.service|files/s2-dtb-guard-realize.service|4213299b0e29dcc620a3ee0794857192
+644|/etc/systemd/system/scsi-rescan.service|files/scsi-rescan.service|6af9a13708618da9493ad5ed6378fb6b
+644|/etc/s2-dtb-guard.conf|files/s2-dtb-guard.conf|17602bbd261ab6327ac358853ebf4e0c
+644|/var/lib/s2-dtb-guard/dtb.ref|files/rk3568-witxiaohui-s2.dtb|5a72e85526b1372ffffaddee7c9da3e2
+644|/etc/modules-load.d/drivetemp.conf|files/drivetemp.conf|53361b90f11e91f1229f31a491e98cff'
+
+say()  { printf '%s\n' "$*"; }
+step() { printf '\n[%s] %s\n' "$1" "$2"; }
+die()  { echo "âŒ $*" >&2; exit 1; }
+T()    { printf '%s%s' "$R" "$1"; }                  # è®¾å¤‡è·¯å¾„ â†’ å¸¦æ²™ç®±å‰ç¼€
+need_root() { [ -n "$R" ] && return 0; [ "$(id -u)" = 0 ] || die "è¯¥æ“ä½œéœ€è¦ rootï¼šsudo bash $0 $1"; }
+live() { [ -n "${S2_FORCE_LIVE:-}" ] && return 0; [ -z "$R" ] && [ -d /run/systemd/system ]; }
+sys()  { if live; then systemctl "$@" >/dev/null 2>&1 || true; else say "    (æ²™ç®±) would: systemctl $*"; fi; }
+# å®‰è£…/å¸è½½æœŸé—´å¿…é¡»ææ‰ã€Œå®æ—¶æ¸…ç†ã€ï¼šs2-dtb-guard.path ç›‘è§† /boot/dtbã€/usr/local/sbinã€
+# /etc/systemd/system ç­‰ç›®å½•ï¼Œæœ¬åŒ…å¾€è¿™äº›åœ°æ–¹å†™æ–‡ä»¶æ—¶å®ƒä¼š 2 ç§’åè§¦å‘ --realize â€”â€”
+# é‚£ä¸ªåˆ†æ”¯ä¼š enforceï¼ˆæ”¹ dtb/fnEnvã€è½ repair.flagï¼‰ï¼Œä¹Ÿä¼š ensure_claim + suppressï¼ˆé‡å»º
+# claim ä¸å¯¹æ‰‹ unit çš„ drop-inï¼‰ã€‚å†™å¾—æ­£å½“æ—¶ï¼Œè½»åˆ™å‡çº§åå¤šä¸€æ¬¡æ— è°“é‡å¯æ’æœŸï¼Œé‡åˆ™å¸è½½
+# å…ˆ --release æ¸…æ‰ claim/drop-inï¼Œå‡ ç§’å realize åˆæŠŠå®ƒå¤æ´»ï¼Œå¯¹æ‰‹ unit å¸å®Œè¿˜è¢«å‹ç€ã€‚
+# ä¸¤é“ä¿é™©ï¼šâ‘ å…ˆåœ .path ä¸ -realizeï¼ˆçœŸæœºï¼‰ï¼›â‘¡è½ä¸€ä¸ª /run æ ‡è®°ï¼Œè®© --realize è‡ªå·±è§æ ‡è®°å³é€€
+# ï¼ˆæ²™ç®±/queued job ä¹Ÿç®¡ç”¨ï¼‰ã€‚/run æ˜¯ tmpfsï¼Œå°±ç®—å®‰è£…ä¸­æ–­æ®‹ç•™ï¼Œé‡å¯ä¹Ÿè‡ªç„¶æ¸…æ‰ã€‚
+MARKER='/run/s2-heal-installing'
+watcher_off() {   # å†™ç›˜å‰è°ƒç”¨ï¼šè½æ ‡è®° + åœ .pathï¼ˆunit ä¸å­˜åœ¨æ—¶é™é»˜å¤±è´¥ï¼‰
+    mkdir -p "$(dirname "$(T "$MARKER")")" 2>/dev/null || true
+    : > "$(T "$MARKER")" 2>/dev/null || true
+    live || return 0
+    systemctl stop s2-dtb-guard.path s2-dtb-guard-realize.service >/dev/null 2>&1 || true
+    systemctl reset-failed s2-dtb-guard-realize.service >/dev/null 2>&1 || true
+}
+watcher_on() {    # å®‰è£…æ”¶å°¾è°ƒç”¨ï¼šå…ˆæ’¤æ ‡è®°å†èµ· .pathï¼Œé¿å…å®ƒä¸€èµ·æ¥å°±æ’æ ‡è®°ç©ºè½¬
+    rm -f "$(T "$MARKER")" 2>/dev/null || true
+    live || return 0
+    systemctl start s2-dtb-guard.path >/dev/null 2>&1 || true
+}
+watcher_stay_off() { rm -f "$(T "$MARKER")" 2>/dev/null || true; }   # å¸è½½æ”¶å°¾ï¼šunit å·²åœï¼Œä¸å†èµ·
+u_state() { if live; then systemctl is-enabled "$1" 2>&1 | head -n1; else echo "sandbox"; fi; }
+unlock_file() {   # immutable ä¼šè®©å†…æ ¸ç›´æ¥æ‹’å†™ï¼›è§£äº†å°±**ä¸**é”å›å»ï¼ˆé”å›å»ä¸‹æ¬¡ OTA/å¸è½½ç…§æ ·å†™å¤±è´¥ï¼‰
+    local p="$1" a
+    [ -e "$p" ] || return 0
+    command -v lsattr >/dev/null 2>&1 || return 0
+    a=$(lsattr -d "$p" 2>/dev/null | awk '{print $1}')
+    case "$a" in *i*) chattr -i "$p" 2>/dev/null && say "    è§£é’‰ $pï¼ˆåŸä¸º chattr +iï¼›ä¸è‡ªåŠ¨é”å›ï¼Œè¦é”å›å»è¯·è‡ªè¡Œ chattr +iï¼‰" || say "    !! $p è§£ä¸å¼€ immutable" ;; esac
+}
+md5_of() { md5sum "$1" 2>/dev/null | awk '{print $1}'; }
+model_now() { tr -d '\0' 2>/dev/null < "$R/proc/device-tree/model"; }
+# /boot åœ¨ fnOS ä¸Šå¸¸æ˜¯åªè¯»æŒ‚è½½ã€‚å®‰è£…è¦å¾€é‡Œå†™ dtb å’Œ fnEnvï¼Œå†™å‰å¿…é¡»è‡ªå·±æŠŠå®ƒæŒ‚æˆå¯å†™ï¼Œ
+# å†™å®Œå†æŒ‚å›åªè¯»â€”â€”å¦åˆ™ä¼šä¸€è·¯ die åœ¨ã€Œå†™å…¥å¤±è´¥ã€æˆ–ã€Œå†™å…¥åè¢«æ”¹å›ã€ï¼Œçœ‹èµ·æ¥åƒ immutableã€‚
+BOOT_RW=0
+boot_rw() {
+    live || return 0
+    [ "$BOOT_RW" = 1 ] && return 0
+    mount | grep -qE ' /boot (.*,)?ro([ ,]|$)' || return 0
+    if mount -o remount,rw /boot >/dev/null 2>&1; then
+        BOOT_RW=1; say "    /boot åŸä¸ºåªè¯»ï¼Œå·²ä¸´æ—¶ remount rw"
+    else
+        say "    âš  /boot æ˜¯åªè¯»ä¸” remount å¤±è´¥ï¼Œåé¢å†™ /boot çš„æ­¥éª¤ä¼šå¤±è´¥"
+    fi
+}
+boot_ro() {
+    [ "$BOOT_RW" = 1 ] || return 0
+    if mount -o remount,ro /boot >/dev/null 2>&1; then
+        say "    /boot å·²æŒ‚å›åªè¯»"
+    else
+        say "    âš  /boot æœªèƒ½æŒ‚å›åªè¯»ï¼ˆä¸å½±å“å¼€æœºï¼Œåªæ˜¯å’Œè£…å‰çŠ¶æ€ä¸åŒï¼‰"
+    fi
+    BOOT_RW=0
+}
+
+TMPDIR_PAYLOAD=''
+cleanup() { [ -n "$TMPDIR_PAYLOAD" ] && rm -rf "$TMPDIR_PAYLOAD"; }
+trap cleanup EXIT
+
+# è½½è·ä»¥çœŸæ­£çš„ tar.gz äºŒè¿›åˆ¶è¿½åŠ åœ¨æœ¬æ–‡ä»¶æœ«å°¾ã€æ ‡è®°è¡Œä¹‹åï¼›è§£åŒ…æ—¶è‡ªå®šä½ï¼Œä¸å†™æ­»è¡Œå·
+M1='#__S2_PAYLOAD'; M2='_BELOW__'; PAYLOAD_MARK="$M1$M2"
+unpack() {
+    TMPDIR_PAYLOAD=$(mktemp -d /tmp/s2run.XXXXXX) || die "æ— æ³•åˆ›å»ºä¸´æ—¶ç›®å½•"
+    ln=$(grep -an "^$PAYLOAD_MARK\$" "$SELF" 2>/dev/null | head -n1 | cut -d: -f1)
+    [ -n "$ln" ] || die "æ‰¾ä¸åˆ°è½½è·æ ‡è®°ï¼ˆè¿™ä¸ªæ–‡ä»¶ä¸æ˜¯æ ‡å‡†è‡ªè§£å‹åŒ…ï¼‰"
+    tail -n +"$((ln + 1))" "$SELF" > "$TMPDIR_PAYLOAD/payload.tar.gz" \
+        || die "è½½è·æŠ½å–å¤±è´¥ï¼ˆåŒ…å¯èƒ½è¢«æˆªæ–­ï¼‰"
+    got=$(sha256sum "$TMPDIR_PAYLOAD/payload.tar.gz" | awk '{print $1}')
+    [ "$got" = "$PAYLOAD_SHA256" ] || die "è½½è· SHA256 ä¸ç¬¦ï¼š$got != $PAYLOAD_SHA256ï¼ˆåŒ…å·²æŸåï¼‰"
+    tar -xzf "$TMPDIR_PAYLOAD/payload.tar.gz" -C "$TMPDIR_PAYLOAD" || die "è½½è·è§£åŒ…å¤±è´¥"
+    say "    è½½è·æ ¡éªŒé€šè¿‡ï¼ˆsha256 ä¸å¤´éƒ¨ä¸€è‡´ï¼‰"
+}
+
+verify_manifest() {
+    bad=0
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        f="$TMPDIR_PAYLOAD/$src"
+        if [ ! -f "$f" ]; then say "    !! è½½è·ç¼ºæ–‡ä»¶ $src"; bad=1; continue; fi
+        got=$(md5sum "$f" | awk '{print $1}')
+        [ "$got" = "$md5" ] || { say "    !! $src md5 ä¸ç¬¦ $got != $md5"; bad=1; }
+    done <<EOF
+$MANIFEST
+EOF
+    [ "$bad" -eq 0 ] || die "æ¸…å•æ ¡éªŒå¤±è´¥"
+    say "    æ¸…å• $(printf '%s\n' "$MANIFEST" | grep -c '|') é¡¹å…¨éƒ¨ä¸€è‡´"
+}
+
+# è£…ä¹‹å‰ / å¸ä¹‹å‰å…ˆçœ‹ä¸€çœ¼æœºå™¨ä¸Šè¿˜æœ‰è°åœ¨ç®¡ dtb â€”â€” åªæç¤ºï¼Œä¸æ‹¦
+detect_rivals() {
+    RV=''; OTHERS=''
+    for d in "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/lib/systemd/system"; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*.service "$d"/*.timer; do
+            [ -f "$f" ] || continue
+            b=${f##*/}
+            case "$b" in
+                fix-fnenv.service|s2-dtb-guard.service|s2-dtb-guard.path|\
+                s2-dtb-guard-realize.service|scsi-rescan.service) continue ;;
+            esac
+            if grep -qE 'fnEnv|fdtfile|/boot/dtb|s2ver\.sh|selfheal' "$f" 2>/dev/null; then
+                RV="$RV $b"
+            fi
+        done
+    done
+    for d in "$R/usr/lib/systemd/system-shutdown" "$R/etc/systemd/system-shutdown"; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*; do
+            [ -f "$f" ] || continue
+            [ "${f##*/}" = "zz-s2-dtb-guard.sh" ] && continue
+            case "${f##*/}" in mdadm.shutdown|nutshutdown) continue ;; esac
+            # å…³æœºé˜¶æ®µã€Œæ‰§è¡Œå³ç”Ÿæ•ˆã€ï¼Œä½†ç»å¤§å¤šæ•°æ˜¯æ— å…³è„šæœ¬ï¼ˆé£æ‰‡/æ•£çƒ­/åŒæ­¥/å¸è½½ç›˜ï¼‰ã€‚
+            # åªæœ‰æ­£æ–‡çœŸç¢°åˆ° fnEnv/dtbï¼ˆæˆ–è°ƒæœ¬åŒ…è®¤å¾—çš„é‚£å‡ ä¸ªè„šæœ¬ï¼‰æ‰ç®—å¯¹æ‰‹ï¼Œå…¶ä½™åªåˆ—å‡ºã€ä¸è®¡å…¥ RVã€‚
+            if grep -qE 'fnEnv|fdtfile|/boot/dtb|dtb/rockchip|s2-dtb-guard\.sh' "$f" 2>/dev/null; then
+                RV="$RV shutdown:${f##*/}"
+            else
+                OTHERS="$OTHERS shutdown:${f##*/}"
+            fi
+        done
+    done
+}
+report_rivals() {
+    if [ -n "$RV" ]; then
+        say "    å‘ç°å…¶ä»–è‡ªæ„ˆé’©å­ï¼ˆè£…å®Œç«‹åˆ»å¤„ç½®ï¼šæ”¹ fnEnv/dtb çš„è„šæœ¬/drop-in/å…³æœºé’©å­ç›´æ¥ç§»é™¤ï¼‰ï¼š"
+        for x in $RV; do say "      - $x"; done
+    else
+        say "    æœªå‘ç°å…¶ä»–ä¼šæ”¹ fnEnv/dtb çš„é’©å­"
+    fi
+    if [ -n "$OTHERS" ]; then
+        set -- $OTHERS
+        say "    å¦æœ‰ $# ä¸ªå…³æœºè„šæœ¬æ­£æ–‡æ²¡æ fnEnv/dtbï¼ˆä¸ç®—å¯¹æ‰‹ã€ä¹Ÿä¸ä¼šåˆ ï¼Œä»…ä¾›ä½ æ ¸å¯¹ï¼‰ï¼š$OTHERS"
+    fi
+}
+
+cmd_check() {
+    say "== åŒ…è‡ªæ£€ï¼ˆå… rootï¼Œä¸ç¢°è®¾å¤‡ï¼‰"
+    say "  ç‰ˆæœ¬ : $VERSION"
+    say "  dtb  : $DTB_NAME  md5=$DTB_MD5  size=$DTB_SIZE"
+    unpack; verify_manifest
+    say "  ç»“è®º : åŒ…å®Œæ•´ï¼Œå¯å®‰è£…"
+}
+
+cmd_status() {
+    say "== S2 è‡ªæ„ˆæœ€å°åŒ… Â· ç°çŠ¶ï¼ˆåªè¯»ï¼‰"
+    say "  å½“å‰åŒ…æ–‡ä»¶  : v$VERSIONï¼ˆå°±æ˜¯ä½ æ‰‹é‡Œè¿™ä»½ .runï¼›ä¸ä»£è¡¨æœºå™¨ä¸Šè£…çš„å°±æ˜¯å®ƒï¼‰"
+    iv=$(sed -n 's/^VER=//p' "$(state_path)" 2>/dev/null | tail -n1)
+    if [ -n "$iv" ]; then
+        say "  å·²è£…ç‰ˆæœ¬    : v$iv  ï¼ˆ/var/lib/s2-dtb-guard/install.state è®°å½•ï¼Œå®‰è£…é‚£ä¸€åˆ»å†™ä¸‹çš„ï¼‰"
+    elif [ -f "$(state_path)" ]; then
+        say "  å·²è£…ç‰ˆæœ¬    : æœªè®°å½•ï¼ˆ1.1.15 åŠæ›´æ—©è£…çš„ä¸å†™è¿™ä¸€è¡Œï¼Œç”¨ä¸‹é¢ã€Œä¸æœ¬åŒ…ä¸€è‡´ã€çš„ md5 åˆ¤å®šï¼‰"
+    else
+        say "  å·²è£…ç‰ˆæœ¬    : æ— å®‰è£…çŠ¶æ€ï¼ˆæœªè£… / å·²å¸è½½ï¼‰"
+    fi
+    d=$(T "$DTB_TARGET"); r=$(T "$FALLBACK_DTB")
+    say "  æœ¬åŒ… dtb    : $( [ -f "$d" ] && printf '%s  %s B' "$(md5_of "$d")" "$(stat -c%s "$d")" || echo ç¼ºå¤±)  (æœŸæœ› $DTB_MD5 / $DTB_SIZE B)"
+    say "  r5s åä¸‹ dtb: $( [ -f "$r" ] && printf '%s  %s B' "$(md5_of "$r")" "$(stat -c%s "$r")" || echo ç¼ºå¤±)"
+    say "  fdtfile     : $(grep -m1 '^fdtfile' "$(T "$FNENV")" 2>/dev/null || echo æœªæ‰¾åˆ°)"
+    say "  æœŸæœ› fdtfile: $FDTFILE_LINE"
+    say "  å®šç¨¿ sha256 : $DTB_SHA256"
+    say "  ç›®æ ‡ sha256 : $( [ -f "$d" ] && sha256sum "$d" 2>/dev/null | cut -d' ' -f1 || echo ç¼ºå¤±)"
+    say "  è¿è¡Œæ€ model: $(model_now)ï¼ˆä»…ä¾›å‚è€ƒï¼Œä¸ä½œåˆ¤æ®ï¼‰"
+    say "  æœŸæœ› model  : $EXPECTED_MODEL"
+    for u in $UNITS; do
+        printf '  %-32s enabled=%-10s active=%s\n' "$u" "$(u_state "$u")" \
+               "$(live && systemctl is-active "$u" 2>&1 | head -n1 || echo sandbox)"
+    done
+    say "  å®ˆæŠ¤é…ç½®    : $( [ -f "$(T "$GUARD_CONF")" ] && echo "å­˜åœ¨ $(T "$GUARD_CONF")" || echo æ— )"
+    say "  éš”ç¦»åŒº      : $( [ -d "$(T "$GUARD_STATE")/quarantine" ] && ls -1 "$(T "$GUARD_STATE")/quarantine" 2>/dev/null | wc -l || echo 0) é¡¹"
+    detect_rivals; report_rivals
+    if [ -x "$(T "$GUARD")" ]; then
+        say "  å®ˆå«è‡ªè¿°    :"
+        bash "$(T "$GUARD")" --status 2>/dev/null | sed -n '1,6p' | sed 's/^/    /'
+    fi
+    # ç‰ˆæœ¬å·å¯ä»¥è®°é”™ã€å¯ä»¥æ²¡è®°ï¼›å­—èŠ‚ä¸ä¼šéª—äººã€‚é€é¡¹æ¯”æ¸…å• md5ï¼Œå°±æ˜¯"æœºå™¨ä¸Šè¿™ä»½æ˜¯ä¸æ˜¯æˆ‘æ‰‹é‡Œè¿™ä»½"ã€‚
+    same=0; diffc=0; miss=0; difflist=''; misslist=''
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        p=$(T "$target")
+        if [ ! -f "$p" ]; then miss=$((miss+1)); misslist="$misslist ${target##*/}"; continue; fi
+        if [ "$(md5_of "$p")" = "$md5" ]; then same=$((same+1))
+        else diffc=$((diffc+1)); difflist="$difflist ${target##*/}"; fi
+    done <<EOF
+$MANIFEST
+EOF
+    say "  ä¸æœ¬åŒ…ä¸€è‡´  : $same é¡¹å­—èŠ‚ç›¸åŒ / $diffc é¡¹ä¸åŒ / $miss é¡¹ç¼ºå¤±ï¼ˆæ¸…å•å…± $(printf '%s\n' "$MANIFEST" | grep -c '|') é¡¹ï¼‰"
+    [ -n "$difflist" ] && say "  ä¸åŒçš„æ–‡ä»¶  :$difflistï¼ˆæœºå™¨ä¸Šè£…çš„ä¸æ˜¯è¿™ä¸€ç‰ˆï¼Œæˆ–è¢«äººæ”¹è¿‡ï¼‰"
+    [ -n "$misslist" ] && say "  ç¼ºå¤±çš„æ–‡ä»¶  :$misslistï¼ˆæ²¡è£…è¿‡ï¼Œæˆ–å·²è¢«åˆ ï¼‰"
+    if [ "$miss" = 0 ] && [ "$diffc" = 0 ]; then
+        say "  æœ¬åŒ…ç»“è®º    : å·²å®‰è£…ï¼Œä¸”ä¸æ‰‹é‡Œè¿™ä»½é€é¡¹ä¸€è‡´"
+    elif [ "$same" = 0 ] && [ "$diffc" = 0 ]; then
+        say "  æœ¬åŒ…ç»“è®º    : æœªå®‰è£…"
+    else
+        say "  æœ¬åŒ…ç»“è®º    : è£…è¿‡ï¼Œä½†ä¸æ‰‹é‡Œè¿™ä»½ä¸ä¸€è‡´ï¼ˆ$same é¡¹åŒ / $diffc é¡¹ä¸åŒ / $miss é¡¹ç¼ºå¤±ï¼‰"
+    fi
+    say "  å¸è½½        : sudo bash $0 --uninstall"
+}
+
+state_path() { printf '%s' "$(T "$GUARD_STATE")/install.state"; }
+
+# å†…å®¹å½’å±åˆ¤å®šï¼šå¿…é¡»åœ¨ cmd_install ä¹‹å¤–å®šä¹‰ â€”â€” cmd_uninstall ä¹Ÿè¦ç”¨
+# ï¼ˆæ›¾å®šä¹‰åœ¨ cmd_install å†…éƒ¨ï¼Œå¸è½½ä¾§è°ƒç”¨æ—¶æŠ¥ is_prev_md5: command not foundï¼Œ
+#   äºæ˜¯ .orig-bak ä¸€å¾‹è¢«å½“æˆå®¿ä¸»åŸæ–‡ä»¶ï¼‰
+# æœ¬åŒ…ä»¥å‰å†™è¿‡è¿™ä¸ªå†…å®¹å—ï¼ˆè·¨ç‰ˆæœ¬ç´¯ç§¯åœ¨ install.state çš„ MD5 è¡Œé‡Œï¼‰
+is_prev_md5() {
+    [ -n "${2:-}" ] || return 1
+    local sp; sp=$(state_path)
+    [ -f "$sp" ] || return 1
+    grep -qxF "MD5 $1 $2" "$sp" 2>/dev/null
+}
+# æ²¡æœ‰ state æ—¶ï¼ˆé¦–æ¬¡è£…æœ¬åŒ…ï¼‰çš„å…œåº•ï¼šæ­£æ–‡å¸¦æœ¬åŒ…æŒ‡çº¹å°±ç®—åŒæ—ï¼Œä¸å†’å……å®¿ä¸»åŸæ–‡ä»¶
+is_pkg_body() { grep -qE 's2-dtb-guard|fix-fnenv[.]sh|S2 è‡ªæ„ˆ|scsi-rescan' "$1" 2>/dev/null; }
+
+cmd_install() {
+    # dry-run åªè¯» /boot ä¸ systemd ç›®å½•ï¼Œä¸éœ€è¦å†™ï¼Œæ‰€ä»¥å… rootï¼ˆä¸é¡¶éƒ¨ç”¨æ³•ä¸€è‡´ï¼‰
+    [ "$DRYRUN" = 1 ] || need_root '--install'
+    say "== å®‰è£… S2 è‡ªæ„ˆæœ€å°åŒ… v$VERSION"
+    step 0 'é¢„æ£€'
+    [ -f "$(T "$FNENV")" ] || die "æ‰¾ä¸åˆ° $FNENV"
+    say "    å½“å‰ fdtfile: $(grep -m1 '^fdtfile=' "$(T "$FNENV")" || echo æ— )"
+    say "    è¿è¡Œæ€ model: $(model_now)"
+    step '0.1' 'çœ‹æœºå™¨ä¸Šè¿˜æœ‰è°åœ¨ç®¡ dtb'
+    detect_rivals; report_rivals
+    if [ "$DRYRUN" = 1 ]; then
+        say ""
+        say "    dry-runï¼šä»¥ä¸‹åŠ¨ä½œä¸ä¼šæ‰§è¡Œ"
+        while IFS='|' read -r mode target src md5; do
+            [ -n "${mode:-}" ] || continue
+            say "      would install -m $mode <è½½è·/$src> -> $target"
+        done <<EOF
+$MANIFEST
+EOF
+        say "      would fix $FNENV -> $FDTFILE_LINE"
+        say "      would remount rw /bootï¼ˆè‹¥å®ƒæœ¬æ¥æ˜¯åªè¯»ï¼‰ï¼Œè£…å®Œå†æŒ‚å›åªè¯»"
+        say "      would enable: $ENABLE"
+        say "      would run $GUARD --bootï¼ˆç¬¬ä¸€æ—¶é—´å¤„ç½®ä¸Šé¢åˆ—çš„é’©å­ï¼šæ”¹ dtb çš„ç›´æ¥ç§»é™¤ï¼Œunit åªç¦ç”¨ï¼‰"
+        [ -f "$(T "/etc/systemd/system-shutdown/zz-s2-dtb-guard.sh")" ] \
+            && say "      would retire /etc/systemd/system-shutdown/zz-s2-dtb-guard.shï¼ˆæ—§ç‰ˆå…³æœºé’©å­ï¼Œç•™åº•ååˆ ï¼‰"
+        return 0
+    fi
+
+    step 1 'è§£åŒ…å¹¶æ ¡éªŒè½½è·'
+    # ä¸­é€” die ä¹Ÿä¸èƒ½æŠŠæ ‡è®°ç•™åœ¨ /runï¼šç•™ç€ç­‰äºå®æ—¶æ¸…ç†ä¸€ç›´ç©ºè½¬ï¼Œç›´åˆ°é‡å¯æ‰æ¢å¤ã€‚
+    # æ­£å¸¸è·¯å¾„ç”± watcher_on æ’¤ï¼›è¿™é‡Œå…œåº•æ‰€æœ‰é€€å‡ºè·¯å¾„ï¼Œå¹¶ä¸”å¿…é¡»åšä¸‰ä»¶äº‹ï¼š
+    #  â‘  æŠŠ /boot æŒ‚å›åªè¯» â€”â€” step 3 èµ·ä»»ä½•ä¸€æ­¥ dieï¼Œéƒ½ä¸ä¼šæ¼æŒ‚ï¼›
+    #  â‘¡ é‡Šæ”¾è§£åŒ…ä¸´æ—¶ç›®å½• â€”â€” ä¸èƒ½è¦†ç›–é¡¶éƒ¨çš„ trap cleanupï¼Œå¦åˆ™ /tmp/s2run.* ä¸€è·¯æ³„æ¼ï¼›
+    #  â‘¢ è¯´æ¸… watcher ç°åœ¨æ˜¯åœç€çš„ï¼Œç»™æ¢å¤å‘½ä»¤ï¼Œè€Œä¸æ˜¯å‡è£…è£…å®Œäº†ã€‚
+    on_exit() {
+        rc=$?
+        boot_ro >/dev/null 2>&1 || true
+        cleanup
+        rm -f "$(T "$MARKER")" 2>/dev/null || true
+        if [ "$rc" != 0 ]; then
+            # å°¾éƒ¨çš„ exit 1 æœ‰ä¸¤ç§æ¥æºï¼šä¸­é€” dieï¼ˆwatcher ä»åœç€ï¼‰ã€è‡ªæ£€æœ‰ âœ˜ï¼ˆwatcher å·²å¯ï¼‰ã€‚
+            # ä¸åˆ†å¼€è¯´å°±ä¼šåœ¨åè€…è°æŠ¥ã€Œä»åœæ­¢ã€ï¼Œè®©äººå» start ä¸€ä¸ªå·²ç»åœ¨è·‘çš„ unitã€‚
+            if [ "${WATCHER_ON_DONE:-0}" = 1 ]; then
+                say "!! å®‰è£…æœªæ­£å¸¸ç»“æŸï¼ˆexit $rcï¼‰ï¼šæ–‡ä»¶ä¸å®ˆæŠ¤éƒ½å·²å°±ä½ï¼Œæ˜¯è‡ªæ£€æœ‰ âœ˜ â€”â€” æŒ‰ä¸Šé¢é€è¡Œæ’æŸ¥" >&2
+            else
+                say "!! å®‰è£…æœªæ­£å¸¸ç»“æŸï¼ˆexit $rcï¼‰ï¼šs2-dtb-guard.path ä»æ˜¯åœæ­¢çŠ¶æ€ï¼Œå®æ—¶æ¸…ç†æ²¡åœ¨è·‘" >&2
+                say "   æ¢å¤å®ˆæŠ¤ï¼š sudo systemctl start s2-dtb-guard.path" >&2
+            fi
+            [ -n "${tgz:-}" ] && say "   å·²è½ç›˜çš„æ–‡ä»¶å¯ç”¨å¤‡ä»½å›æ»šï¼š tar -xzPf $tgz" >&2
+        fi
+    }
+    trap on_exit EXIT
+    unpack; verify_manifest
+    watcher_off
+
+    step 2 'å¤‡ä»½å°†è¢«è¦†ç›–/åˆ é™¤çš„ä¸€åˆ‡'
+    bkdir="$BKROOT/s2-heal-$STAMP"; bkdir=$(T "$bkdir")
+    mkdir -p "$bkdir" || die "å»ºä¸äº†å¤‡ä»½ç›®å½• $bkdir"
+    : > "$bkdir/targets.list"
+    st=$(state_path); mkdir -p "$(dirname "$st")" || die "å»ºä¸äº† $GUARD_STATE"
+    prev_new=''; prev_orig=''; prev_md5s=''
+    if [ -f "$st" ]; then                    # é‡è£…è¦æ²¿ç”¨ç¬¬ä¸€æ¬¡çš„çŠ¶æ€ï¼Œå¦åˆ™ä¼šæŠŠâ€œè£…åæ‰å‡ºç°â€å½“â€œåŸæ¥å°±æœ‰â€
+        prev_new=$(sed -n 's/^NEW //p' "$st")
+        prev_orig=$(grep -m1 '^FDTFILE_ORIG=' "$st" | cut -d= -f2-)
+        prev_md5s=$(grep '^MD5 ' "$st" 2>/dev/null || true)
+        say "    å·²æœ‰å®‰è£…çŠ¶æ€ï¼šæ²¿ç”¨åŸ fdtfile='${prev_orig}'ã€NEW åå• $(printf '%s\n' "$prev_new" | grep -c .) é¡¹"
+    fi
+    is_prev_new() { printf '%s\n' "$prev_new" | grep -qxF "$1"; }
+    : > "$st.new"
+    printf 'TS=%s\n' "$STAMP" >> "$st.new"
+    printf 'VER=%s\n' "$VERSION" >> "$st.new"   # è®¾å¤‡ä¾§è®°ä¸‹"å®é™…è£…çš„æ˜¯å“ªä¸€ç‰ˆ"ï¼Œ--status è¯»å®ƒ
+    printf 'FDTFILE_ORIG=%s\n' "${prev_orig:-$(grep -m1 '^fdtfile=' "$(T "$FNENV")" | cut -d= -f2-)}" >> "$st.new"
+    [ -n "$prev_md5s" ] && printf '%s\n' "$prev_md5s" | sort -u >> "$st.new"
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        p=$(T "$target")
+        # å†å²è¯¯æ ‡çº æ­£ï¼š.orig-bak è‹¥å…¶å®æ˜¯æœ¬åŒ…ä»¥å‰å†™è¿‡çš„å†…å®¹ï¼Œæ”¹å .prev-pkg
+        if [ -e "${p}.orig-bak" ] && is_prev_md5 "$target" "$(md5_of "${p}.orig-bak")"; then
+            mv -f "${p}.orig-bak" "${p}.prev-pkg" 2>/dev/null \
+                && say "    ${target}.orig-bak å®ä¸ºæœ¬åŒ…ä¸Šä¸€ç‰ˆï¼Œå·²æ”¹å .prev-pkg"
+        fi
+        if is_prev_new "$target"; then
+            printf 'NEW %s\n' "$target" >> "$st.new"
+            say "    $target æ˜¯æœ¬åŒ…ä¸Šæ¬¡è£…çš„ï¼Œä¸å†å¤‡ä»½"
+            continue
+        fi
+        printf '%s\n' "$p" >> "$bkdir/targets.list"
+        if [ -e "$p" ]; then
+            m_cur=$(md5_of "$p")
+            # åŒç‰ˆä¸å¤‡ä»½ï¼›æœ¬åŒ…å†™è¿‡çš„ç®—ã€Œä¸Šä¸€ç‰ˆã€å­˜ .prev-pkgï¼›å…¶ä½™æ‰å½“å®¿ä¸»åŸæ–‡ä»¶å­˜ .orig-bak
+            if [ "$m_cur" = "$md5" ]; then
+                say "    $target ä¸æœ¬åŒ…ä¸€è‡´ï¼ˆåŒç‰ˆé‡è£…ï¼Œä¸å¤‡ä»½ï¼‰"
+            elif is_prev_md5 "$target" "$m_cur" || { [ -z "$prev_md5s" ] && is_pkg_body "$p"; }; then
+                cp -a "$p" "${p}.prev-pkg" 2>/dev/null \
+                    && say "    å¤‡ä»½ $target -> ${target}.prev-pkgï¼ˆæœ¬åŒ…ä¸Šä¸€ç‰ˆï¼Œä¸æ˜¯å®¿ä¸»åŸæ–‡ä»¶ï¼‰"
+            else
+                cp -a "$p" "$bkdir/$(basename "$p").orig" && say "    å¤‡ä»½ $target -> $(basename "$bkdir/$(basename "$p").orig")"
+                [ -e "${p}.orig-bak" ] || cp -a "$p" "${p}.orig-bak" 2>/dev/null || true
+            fi
+        else
+            printf 'NEW %s\n' "$target" >> "$st.new"
+            say "    $target åŸæœ¬ä¸å­˜åœ¨ï¼ˆå¸è½½æ—¶åˆ æ‰ï¼‰"
+        fi
+        grep -qxF "MD5 $target $md5" "$st.new" 2>/dev/null || printf 'MD5 %s %s\n' "$target" "$md5" >> "$st.new"
+    done <<EOF
+$MANIFEST
+EOF
+    cp -a "$(T "$FNENV")" "$bkdir/fnEnv.txt.orig" && say "    å¤‡ä»½ fnEnv.txt"
+    printf '%s\n' "$(T "$FNENV")" >> "$bkdir/targets.list"
+    tgz=$(T "$BKROOT/s2-heal-$STAMP.tar.gz")
+    # shellcheck disable=SC2046
+    tar -czPf "$tgz" $(cat "$bkdir/targets.list") 2>/dev/null && say "    $tgz  $(stat -c%s "$tgz" 2>/dev/null) B"
+    mv -f "$st.new" "$st"
+    chmod 644 "$st" 2>/dev/null || true   # æ§åˆ¶å°ï¼ˆé root ä¹Ÿå¯èƒ½è¯»ï¼‰è¦è¯» VER= æ˜¾ç¤ºã€Œç¡¬ä»¶å®ˆæŠ¤-ç‰ˆæœ¬ã€
+
+    # 1.1.1 åŠæ›´æ—©åœ¨ /etc/systemd/system-shutdown ç•™äº†ä¸€ä¸ªè‡ªå®¶å…³æœºé’©å­ï¼ˆåªåšç¯æ•ˆï¼‰ã€‚
+    # ç°åœ¨ç¯æ•ˆå½’ç¾åŒ–åŒ…ï¼Œæœ¬åŒ…ä¸å†ç¢°å…³æœºé˜¶æ®µï¼šå¸¦è‡ªå®¶æŒ‡çº¹çš„æ—§æ–‡ä»¶ç•™åº•ååˆ æ‰ã€‚
+    hook=$(T "/etc/systemd/system-shutdown/zz-s2-dtb-guard.sh")
+    if [ -f "$hook" ] && grep -q 's2-dtb-guard.sh --shutdown' "$hook" 2>/dev/null; then
+        cp -a "$hook" "$bkdir/zz-s2-dtb-guard.sh.legacy" \
+            && say "    ç•™åº•æ—§ç‰ˆå…³æœºé’©å­ -> zz-s2-dtb-guard.sh.legacy"
+        rm -f "$hook" && say "    é€€å½¹æ—§ç‰ˆå…³æœºé’©å­ï¼šæœ¬åŒ…ä¸å†ç®¡å…³æœºé˜¶æ®µï¼ˆç¯æ•ˆå½’ç¾åŒ–åŒ…ï¼‰"
+    fi
+
+    step 3 'è½ç›˜ï¼ˆæŒ‰åŒä¸€ä»½æ¸…å•ï¼‰'
+    boot_rw
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        p=$(T "$target")
+        mkdir -p "$(dirname "$p")" || die "å»ºä¸äº† $(dirname "$p")"
+        unlock_file "$p"
+        install -m "$mode" "$TMPDIR_PAYLOAD/$src" "$p" || die "å†™å…¥ $target å¤±è´¥"
+        got=$(md5_of "$p")
+        [ "$got" = "$md5" ] || die "$target è½ç›˜ md5 ä¸ç¬¦ $got != $md5"
+        say "    $target  $(stat -c%s "$p") B  md5=$got"
+    done <<EOF
+$MANIFEST
+EOF
+
+    step 4 "æ ¸å¯¹å®ˆæŠ¤é…ç½® $GUARD_CONFï¼ˆç”±æ¸…å•è½ç›˜ï¼Œä¸åµŒé•œåƒåŒä¸€ä»½ï¼‰"
+    [ -f "$(T "$GUARD_CONF")" ] || die "$GUARD_CONF æœªæŒ‰æ¸…å•è½ç›˜ï¼ˆfiles/s2-dtb-guard.conf ç¼ºå¤±ï¼Ÿï¼‰"
+    say "    $GUARD_CONF  $(stat -c%s "$(T "$GUARD_CONF")") B  md5=$(md5_of "$(T "$GUARD_CONF")")"
+    chmod 644 "$(T "$GUARD_CONF")"
+
+    step 5 'æ”¹ fnEnv'
+    cur=$(grep -m1 '^fdtfile=' "$(T "$FNENV")" | cut -d= -f2-)
+    if [ "$cur" = "rockchip/$DTB_NAME" ]; then
+        say "    å·²æ˜¯ $FDTFILE_LINEï¼Œæ— éœ€æ”¹åŠ¨"
+    elif grep -q '^[[:space:]]*fdtfile[[:space:]]*=' "$(T "$FNENV")"; then
+        unlock_file "$(T "$FNENV")"
+        sed -i -E "s|^[[:space:]]*fdtfile[[:space:]]*=.*|$FDTFILE_LINE|" "$(T "$FNENV")" || die "æ”¹ fdtfile å¤±è´¥"
+        grep -q '^fdtfile=' "$(T "$FNENV")" || die "æ”¹å®Œ $FNENV é‡Œä»æ²¡æœ‰ fdtfile= è¡Œ"
+        say "    ç”± '$cur' æ”¹ä¸º '$FDTFILE_LINE'"
+    else
+        # åŸæœ¬æ²¡æœ‰ fdtfile è¡Œï¼šsed çš„æ›¿æ¢æ¨¡å¼ä¸€æ¡éƒ½ä¸å‘½ä¸­ï¼Œé€€å‡ºç å´æ˜¯ 0ï¼Œ
+        # ä¼šå‡æŠ¥ã€Œå·²æ”¹ã€ï¼Œç­‰è‡ªæ£€æ‰å‘ç°å¼•å¯¼é“¾æ²¡æ¥ä¸Šï¼Œä¸­é—´æ—©å·²è½äº†ç›˜ã€‚è¿™é‡Œæ˜¾å¼è¿½åŠ ã€‚
+        unlock_file "$(T "$FNENV")"
+        printf '\n%s\n' "$FDTFILE_LINE" >> "$(T "$FNENV")" || die "è¿½åŠ  fdtfile å¤±è´¥"
+        grep -q '^fdtfile=' "$(T "$FNENV")" || die "è¿½åŠ  fdtfile åæ ¡éªŒå¤±è´¥"
+        say "    $FNENV åŸæœ¬æ²¡æœ‰ fdtfile è¡Œï¼Œå·²è¿½åŠ  '$FDTFILE_LINE'"
+    fi
+    cp -a "$(T "$FNENV")" "$(T "$SNAPSHOT")" 2>/dev/null && say "    å¿«ç…§ -> $SNAPSHOT"
+
+    step 6 'å¯ç”¨å®ˆæŠ¤'
+    for u in $ENABLE; do
+        tg=${u%%:*}; un=${u##*:}
+        mkdir -p "$(T "/etc/systemd/system/$tg.wants")" || die "å»ºä¸äº† $tg.wants"
+        ln -sfn "$(T "/etc/systemd/system/$un")" "$(T "/etc/systemd/system/$tg.wants/$un")" \
+            && say "    $un â†’ $tg" || die "å»ºå¯ç”¨é“¾æ¥å¤±è´¥ï¼š$tg.wants/$un"
+    done
+    if live; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+    for u in $UNITS; do
+        printf '    %-32s enabled=%-10s\n' "$u" "$(u_state "$u")"
+    done
+
+    step 7 'ç¬¬ä¸€æ—¶é—´å¤„ç½®å…¶ä»–é’©å­'
+    if [ -x "$(T "$GUARD")" ] || [ -f "$(T "$GUARD")" ]; then
+        bash "$(T "$GUARD")" --boot 2>&1 | sed 's/^/    /'
+    else
+        say "    !! å®ˆå«è„šæœ¬æ²¡è½åˆ°ä½ï¼Œè·³è¿‡"
+    fi
+
+    step 8 'è‡ªæ£€'
+    boot_ro
+    bad=0
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        p=$(T "$target")
+        if [ -f "$p" ] && [ "$(md5_of "$p")" = "$md5" ]; then
+            say "    âœ” ${target}"
+        else
+            say "    âœ˜ å†…å®¹ä¸ä¸€è‡´ ${target}"; bad=1
+        fi
+    done <<EOF
+$MANIFEST
+EOF
+    fv=$(grep -m1 '^fdtfile=' "$(T "$FNENV")" | cut -d= -f2-)
+    if [ "$fv" != "rockchip/$DTB_NAME" ]; then
+        say "    âœ˜ fdtfile=$fv ä¸æ˜¯æœ¬åŒ…å£°æ˜çš„ rockchip/$DTB_NAME"; bad=1
+    elif [ -f "$(T "$DTB_TARGET")" ]; then
+        say "    âœ” fdtfile=$fv æŒ‡å‘æœ¬åŒ… dtbï¼Œä¸”æ–‡ä»¶å­˜åœ¨"
+    else
+        say "    âœ˜ fdtfile=$fv ç›®æ ‡ä¸å­˜åœ¨"; bad=1
+    fi
+    say ""
+    say "  å¤‡ä»½ç›®å½•ï¼š$bkdir"
+    say "  å¸è½½    ï¼šsudo bash $0 --uninstall"
+    got=$(sha256sum "$(T "$DTB_TARGET")" 2>/dev/null | cut -d' ' -f1)
+    if [ -n "$got" ] && [ "$got" = "$DTB_SHA256" ]; then
+        say "  dtb å·²å°±ä½ï¼šsha256 ä¸è®¾å®šå€¼ä¸€è‡´ï¼ˆ$gotï¼‰"
+        say "  ä¸‹æ¬¡å¼€æœºå¿…ç„¶åŠ è½½è¿™ä»½ï¼›æœ¬æ¬¡è‹¥åˆšä»æ—§å†…å®¹æ¢è¿‡æ¥ï¼Œé‡å¯åç”Ÿæ•ˆï¼š reboot"
+    else
+        say "  dtb sha256 ä¸è®¾å®šå€¼ä¸ä¸€è‡´ï¼š${got:-è¯»å–å¤±è´¥}ï¼ˆåº”ä¸º $DTB_SHA256ï¼‰"
+        say "  æ–‡ä»¶å†…å®¹ä¸å¯¹ â†’ /boot åªè¯»æˆ–è¢« immutable æŒ¡ä½ï¼Œçœ‹ä¸Šé¢ âœ˜ é¡¹"
+    fi
+    watcher_on
+    WATCHER_ON_DONE=1
+    if [ "$bad" -ne 0 ]; then
+        say ""
+        say "âš  æ–‡ä»¶å·²æŒ‰æ¸…å•è½ç›˜ã€å®ˆæŠ¤ä¹Ÿå·²å¯åŠ¨ï¼Œä½†ä¸Šé¢æœ‰ âœ˜ é¡¹ä¸è®¾å®šå€¼ä¸ç¬¦"
+        say "  å…ˆæŒ‰ âœ˜ é€è¡Œæ’æŸ¥ï¼›åˆ«æŠŠå®ƒå½“æˆã€Œæ²¡è£…ä¸Šã€é‡è£…ä¸€é"
+        exit 1
+    fi
+}
+
+cmd_uninstall() {
+    # dry-run åªè¯» /boot ä¸ systemd ç›®å½•ï¼Œä¸å®‰è£… dry-run åŒå£å¾„å… root
+    [ "$DRYRUN" = 1 ] || need_root '--uninstall'
+    say "== å¸è½½ S2 è‡ªæ„ˆæœ€å°åŒ… v$VERSIONï¼ˆä¸å®‰è£…åŒä¸€ä»½æ¸…å•ï¼‰"
+    step 0 'ç›˜ç‚¹'
+    n=0
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        if [ -e "$(T "$target")" ]; then say "    å­˜åœ¨ $target"; n=$((n+1)); else say "    ç¼ºå¤± $target"; fi
+    done <<EOF
+$MANIFEST
+EOF
+    [ -f "$(T "$SNAPSHOT")" ] && { say "    å­˜åœ¨ $SNAPSHOT"; n=$((n+1)); }
+    say "    å½“å‰ fdtfile: $(grep -m1 '^fdtfile=' "$(T "$FNENV")" 2>/dev/null || echo æ— )"
+    [ "$n" -gt 0 ] || { say "    ï¼ˆæ²¡æœ‰æœ¬åŒ…è½ç‚¹ï¼Œå¯èƒ½å·²å¸è¿‡ï¼‰"; }
+
+    st="$(state_path)"
+    orig_fdt=''
+    [ -f "$st" ] && orig_fdt=$(grep -m1 '^FDTFILE_ORIG=' "$st" | cut -d= -f2-)
+    step '0.1' 'çœ‹æœºå™¨ä¸Šè¿˜æœ‰è°åœ¨ç®¡ dtb'
+    detect_rivals; report_rivals
+    say ""
+    if [ -z "$RV" ]; then
+        say "    æœºå™¨ä¸Šæ²¡æœ‰åˆ«çš„è‡ªæ„ˆå±‚åœ¨ç®¡ dtb/fdtfileã€‚"
+        say "    å¸è½½ä¼šæ‹†æ‰æœ¬åŒ…çš„é’©å­ä¸è‡ªæ„ˆï¼Œdtb ä¸ fdtfile ä¿æŒç°çŠ¶ï¼ˆå…¼å®¹ dtb ç•™ç€ï¼Œç…§æ ·èƒ½å¼€æœºï¼‰ï¼Œ"
+        say "    ä½†ä¹‹å OTA å†æ”¹ fnEnv å°±æ²¡äººç®¡äº†ã€‚"
+    else
+        say "    æœºå™¨ä¸Šè¿˜æœ‰åˆ«çš„è‡ªæ„ˆå±‚åœ¨ç®¡ dtbï¼ˆè§ä¸Šï¼‰ã€‚å¸è½½å dtb åªç”±å®ƒä»¬ç»´æŒï¼Œæœ¬åŒ…ä¸å†å…œåº•ï¼›"
+        say "    å…¶ä¸­ä»»ä½•ä¸€ä¸ªè‹¥ä¼šæ”¹å fnEnv/dtbï¼Œå¸è½½åæ²¡æœ‰æœ¬åŒ…æŠŠå®ƒåˆ æ‰ã€ä¹Ÿæ²¡æœ‰æœ¬åŒ…æŠŠå®ƒæ‹‰å›æ¥ã€‚"
+    fi
+    say ""
+    say "    âš  å¸è½½å dtb ä¸å†å—æœ¬åŒ…ä¿æŠ¤ï¼Œä¸”æœ¬åŒ…ä¸åšä»»ä½•æ¢å¤åŠ¨ä½œï¼ˆä¸è¿˜åŸã€ä¸æ”¾å›ï¼‰ï¼š"
+    say "      fdtfile ä»æŒ‡å‘ /boot/dtb/rockchip/$(basename "$DTB_TARGET")ã€‚ä»¥å OTA / ç³»ç»Ÿå‡çº§è‹¥é‡åˆ· /boot/dtbï¼Œ"
+    say "      è¿™ä¸ªæ–‡ä»¶æ²¡äº†ï¼ŒU-Boot æŒ‰ fdtfile åŠ è½½ä¼šå¤±è´¥â€”â€”æ•…éšœåœ¨å¼€æœºé˜¶æ®µï¼Œè®¾å¤‡ç›´æ¥èµ·ä¸æ¥ï¼Œ"
+    say "      ä¸æ˜¯è¿›ç³»ç»Ÿåæ‰å‘ç°ï¼ŒSSH ä¹Ÿè¿›ä¸å»ã€‚"
+    say "      æ‰€ä»¥è®¾å¤‡ä¾§ä¼šç•™ä¸€ä»½å‚è€ƒå‰¯æœ¬ï¼ˆå‡  KBï¼‰ï¼š$GUARD_STATE/dtb.ref"
+    say "      çœŸèµ·ä¸æ¥æ—¶ï¼Œæ•‘æ´/ä¸²å£ä¸‹ä¸€æ¡å‘½ä»¤å›å¡«ï¼š"
+    say "        sudo install -D -m 644 $GUARD_STATE/dtb.ref /boot/dtb/rockchip/$(basename "$DTB_TARGET")"
+    say "      æƒ³è®©æœºå™¨å½»åº•å›åˆ°â€œä¸ä¾èµ–å®šåˆ¶ dtbâ€ï¼Œå†æŠŠ fnEnv çš„ fdtfile æ”¹æˆåŸå‚æ¿å‹ï¼ˆè‡ªè¡Œç¡®è®¤æ¿å‹åï¼‰ã€‚"
+    say ""
+    if [ "$DRYRUN" = 1 ]; then
+        say "    ï¼ˆdry-runï¼šçœŸå®æ‰§è¡Œä¼šåœ¨æ­¤è¯¢é—® y/Nï¼‰"
+    elif [ "$YES" = 1 ]; then
+        say "    --yes å·²ç¡®è®¤ï¼Œç»§ç»­"
+    elif [ -t 0 ]; then
+        printf '    ç»§ç»­å¸è½½ï¼Ÿ[y/N] '
+        read -r ans
+        case "$ans" in y|Y|yes|YES) say "    å·²ç¡®è®¤" ;; *) die "ç”¨æˆ·å–æ¶ˆå¸è½½" ;; esac
+    else
+        die "éäº¤äº’ç¯å¢ƒï¼šå¸è½½å¿…é¡»ç¡®è®¤ï¼Œè¯·åŠ  --yesï¼ˆä¾‹å¦‚ sudo bash $0 --uninstall --yesï¼‰"
+    fi
+    if [ "$DRYRUN" = 1 ]; then
+        say ""
+        say "    dry-runï¼šä»¥ä¸‹åŠ¨ä½œä¸ä¼šæ‰§è¡Œ"
+        say "      would stop+disable: $UNITS"
+        say "      would run $GUARD --releaseï¼ˆåˆ  claimã€æ¸…è‡ªå·±çš„ drop-inã€éš”ç¦»é¡¹åªåˆ—å‡ºä¸æ”¾å›ï¼›dtb ä¸åŠ¨ï¼‰"
+        while IFS='|' read -r mode target src md5; do
+            [ -n "${mode:-}" ] || continue
+            case "$target" in
+                /boot/dtb/rockchip/*) [ -e "$(T "$target")" ] && say "      would keep $targetï¼ˆå…¼å®¹ dtbï¼Œä¸è¿˜åŸï¼‰" ;;
+                *) [ -e "$(T "$target")" ] && say "      would remove $targetï¼ˆæœ‰ .orig-bak çš„ä¸è¿˜åŸï¼Œåªæç¤ºï¼‰" ;;
+            esac
+        done <<EOF
+$MANIFEST
+EOF
+        say "      would remove $GUARD_CONF / $SNAPSHOT / $GUARD_STATEï¼ˆä¿ç•™ dtb.refï¼‰"
+        [ -f "$(T "/etc/systemd/system-shutdown/zz-s2-dtb-guard.sh")" ] \
+            && say "      would remove æ—§ç‰ˆå…³æœºé’©å­ zz-s2-dtb-guard.shï¼ˆå·²æ”¶è¿›å¤‡ä»½ tarï¼‰"
+        say "      would keep $FNENV åŸæ ·ï¼ˆfdtfile ä¸æ”¹ï¼‰"
+        return 0
+    fi
+
+    step 1 'æ•´åŒ…å¤‡ä»½ï¼ˆåæ‚”è¯ï¼‰'
+    watcher_off
+    # ä¸­é€” die ä¹Ÿä¸ç•™æ ‡è®°ï¼›å¹¶ä¸”è¯´æ¸…ç°åœ¨æ˜¯ã€Œåˆ åˆ°ä¸€åŠã€ï¼Œåˆ«è®©äººä»¥ä¸ºå¸å®Œäº†
+    trap 'rc=$?; cleanup; rm -f "$(T "$MARKER")" 2>/dev/null || true;
+          if [ "$rc" != 0 ]; then
+              say "!! å¸è½½æœªæ­£å¸¸ç»“æŸï¼ˆexit $rcï¼‰ï¼šå¯èƒ½åˆ åˆ°ä¸€åŠï¼Œdtb ä¸ fdtfile æ²¡æœ‰è¢«åŠ¨è¿‡" >&2
+              say "   é‡è·‘ sudo bash $0 --uninstall å¯ç»§ç»­æ¸…ç†ï¼ˆæ¯ä¸€æ­¥éƒ½å¹‚ç­‰ï¼‰" >&2
+          fi' EXIT
+    tgz=$(T "$BKROOT/s2-heal-uninstall-$STAMP.tar.gz")
+    # é•œåƒç¦»çº¿è£…çš„ç³»ç»Ÿé‡Œæ²¡æœ‰ /var/backupsï¼ˆå®‰è£…å™¨æ‰å»ºï¼‰ï¼Œä¸å…ˆè¡¥é½ç›®å½•ï¼Œ
+    # tar ä¼šç›´æ¥æŠ¥ "Cannot open: No such file or directory"ï¼Œå¸è½½ç¬¬ä¸€æ­¥å°±ä¸­æ­¢ã€‚
+    mkdir -p "$(dirname "$tgz")" || die "å»ºä¸äº†å¤‡ä»½ç›®å½• $(dirname "$tgz")"
+    list=''
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        [ -e "$(T "$target")" ] && list="$list $(T "$target")"
+    done <<EOF
+$MANIFEST
+EOF
+    [ -e "$(T "$SNAPSHOT")" ] && list="$list $(T "$SNAPSHOT")"
+    hook=$(T "/etc/systemd/system-shutdown/zz-s2-dtb-guard.sh")
+    [ -e "$hook" ] && list="$list $hook"
+    [ -e "$(T "$FNENV")" ] && list="$list $(T "$FNENV")"
+    [ -e "$(T "$GUARD_CONF")" ] && list="$list $(T "$GUARD_CONF")"
+    [ -e "$(T "$GUARD_STATE")" ] && list="$list $(T "$GUARD_STATE")"
+    # shellcheck disable=SC2086
+    [ -n "$list" ] && { tar -czPf "$tgz" $list || die "å¤‡ä»½å¤±è´¥ï¼Œä¸­æ­¢"; say "    $tgz  $(stat -c%s "$tgz") B"; }
+
+    step 2 'æ‹†æ‰æœ¬åŒ…çš„å‹åˆ¶ï¼ˆä¸æ”¾å›ä»»ä½•å¯¹æ–¹é’©å­ï¼‰'
+    if [ -f "$(T "$GUARD")" ]; then
+        bash "$(T "$GUARD")" --release 2>&1 | sed 's/^/    /'
+    else
+        say "    å®ˆå«è„šæœ¬å·²ä¸åœ¨ï¼Œè·³è¿‡ --release"
+    fi
+
+    step 3 'åœç”¨å®ˆæŠ¤'
+    for u in $UNITS; do
+        sys stop "$u"; sys disable "$u"
+        printf '    %-32s enabled=%-10s\n' "$u" "$(u_state "$u")"
+    done
+
+    step 4 'fdtfile ä¸åšæ”¹åŠ¨ï¼ˆæˆ‘ä»¬çš„ DTB å…¼å®¹æ—§ç‰ˆï¼ŒæŠ˜å›æ—§ dtb åè€Œæ”¾å›ä¸€ä»½æœ‰ç¼ºé™·çš„è®¾å¤‡æ ‘ï¼‰'
+    cur=$(grep -m1 '^fdtfile=' "$(T "$FNENV")" 2>/dev/null | cut -d= -f2-)
+    say "    ä¿æŒ fdtfile=$cur"
+    if [ -f "$(T "/boot/dtb/rockchip/${cur#rockchip/}")" ]; then
+        say "    ç›®æ ‡æ–‡ä»¶å­˜åœ¨ï¼Œé‡å¯ç…§æ—§èƒ½èµ·æ¥"
+    else
+        say "    !! ä½† rockchip/${cur#rockchip/} ä¸å­˜åœ¨ï¼ˆä¸æ˜¯æœ¬åŒ…é€ æˆçš„ï¼Œè£…ä¹‹å‰å°±ä¸åœ¨ï¼‰"
+    fi
+
+    step 5 'åˆ æœ¬åŒ…çš„æ–‡ä»¶ï¼ˆ/boot ä¸‹çš„ dtb ä¿ç•™ï¼›ä»»ä½•å®¿ä¸»åŸæ–‡ä»¶éƒ½ä¸è¿˜åŸï¼Œåªæç¤ºå¤‡ä»½ä½ç½®ï¼‰'
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        p=$(T "$target"); base=$(basename "$p")
+        case "$target" in
+            /boot/dtb/rockchip/*)
+                if [ -e "$p" ]; then
+                    if [ "$(md5_of "$p")" = "$md5" ]; then
+                        say "    ä¿ç•™ $targetï¼ˆæœ¬åŒ…é‚£ä»½å…¼å®¹ dtbï¼Œä¸è¿˜åŸï¼‰"
+                    else
+                        say "    ä¿ç•™ $targetï¼ˆå†…å®¹ä¸æ˜¯æœ¬åŒ…å†™çš„ï¼Œæ›´ä¸åŠ¨ï¼‰"
+                    fi
+                else
+                    say "    å·²ä¸å­˜åœ¨ $target"
+                fi
+                [ -e "${p}.orig-bak" ] && say "    ä¿ç•™ ${p}.orig-bakï¼ˆä¸è¿˜åŸã€ä¸åˆ ï¼›å¤‡ä»½ tar é‡Œä¹Ÿæœ‰ä¸€ä»½ï¼‰"
+                continue ;;
+            /var/lib/s2-dtb-guard/dtb.ref)
+                # è¿™ä»½ç§æœ‰å‰¯æœ¬è¦ç•™ç€ï¼šå¸è½½å /boot çš„ dtb å’Œ fdtfile éƒ½ä¸åŠ¨ï¼Œ
+                # OTA ä¸€æ—¦é‡åˆ· /boot/dtbï¼Œfdtfile å°±æŒ‡å‘ä¸å­˜åœ¨çš„æ–‡ä»¶ï¼Œè®¾å¤‡åœ¨ U-Boot é˜¶æ®µèµ·ä¸æ¥ã€‚
+                if [ -e "$p" ]; then
+                    say "    ä¿ç•™ $targetï¼ˆOTA é‡åˆ· /boot/dtb åå”¯ä¸€çš„è®¾å¤‡ä¾§å›å¡«æºï¼‰"
+                else
+                    say "    å·²ä¸å­˜åœ¨ $target"
+                fi
+                continue ;;
+        esac
+        [ -e "$p" ] || { say "    å·²ä¸å­˜åœ¨ $target"; continue; }
+        if [ -e "${p}.prev-pkg" ]; then
+            say "    æœ¬åŒ…ä¸Šä¸€ç‰ˆåœ¨ ${p}.prev-pkg â€”â€” é‚£æ˜¯æ—§ç‰ˆè‡ªæ„ˆè„šæœ¬ï¼Œä¸æ˜¯å®¿ä¸»åŸæ–‡ä»¶"
+            say "       æ¢å¤å®ƒç­‰äºè£…å›æ—§ç‰ˆè‡ªæ„ˆï¼ˆunit å·²åˆ ï¼Œä¸ä¼šæ‰§è¡Œï¼‰ï¼Œæ‰€ä»¥è¿™é‡Œè¿å®ƒä¸€èµ·æ¸…æ‰"
+        fi
+        if [ -e "${p}.orig-bak" ]; then
+            if is_prev_md5 "$target" "$(md5_of "${p}.orig-bak")"; then
+                say "    !! ${p}.orig-bak å®ä¸ºæœ¬åŒ…æ—§ç‰ˆæ–‡ä»¶ï¼Œä¸æ˜¯å®¿ä¸»åŸæ–‡ä»¶ â€”â€” ä¸å»ºè®®æ¢å¤"
+            else
+                say "    !! $target çš„å®¿ä¸»åŸæ–‡ä»¶å¤‡ä»½åœ¨ ${p}.orig-bak â€”â€” ä¸è‡ªåŠ¨è¿˜åŸ"
+                say "       ç†ç”±ï¼šè¿˜åŸå›å»å¯èƒ½ä¸ç°çŠ¶å†²çªï¼ŒåŸæ–‡ä»¶æœ¬èº«ä¹Ÿå¯èƒ½æœ‰ç¼ºé™·ï¼›è¦è¿˜åŸè¯·è‡ªè¡Œç¡®è®¤å cp -a"
+            fi
+            rm -f -- "$p" && say "    removed $targetï¼ˆæœ¬åŒ…é‚£ä»½ï¼‰"
+        elif [ -e "$(T "$OLD_BK")/$base" ]; then
+            say "    !! $target åœ¨ $OLD_BK/$base æœ‰æ—§å­—èŠ‚å¤‡ä»½ â€”â€” ä¸è‡ªåŠ¨è¿˜åŸï¼Œè·¯å¾„è§ä¸Š"
+            rm -f -- "$p" && say "    removed $targetï¼ˆæœ¬åŒ…é‚£ä»½ï¼‰"
+        else
+            rm -f -- "$p" && say "    removed $target"
+        fi
+        [ -e "${p}.prev-pkg" ] && rm -f -- "${p}.prev-pkg" && say "    removed ${p}.prev-pkgï¼ˆæœ¬åŒ…æ—§ç‰ˆå‰¯æœ¬ï¼‰"
+    done <<EOF
+$MANIFEST
+EOF
+
+    hook=$(T "/etc/systemd/system-shutdown/zz-s2-dtb-guard.sh")
+    if [ -f "$hook" ] && grep -q 's2-dtb-guard.sh --shutdown' "$hook" 2>/dev/null; then
+        rm -f "$hook" && say "    removed ${hook#$R}ï¼ˆæ—§ç‰ˆå…³æœºé’©å­ï¼Œå·²æ”¶è¿›å¤‡ä»½ tarï¼‰"
+    fi
+
+    step 6 'æ¸…å¯ç”¨é“¾æ¥ / é…ç½® / çŠ¶æ€ / å¿«ç…§'
+    for d in "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/lib/systemd/system"; do
+        [ -d "$d" ] || continue
+        for t in multi-user.target timers.target shutdown.target reboot.target halt.target poweroff.target; do
+            [ -d "$d/$t.wants" ] || continue
+            find "$d/$t.wants" -maxdepth 1 -type l \
+                 \( -name 'fix-fnenv*' -o -name 's2-dtb-guard*' -o -name 'scsi-rescan.service' \) 2>/dev/null \
+            | while read -r l; do
+                rm -f -- "$l" && say "    unlink ${l#$R}"
+            done
+        done
+        find "$d" -maxdepth 2 -name '50-s2-dtb-guard.conf' -delete 2>/dev/null || true
+    done
+    [ -e "$(T "$GUARD_CONF")" ] && rm -f "$(T "$GUARD_CONF")" && say "    removed $GUARD_CONFï¼ˆæ¸…å•å¤–æ®‹ç•™ï¼‰"
+    rm -f "$(T "$SNAPSHOT")" && say "    removed $SNAPSHOT"
+    # dtb.ref æ•…æ„ç•™ç€ï¼š/boot é‡Œçš„ dtb ä¸ fdtfile éƒ½ä¿æŒç°çŠ¶ï¼Œä¸€æ—¦ OTA é‡åˆ· /boot/dtbï¼Œ
+    # fdtfile å°±æŒ‡å‘ä¸å­˜åœ¨çš„æ–‡ä»¶ï¼Œæ•…éšœå‘ç”Ÿåœ¨ U-Boot é˜¶æ®µï¼ˆè®¾å¤‡èµ·ä¸æ¥ï¼‰ï¼Œè®¾å¤‡ä¾§å¿…é¡»ç•™ä¸€ä»½
+    # å‚è€ƒå‰¯æœ¬ï¼Œå¦åˆ™åªèƒ½é‡æ–°æŠŠ .run ä¼ ä¸Šå»æ‰æœ‰å­—èŠ‚å¯å›å¡«ã€‚å‡  KB çš„ä»£ä»·ï¼Œæ¢ä¸€æ¡è‡ªæ•‘è·¯ã€‚
+    refkeep=''
+    if [ -f "$(T "$GUARD_STATE")/dtb.ref" ]; then
+        refkeep=$(mktemp) && cp -a "$(T "$GUARD_STATE")/dtb.ref" "$refkeep" \
+            || { [ -n "$refkeep" ] && rm -f "$refkeep"; refkeep=''; say "    !! æš‚å­˜ dtb.ref å¤±è´¥ï¼ŒéšçŠ¶æ€ç›®å½•ä¸€èµ·åˆ ï¼ˆå¤‡ä»½ tar é‡Œè¿˜æœ‰ä¸€ä»½ï¼‰"; }
+    fi
+    rm -rf "$(T "$GUARD_STATE")" && say "    removed $GUARD_STATEï¼ˆå«éš”ç¦»åŒº / å¿«ç…§ / å®‰è£…çŠ¶æ€ï¼‰"
+    if [ -n "$refkeep" ]; then
+        mkdir -p "$(T "$GUARD_STATE")" && cp -a "$refkeep" "$(T "$GUARD_STATE")/dtb.ref" \
+            && chmod 644 "$(T "$GUARD_STATE")/dtb.ref" 2>/dev/null || true
+        rm -f "$refkeep"
+        if [ -f "$(T "$GUARD_STATE")/dtb.ref" ]; then
+            say "    ä¿ç•™ $GUARD_STATE/dtb.ref  $(stat -c%s "$(T "$GUARD_STATE")/dtb.ref") B"
+            say "      èµ·ä¸æ¥æ—¶å›å¡«ï¼š sudo install -D -m 644 $GUARD_STATE/dtb.ref /boot/dtb/rockchip/$(basename "$DTB_TARGET")"
+        fi
+    fi
+    if live; then systemctl daemon-reload >/dev/null 2>&1 || true; systemctl reset-failed >/dev/null 2>&1 || true; fi
+
+    step 7 'æ ¡éªŒ'
+    # æ ‡è®°ä¸€ç›´ç•™åˆ°æœ¬æ­¥ç»“æŸï¼šå¸è½½æœŸé—´ä»»ä½•ä¸€æ¬¡ --realize éƒ½è¯¥è¢«å®ƒæŒ¡æ‰ï¼ˆçœŸæœºä¸Š .path åœ¨ step 3
+    # å·²åœï¼Œè¿™é‡Œæ˜¯å…œåº•ï¼‰ã€‚æ’¤æ ‡è®°æ”¾åœ¨æœ€åï¼Œè§æ”¶å°¾é‚£æ®µã€‚
+    bad=0
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        p=$(T "$target")
+        case "$target" in
+            /boot/dtb/rockchip/*) continue ;;   # dtb æ˜¯æ•…æ„ä¿ç•™çš„ï¼Œä¸ç®—æ®‹ç•™
+            /var/lib/s2-dtb-guard/dtb.ref) continue ;;   # å›å¡«æºï¼Œæ•…æ„ä¿ç•™
+        esac
+        [ -e "$p" ] && { say "    !! æ®‹ç•™ $target"; bad=1; }
+    done <<EOF
+$MANIFEST
+EOF
+    [ -e "$(T "$GUARD_CONF")" ] && { say "    !! æ®‹ç•™ $GUARD_CONF"; bad=1; }
+    # å‹åˆ¶æ€çš„ä¸¤ä¸ªè½½ä½“ä¹Ÿå¿…é¡»å½’é›¶ï¼šclaim æ ‡è®°ä¸å¯¹æ‰‹ unit çš„ drop-inã€‚å®ƒä»¬ä¸åœ¨æ¸…å•é‡Œï¼Œ
+    # æ—©å…ˆç‰ˆæœ¬åªåˆ æ¸…å•é¡¹ï¼Œ--release æ¸…æ‰åè¢«å¹¶å‘çš„ --realize å¤æ´»ä¹ŸæŸ¥ä¸å‡ºæ¥ã€‚
+    race=0
+    [ -e "$(T "/etc/s2-dtb-takeover")" ] && { say "    claim /etc/s2-dtb-takeover è¿˜åœ¨ï¼ˆ--release ä¹‹åè¢«å¤æ´»è¿‡ï¼Œé æ”¶å°¾å¤æ ¸å®šæ€§ï¼‰"; race=1; }
+    while read -r f; do
+        [ -n "${f:-}" ] || continue
+        say "    drop-in ${f#$R} è¿˜åœ¨ï¼ˆ--release ä¹‹åè¢«å¤æ´»è¿‡ï¼Œé æ”¶å°¾å¤æ ¸å®šæ€§ï¼‰"; race=1
+    done <<EOF
+$(find "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/lib/systemd/system" \
+       -maxdepth 3 -name '50-s2-dtb-guard.conf' -path '*.d/*' 2>/dev/null)
+EOF
+    if [ -e "$(T "$GUARD_STATE")" ]; then
+        extra=$(find "$(T "$GUARD_STATE")" -mindepth 1 ! -name dtb.ref 2>/dev/null | head -n 1)
+        if [ -n "$extra" ]; then
+            say "    !! æ®‹ç•™ $GUARD_STATE/${extra##*/}"; bad=1
+        elif [ -f "$(T "$GUARD_STATE")/dtb.ref" ]; then
+            say "    ä¿ç•™ $GUARD_STATE/dtb.refï¼ˆæ•…æ„ç•™ç€ï¼ŒOTA é‡åˆ· /boot/dtb åçš„å›å¡«æºï¼‰"
+        fi
+    fi
+    fv=$(grep -m1 '^fdtfile=' "$(T "$FNENV")" | cut -d= -f2-)
+    if [ -f "$(T "/boot/dtb/rockchip/${fv#rockchip/}")" ]; then
+        say "    fdtfile=$fv  ç›®æ ‡å­˜åœ¨ OKï¼ˆå¼•å¯¼é“¾å®Œæ•´ï¼‰"
+    else
+        say "    !! fdtfile=$fv  ç›®æ ‡ä¸å­˜åœ¨"; bad=1
+    fi
+    say "    ä¿ç•™çš„ dtb:"
+    while IFS='|' read -r mode target src md5; do
+        [ -n "${mode:-}" ] || continue
+        case "$target" in /boot/dtb/rockchip/*) ;; *) continue ;; esac
+        p=$(T "$target")
+        say "      $target  $( [ -f "$p" ] && printf '%s  %s B' "$(md5_of "$p")" "$(stat -c%s "$p")" || echo ç¼ºå¤±)"
+    done <<EOF
+$MANIFEST
+EOF
+    say "    è¿è¡Œæ€ modelï¼ˆé‡å¯å‰è¿˜æ˜¯æ—§çš„ï¼‰: $(model_now)"
+    # æ”¶å°¾ï¼šå…ˆæ‰«ä¸€éå‹åˆ¶æ€å†æ’¤æ ‡è®°ï¼Œç„¶åå½“åœºå¤æ ¸ã€‚å¸è½½æœŸé—´æ ‡è®°åœ¨ï¼Œ--realize ä¼šè‡ªå·±é€€ï¼›
+    # ä¸‡ä¸€æŸä¸€æ¬¡ 2 ç§’å»æŠ–æ°å¥½è·¨è¿‡æ ‡è®°ï¼ˆæˆ–çœŸæœºä¸Š stop å‘ä¸‹å»ä¹‹å‰å®ƒå·²å†™å®Œï¼‰ï¼Œclaim ä¸
+    # drop-in å°±ä¼šè¢«å¤æ´»â€”â€”æ—©å…ˆç‰ˆæœ¬åœ¨è¿™ç§æ—¶åºä¸‹ç…§æ ·æ‰“ã€Œâœ… å¸è½½å¹²å‡€ã€ã€‚å®ˆå«è„šæœ¬æ­¤åˆ»å·²åˆ ï¼Œ
+    # æ¸…å®Œä¸ä¼šå†é•¿å‡ºæ¥ã€‚
+    rm -f "$(T "/etc/s2-dtb-takeover")" 2>/dev/null || true
+    find "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/lib/systemd/system" \
+         -maxdepth 3 -name '50-s2-dtb-guard.conf' -path '*.d/*' -delete 2>/dev/null || true
+    watcher_stay_off
+    # æ’¤æ ‡è®°åå†ç­‰ 3 ç§’ï¼ˆ> --realize çš„ 2 ç§’å»æŠ–ï¼‰ï¼Œç„¶åæ‰«ç¬¬äºŒéï¼šå¸è½½å¼€å§‹æ—¶å°±å·²ç»åœ¨ sleep
+    # çš„é‚£ä¸€æ¬¡ realizeï¼Œç¡é†’åä¼šè½åœ¨è¿™ä¸€åˆ»ï¼Œå¿…é¡»è®©å®ƒåœ¨å¤æ ¸ä¹‹å‰è½åœ°ã€‚çœŸæœºä¸Š step 3 çš„
+    # systemctl stop ç›´æ¥æŠŠå®ƒæ€æ‰ï¼Œè¿™é‡Œæ˜¯ä¸ä¾èµ–æ—¶åºè¿æ°”çš„åŒä¸€ä»¶äº‹ã€‚
+    sleep 3
+    rm -f "$(T "/etc/s2-dtb-takeover")" 2>/dev/null || true
+    find "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/lib/systemd/system" \
+         -maxdepth 3 -name '50-s2-dtb-guard.conf' -path '*.d/*' -delete 2>/dev/null || true
+    [ -e "$(T "/etc/s2-dtb-takeover")" ] && { say "    !! claim å¤ç° /etc/s2-dtb-takeoverï¼ˆæœ‰ --realize åœ¨è·‘ï¼‰"; bad=1; }
+    if [ -n "$(find "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/lib/systemd/system" \
+                 -maxdepth 3 -name '50-s2-dtb-guard.conf' -path '*.d/*' 2>/dev/null)" ]; then
+        say "    !! drop-in å¤ç° 50-s2-dtb-guard.confï¼ˆæœ‰ --realize åœ¨è·‘ï¼‰"; bad=1
+    fi
+    if [ "$race" = 1 ]; then
+        say "    âš  è¿‡ç¨‹é‡Œ claim/drop-in æ›¾è¢«å¤æ´»è¿‡ä¸€æ¬¡ï¼ˆæŸæ¬¡ --realize æŠ¢åœ¨æ ‡è®°ç”Ÿæ•ˆå‰è·‘å®Œï¼‰ï¼Œå·²åœ¨ä¸Šé¢æ”¶å°¾æ¸…æ‰"
+    fi
+    [ "$bad" -eq 0 ] && say "    âœ… å¸è½½å¹²å‡€ï¼šæœ¬åŒ…é’©å­/è„šæœ¬/é…ç½®å…¨æ‹†ï¼›dtb ä¸ fdtfile ä¿ç•™ï¼›æœªè¿˜åŸä»»ä½•å®¿ä¸»åŸæ–‡ä»¶ï¼ˆåªæç¤ºå¤‡ä»½ä½ç½®ï¼‰"
+    say "  å›æ»šï¼š tar -xzPf $tgz ; sudo bash $0 --install ; reboot"
+    [ "$bad" -eq 0 ] || exit 1
+}
+
+usage() { awk 'NR>1 { if ($0 !~ /^#/) exit; sub(/^# ?/,""); print }' "$0"; }
+
+DRYRUN=0; YES=0; CMD=''
+for a in "$@"; do
+    case "$a" in
+        --check) cmd_check; exit 0 ;;
+        --status|--verify) cmd_status; exit 0 ;;
+        --dry-run|-n) DRYRUN=1 ;;
+        --yes|-y) YES=1 ;;
+        --install|-i) CMD=install ;;
+        --uninstall|-u|--remove) CMD=uninstall ;;
+        --help|-h) usage; exit 0 ;;
+        --version|-V) echo "S2è‡ªæ„ˆæœ€å°åŒ… v$VERSION  dtb=$DTB_MD5  payload=$PAYLOAD_SHA256"; exit 0 ;;
+        '') ;;
+        *) echo "æœªçŸ¥å‚æ•°ï¼š$a" >&2; usage; exit 2 ;;
+    esac
+done
+
+[ -n "${CMD:-}" ] || CMD=install   # çª—å£é‡Œç‚¹ã€Œè¿è¡Œã€ä¸å¸¦å‚æ•° â†’ ç›´æ¥å®‰è£…
+case "$CMD" in
+    install)   [ "$DRYRUN" = 1 ] && say "(dry-run: ä¸åšå®é™…å†™å…¥)"; cmd_install ;;
+    uninstall) cmd_uninstall ;;
+    *) usage; exit 2 ;;
+esac
+# è„šæœ¬æ­£æ–‡åˆ°æ­¤ç»“æŸï¼šä¸‹é¢è¿™è¡Œå…ˆé€€å‡ºï¼Œåˆ«è®© shell ç»§ç»­è§£æåé¢çš„äºŒè¿›åˆ¶è½½è·
+exit $?
+#__S2_PAYLOAD_BELOW__
+‹     ÿì½	`Ç•0Ü’0‡Äå+¶ãm±43’@Ø!¶±MâØàd'QZ3-©Ã\à#+À€’À6‡¹Ø\ÆFÂG@HÈ$ÙÍŞGv³›l’=²fFÚì®³ûe¿Íş_Ößÿ^Uuwuõ¡Ñ÷ßıWöP]İ]¯ê½zõê½W¯ªµ„Qb±…q%¡5ªzFºAø[TSCRøÓêšĞbãšŞ…‡ƒ’”>€¿,àŸ–e)Lú"?Òóÿ¢säÕá¡mgòÏ¶åµæÎíÌul‘Cá¿Åò»­»á9×İ>ôÊ–|ï–\ç÷.µ­Y~œkÛškÛ÷Ş¥ƒøàPßO[7æ¾Ñ1¼çPnóN¼>şöğæÓC=oç_ìŞ<PØıÆĞåıƒıpq$ß¶ë½Kíåsäü[§óÏî|ïÒH2Ñ(ç_ì)ìx½ğÚüŞmƒıçß»Ô…ò‡^§•¾ï:1´k pğE¨3¿û¢Ü¨ÅT½J¢™†@SVIG@¹Ë[†õçvuäÏŞÖ™o  JåĞ{Óªàíªt2²6Ò¬¥ªÒk«kÕÖi™õš’lÎj=¼Ş˜æù xxZ®û@®í¼|ßš{€‹kjëËpÕ¡7+áÚEò¢hdI­¢DŞm=‰xz×šPÉ”H×êET¹«c°·8trkáà^¨-·åR®ûb¾£=×u„’,·«3·ıèĞÀ@yšÔ™ÕÓU±dD‰UéZ¢ªQ[hL¨‰–…zó4[fqmí´Ü¥VèÅüöírc4ƒ¤•Æ¹ƒ/Q\óGŸsj#?€ótw[®ó5èç\×€•ë¹˜oß!gZ¦jèÙĞ9€Í`—¦Uè@¨õØk¬>5©Ò7è5e)ˆšnÑ"ê4çB3‚elohö³â®7i×S\Ú(pìàâ §”Œ@r‡Â|)¿ï|áàsC§¶"ª+-ÅÁ¤U%¦=©º¶ÜñÔÖÕŸß¾7·««pàY¨yxÿ–|û©¡c>õEtàRU(	«—{ÍaçÚúóí¯ÁhåáŠcušóEäá-…n õ£+®ZµâşªÕ.¯‚Şê{m°·‹r²<J$£ZàN­ÁVSã+ÿöÈšårnë›ù®vì™Ñ‡pb¾o‡D<Í‚à	Ä’Jt! Ok-*P)E›/d-’Ğ‘)›Ïa8½ôÉ÷¾šë;9ôs¹­[òG{åæuñdD\áRß`ßÖ\÷æáWºòíÛrÇ†zú{;smçø‚ kYöà›…¾Ëù=oçË#¿§­\M(1uZ<Ëh,tÓB˜æšÔŒËx±Ïr®Ã‚áGÆv‘E	ëólïSÎ…Ñ˜¬¢ìEğ˜Æ„ÖÒ‘%ûP÷«¹K{r=—rûOÓN¡3“%è¤ÿ¿ıÑ™ôÊÖJL^úŸó:\*¡\û?úßÔÿ^#æĞÿÃáPmuµĞÿ5‹×üşÿAü}wÆûÿ(•Ìy.ë¤’kCz;ü®†ßlúÆ¬p?æR´„¥eğ›Äİ3ò£”ËË\ş3ğ[`ìnì'%j¦YK4eÔHó#‰%³Ñ@RHBa®-ØşÅ«ØcyÕ§ñ±üù•k~}åòG|l%<ò=I˜Šä‡—¯&mEIÑUİ(ü–V¥´D$“U5¥´ä²ÆhtaMş{…wÔÅ5wV:Ş©u¼óˆãg]9ŞYl{g&ü¯ÒÂlªÕóÙWé3µVq>SgÎg_3EœÏ’Æ³¨óYÆx¦ÚŸ!Ol¨‚É\SbØT‹Öóæsu‘Ûóvîù"—çÏqÏ»<ßÏ=¯sy~Œ{¾Äåù«ÜsÅåùÜó—ç¹ç—çßâG…çHÛß«ÒS>9éşÇÆ³°óÙ÷ŒgÕÎgi<sá¿®ŠÇ±/Ã.üñ.{V-´åZø@gnVÓ0r±°bãW|şÏüó  eDI$•Õùâ&O$öî² ıİÿ÷Œü,”5J:¾ ’LgÔõ¥¶Ö|w*ŸÂÉ4ã^«‹ƒYrWÿU¿%¥G4á*vmäï•¤Vşù£.ãò8Ã¶rù¤ğşÓÂû]Âû¾FşuÚ63ÒM—…(‘ÇA§’ÿ4™ÉÓ$<nš”şw É,&Õã¦IÙšÌfí&t‰U"J¤YåÚ=iÁİ4Ê^æğÅ¢À=[Tâò«„vF~ºÀÚIÚL¥´—fÿ\‡mH¦Ô´’)Jj‰Œh	K\ı?à•°j‚uLë¶õá fnüì^ãŞt¸÷3iFÿQò»º#ÈÁûwI:´Œoß"S“wÂœó›÷ûÁ4aÔ…yÂ¾²`¤v!¨r^(¬á Úà-ÿ£·‹jS¨ÆÖ(Œ5éâ`,²Ü£ş/+í0fşäEòaÔÙlƒ±våŸÙaÌ¾jù‰0–,	{Áhéßd‡e7@&h‰Æ$¯»X:=÷Ğ‚Uú!6f¦ĞúÈıá~¥• D EMëZ2A®#É¨jêQMOÅ”=Û@]“Ü›mõº¿Èxµ´ÒiÌF-_§¤ñ\¢Gâ¼LšaÈ9¼Ğã»¼*]²‰Ê#¤å‚¾Râ¦¯¤ÒÉL2’Œ-Õğã|
+Ë¼OÙË“q[*ü8y*V°>e”ûŒ×ŠŸ}ÛÎÓù(ùÍºÇ6æ«}`\ıw¯£ÆÆ?x¶(c’=ŒÅ>0æ_œ'ŒÑ¯ÿœüu>0ªz¦Úa`YãÇõmsù.™MDM8.Ğµx
+:\ÉFµ$ÌHé¨UÌ_¥Ÿğ¾Ï¬x5¡…u>¿Óã°Ì±äZeƒ9Døp(Føò§‘5Œvº¼OµûûÓyÜRñ,oúD€=&Ï„¥o²¶r¾†wç®Ü¼ã³t€å™Lw™m¶Á®ƒ˜ãïBƒ‚~r;¤lF‹«iëùl£,üZêæS¾ı%¬Iìz&w]Á]—síÇê¾kÔ¹>ÑMq%
+Db ïì²UZĞ¨­W£Ö#ƒö…)ú–Y´.ı·Hlm=Sëãšfë«OI–R[²^K„kâÅÕS’Xdä§`=BY6/‡náêª¯-®.N×3êâËÂ;eåL³±Wv]TmT²±Œ'®zZ‰ƒÔ´t_„± ¾Æ‡¶şfzîìŸKN»ÈUö—XeË*M‹“”/‘Ìú­ùx–}şiss™—=vµÙgº’Q–5FjY4ÏÍÿ]	(Í0&ôDJ_`æ8ÿj™ÙxÉšÃ‰ÍŒòé K±ô°Å{eó±=R*®Ä´UJ¯O&lú1Îë¹1€}WËä„AC˜ÃËîBXTó;O•İÇ½‡e?ÇæÄYò³²¨@³º	¥Y«/Í²ôK_Í¾êB³ë?(šeõ Y$(ø«>îA³j“^Õ.´ú&ƒ°ÌÏW9<ydé)–`ï|i˜VëAîIzVO©‰(¹nÈê$µp,{º9iÆ@±ñ_öl6×ê×iQÕ6—;h„÷:Yİ»9íö¡átÖOb~ŞIÖ<_vĞ4Lú
+.ª­N3úì,ÅŸ£48!ôÿÉ—şg<èÿ*KÏ°ôôĞß ÏMlüKŸ±öÛ"úĞtj5Î¦2`¦$2éd,¦¦¡D9[aÈğ&-h±h-›´^f_MùûY~ªƒö%Ìvátƒ²·9~ø=Î‚8ıˆÀ[nÃ}õÆ7Œ÷¸ëÊ"×o0y_˜w°}%q](bz”ms¥G@Ëè.üwGig}|›¡îI3]ì¤/ós uâØ ú^“šPÓĞµÙ¦Zm1äö$×±°Éc,°ô–^âú	ùùÃ\ùXòã5Öş¿ö'½Úÿ¬oû7€í¯ıÛ|Û¿Å£ı—YúMöß<†öGÆDÿßöoı Ú¯oĞaH
+J‹q›Ğ"h'.GTÙÄeÖÕtô@D]ëŒ„ù:ç»Õ	Æ^SºÑ¨•Y“ñÆ¨+=¿m“—ü˜œÈåd šŒ+ZÂ’+·yÔ€w[’±ŒÒ¤²2v;Zœ«QÖÜÄèfäç	yì›rù{!ı—ÿ,›“|=£¦‘ÏŸâä®@×Z®}¾ãĞ3eWüµ”à¨.Ğ²ÛYß"¾>Wšút¢½¿íÙ‡sœõÖñõÎõÄ¦|¬:×A£ÎgK&¦Îßó¬óœ³N…¯s[¨ï8«êü}£ÎV±Î7\ê¬›˜:[½ê|Ëô£o×¢‚®tƒÇ8¤³.u~×¶¢ÏtR»‹nPé×&aİü:·6±ÙÛóg®}]ÁüÌOQ6ßÃ'âÕf˜&íem¾ŠÍ“X¾ÄšO&DÚ?°µƒ÷×‚¾7©Ÿ½;•ƒÿg¬¯yš\cêµ3¦ÆAx×†S½d	¹ç ÍŸ;hÃÏíş:B³J¶F€i€³_ç#ü3_Ï\_§?ŞÕšV›²1%“L/ED?[&¢ã¯¦6\+úïù¹àoí6õ¤_µDÁî±ÖQ±Ú
+îš“ûW…¤é<ì«VÚ×Ü®R ä¯¸|¤·
+}z•€Q2 ‘©É¨s£İ'«E–…íº:×¿uÁ%’ˆ¯,ÄİfáKú·ÌÎ{6^÷è'Ò—ó¸6àğìg¼häGÈOÈÿ­ÿ™ÿ7{~r™Ÿ%äoæò¸”5ÏFcªs”Üwï}÷Ö¯Zñ@ÈfÒş%Áò±ùP¼x`r­İşšüY«àydÊ1ÙÆ#×íOÙyä†'ø«Ñò„KØfCS\šŠâå+‚Ç§ÇŠGµˆG$R¦GƒÇõNVİê­q¡_â?~?+ıj]èj©+N¦İ¼n™­¶<i×ÇGÛ®‡î{„jF\¡¯lYR¯ÅA½·ÍĞ\¯ãÛaË“v|~Œísí˜f´£"5æ¡mö¾]ÉòciKµ}Ş²hÂ­½]¶ş7xõVFl[İ&|¤%ës¡ÑÖğíí°åI}tŒ4ªuôi‡-º¿Dv¶ícclÛ"ÉæG$m«n©®ç×FıÛ62İ>2êş¤0Ä¶.v¡£b†	’ÇÆHÇ:Ç8€¶AÓŠîmİh±mKr‹µM[ã¥İ¯–v«?¿rÍ½š¢Õ&ï«©#{„v‘zå±×¶ëN”÷õhQ4!ue”uÛâj\BÔ=ıY%1ÖSJªŞp±YÿB×Šy;(ãaé+Îªl~ƒ’¢ÕÕö”¼ŸùÚ$––úõş:øä—ì±‘“_ãtOŸ_j]	¶¸ÛŞµÛazÏA³H¼ñ(ÒfKƒ¼ˆp<lÄ;GÀûÜJx†&ÏÙˆç‚‰Å3<‘xÊˆg`bñ¬H<ƒˆçÂ	Á3¹NMâJ¦–¸šÈ ÒKìş./_yq~İÚü<¬>Ë¿Æáu‹k=Şï#ßtÙ_æåÏ1æ€ë¬vPÿ²ÅÆ¡®aëÍ×Ø×¹&£«Jh@[VG£©.uü!KÿÈšHØ8é†‹ªËé“™æ²ô#–ş˜¥%Ô‰:êäµEÕ
+Šu–»à÷Ï,ı«=¤.Ôk“ı†’„­¿~wWoH¬·BØ³ƒõı£ĞgŸ(vµä„U2E¨o† {iq°q¾3]ê*úä“ğû5ûŞ ¿:¾ÈY.´ùkMˆÔÑ÷à^Føáªû
+øaÂğ{°¨z9øo²ÿÍcé­,½M ãJºL}¬)•q¥Šûı\åFJId€­1m•ØåUŞèÂÖzL}ìvÎ¯9Ÿ»ÇéFØW?şZ²AŠƒŒäüa³¹=d%ç›9>ßmÈê^{dŒı0Ÿr‰[™â¿F9ùgÌ?ÆËÁ—Œ¶´hQ5IBëÑÏ¯*¸+Ba½£%å²Şñ÷¨"ê²;8]…4j‰!Á9ñO,}‹İ™¯à<ØlN†nè¯}È…&&­µ$ôÅ¬ÛÛà¾~ïZ³9Érqò®SyFqİÎáZa¶]kT"jQøŠx¸¾o·©)ëãñ¬4â:5éó‡Le“‚i(F/‡wmúM¸ŞsĞäg¦-ÓêB“/zÄ5ü/–ş‚¥ÿj­5ğ}®ÏÊñY%·±t.Koµ|HS*"É´*)ëaì77Hî1_å>Q'OşÉ—O~ÍÅ¾»†…Ûaúş<$âáÍ'ê¨øä‡MèV^GaĞ=†0×›#^1î‹´y_rÈZ6Q62G›o±ôÛ¬¿»Xº“½ûQbkY)BrÈ¹ÒTUíøN¹Á/=¥rêÏÿ´Õ%ğgÖş¾)iUW3ÒÈ1/îÛ™}â%âJÄğÀe fa8¨¸ÌSï—8â%näh'ssÓG9:^‡¼ pµô4­~²V­Ç{ş(§{lei»=•~‡¥¿ÉÒßÿ.K_gékv‚Ä-gâP=T-A‚‘õéõæef½„	fÓjc2›‘–'6¹0^ĞS*P:•Iá«ô1‰S2.êUUˆñ4úñ¬9eJ…Õ[L°>%ÈÎ§`>¢)œş5ãwæòØÿpï®óá‘’xTKJÂ®ûÇ#Ù7Ô?Ep	€´Cƒ©Qk²à~ÚÑêr^Çl6Ys~)Ûíë³S{b/0ZĞyd}à‰¬šUu[•fÙ3.±H«R(hÓéJ2ş°¾éëXT¯I¦pØ‰qfœíûÆafùû“–‰1	 “Où>À‘š m –ÍH®1{»9İÎÉª¿féß°ôoYú–ş+s«}®C7^}K*h\„Œ‹°äÔ}u™¦yğ²›Ìw×ï’)'I¼‰Ø~ãY??scJ¦Yï¨lóiFYnÏË$î<†÷Qª‰(ÙÜ¸,ì(ÏéÑS°ıŸêş‚-îÛrÀ()v,’ò¾mğ-_*è$ÀÅÕ*§“|È['qãóOÚ&‹÷'ıšŸÏy·‡NÂó²ŸN"ên|é§{<jîïÕñø‘ hßİájßi)- LŸ»yÃeîœì˜;yüï³Û)eóÿo;qïİuî¡A|•ÿøœR¡¤\æ©’ÙcØuÅxó_#ñ¾7Yÿ,ğş™âÛ?+FÑ?ÃEôÏê1öÏÕÿ_ïÜ+Œ$œït£‡î¯;û¢Ü±ï‚ï‹€Ç¼—giÑê6GÜÎù=;ó5´Í4½1-Eğ/Pçl²CômOgşï5ğ{~Ÿóï?qİÊ¡Ûı|d›hj	‹ÿ0òW³õS^nUL`?›ó˜ ı„ÍS|½Ÿ-rŞòƒùEæŸ¹+A}ªšlzI€w¼T÷MÑŞãí:¥i–>Áxg£5ç•ÍG¸zCJ³9m{¼øñù'Ö½)P®½9Ò~Üã 	nşÊÍß¥­¦rg_‡U0w¿­ìT{œãÔ[¸õŞsî.S$'œrÉvÆ)3™oCLUÖ*Mê²â(ûaNN”Ä’MÖ»wovÑ·b”MğõDe?âRvóÛZe£²åÛf^DkÔ"J¨ +ğD6Ş ¦Ù²­ìK’óŸ‚éßhĞôL %n®šØáMó€'ÚC9“şÉ´HµdâËÂn}w‡ÿüµCWÒkˆ²€ií"XŸ+×!¾Ïğ
+<ƒeYMX„wç§7ÊæùñÿDR‡ñ
+×ÙÇÿÍnãŞõÜğş5¦)*õU	uU×ëÆW×µ­­u}ÒQWhœx]»Ñ¯_sÖ5^¼6záµL¨«fÜıuguÕ·./¼BºÆÛ_×yöWX¨K<srôu]/yÕõ	±®q÷×õıµÈQ×xix½';ëªo]^¼Qç¨+<^¼6yáµÄY×xñÚä…×]ºªÇ‹×f/¼îêª7ÏßèÉó+…º–Œ»®›<ëZî¨k¼ıuS©W­pÔ5Şşº©Ì¯ûu¯2/¼pÔU3^¼&yáõ X×¸åáMòp©P—2îº>ìYWµ³®ºñÖåÕ_5ºÆ+ç?ì)çÍ=0ÑFt7„«ƒEØ‡ğ®³9¿1^ô5TØõî©·±ıİÔîh*V¾Èîë¸Ş5¦Şµ¯eÒ˜oÚÏ8‘Ş¿Í~Ç/l¡lÆõ”ïGˆ9*q«et^7Ûşin=îSÜõJîúAîú×pÍúEJÅ#R\o’bj“Ù ©é4oL5övÌrñÇldé&–nfé³,İbÅºPŸn}\g«oz¬…^ šÄâV²ëy;úÿ¤"š$œ9Âk5u©°ædÄª|=*<Ãr_rY§*e÷K„ûeì~©p»ÏÙÖS¿"øt’v{gê×í¶ÙÔN.xbå¿ìÜÓ;õ¸°‡Ñ8g‰‹.»ùN8gÉíì™5xæŠè/fÛSrzñL¶§%?1.“œy~-ô˜å÷šRû×]ÖYÊ$÷ó^ÜüœlÌNífëÛ3~¥<p;"G¬Ï‹—$ûÙ6&¿ˆrâAßÃ—lr"¸@O¶ó¾Eşò£P3ÍËBç€À³PP,¨…kGQòZwïNÖã6_œóøõ	ŒË¸Ó7.£Á#.ãKß`ş·í,İq…ã2şÜ'.ÃãŒ²©À]Ç?’lg)Mä®ÿ·u=‹vÛWbä?&Yç{¸ù¯g3ÿu=•’ÂhÊ÷käŠôëß~xôë›,}‹õgK;¯p¿~,ñ6ô“Õ®ç:™tÒ#’ÛºSĞ—>ªÇºèz–¶ğ{qÈÌ	Õ4Îøıˆxâçü´‚ßšNÄB¾ëk×Úñ4×şŸbé3ÜŞ¯“x¶wÆ'¯s<ÍÒ'YºÁÎM„^§‡Á¯«×@öäSõ]›ù‘¯RÉw¤¼“»¾«ˆqe}ËPMÂ8—…qşqÓw›h"k#u~k¡‘ô†T&ÙÀÛ’#Ê2ÑäÆ“u¼Šïà½K“w6$	¥BpÍæ•ÛÜ÷¡«8æØ9 hKÔ‹á=x7‰:÷À¼¿LclxŞ«ñà½¥,]ÎóŞıò„„?—˜Ò_cé½,]bÙeóã,Ö,ÎÂÏšëÇd¯\3w~ÓÌ¬çûÇ¤ã£,ı,W–YˆKiüÇ7®¬ˆµG¢¿Lú 4®>XîÛµ}°‚¥+‹ìƒXúi–Ş5Š>˜ÍõAKK-Şœö aİáèU,]=Êşp“	A&ĞÀùü°16vlÜ¥ØZeš­af<ú×S¦³>«OïñíÓE’íX³O?ÃÑâ¤G?>"¤w±'±ô*¾¡hz½»m²†·M2f×İw†<Ï²¹y›«ÇÒ7Õãê›{}ûf±G\üj–~¥Ÿ#İ'³tŠİùñóK?7Nyæ½ç0GšÖã'J¹Ñó>_z>ä¡§}‘¥_àõ4€OÎ›ÅÔg˜ÆÏéõ¶}åL·y’é6O3İæë>¼Éóù¯ós.´C qq4ÕSQ­©jÿNœkœ y×M×¸ß—®]Ëöãğô®gé—\èYâ1¯úÿô£¥I4®ØNrSk«ù}ûd“³ıcÕÕA²9,•3¢ÆbNÚ¬vØ|¼ıLÎ'1ÃnCN[å²¯o¿Ç×e¿>ê—š‹c¾7nµcÇí1_Üfs¸Íº‚¸5Küys¶Ïÿ¼¹÷¿èËÛUî2£äA–> wŞ\«4öóæ|æ ñSŒ@Ç}éô Ç§Xº²Hzl¼‚ôˆL(=¾äK=bé§‹¤Ç¦+Hè„ÒãË¾ô{Ğãa–~¦Hzl¾‚ôP'”_ñ¥Gµ=˜mXòH‘ôxVšÈó*3‘eµV,(ÎQš•ä†ì‚æñºÚEÕ’#Nô³’ÿÙ7KÎ³9[é¿AZ¤¾:¼6™ÍHRQóúÉ~v¢éã^§d"ÍÑ$:V	çÂÊn}¹.j¹ƒ×>üªä·ïaG~ˆ¥×óºO†(f'r¾ÇE¡bøŞµñ]pÑ"rÏÑfÅ—ïš<ÚÌlà’Ïrúı|€/$tK¯ÁFóŠÉÆ=ƒÛà×6Ş1ìüdíĞ²Á—–Í´\ÃÒÕ£¤å‡XzÃiÙÎö‘ï˜ ZVO(-#¾´Ô<hù9–>6JZŞÈÒ›ÆHK\³@{«k‚hY3¡´ŒúÒòk´üu–~~”´ü0Ko#-qŸõ.ø=7nZ:?é=îóÔŞW}e|Öƒ–géG¤ÑŸ§VÊÒ2a^{^ºç©¹|æ|ü4kô¥Y‹Íæ°TÍ&±ô*f/Œƒfîß¹p~ö}üôjò¥×:zÍãÎ©-½&³tŠ@¯İW–Çê&fÍ¾4[ïA³;Yzûh6•¥Óší¹²4[2q4Ó|i¶ÁƒfU,ËÙå,­h¶÷ÊÒL™8š}Í—fOzĞ¬š¥Á1Ğl:Kg4ÛweiÖ0q4[ëK³§<h¶˜¥5c ÙL–Îhöâ•¥Ydâhó¥ÙÓ4»›¥uc Ùl–^-Ğlÿ•¥Ytâh÷¥Ù34ckù%ŸÍ®aéµÍ\	šáQ?q%x2™PÙ`²“İçıßgbäÁÎ+²Ú4ÇÁAƒX™´–âàÕ+15±ívÔŠ_rù·AUø.ç›/M)ºQY‚Ïı·o”Â‰pšZ$\N$­	{ŒÎ·ê<àLC8XF‹(1áŒ’H2Ã/–ÇƒR	\ßav™áÂÖì§á™D3ş/ûCyÃ]Ïâ®gs×¥vÈöt
+»¤„Ûk)IèÕß×Ñß%bSxiUoNÆ¢Ò˜ûÜj›’nbA=cécwópÿ“úü°½_¤—„ş´õMFW¢è^y”¼ë&Ãğ•aº{ì9Ëƒ?3‚ÄÎ””5.“Ê»¿ê"ó®fé,‰;¶É&ñÄ³ğXœ	‹ó/ù÷Zı´ï”¿Ñò[rP©jÊé›>Â•Å“rù_pö¿GSy¹İGP~‹KœÓAsşQÒ¬³lß
+\èêg!ï:Üøì¶K¦}ûğËóĞµ,½Ææo¡•ˆşşcM°‚œ7FŞ°#ELZ|¢ú=Ìâõ­ó©ÕEêD«ş~BâQ"ş,~¢äRqçS¿,MÔ9ÜÏĞDâ9{ñ|ebñO$òây|bñ¬H<ƒˆç‰Qàé³Y"âÜ8¡c5é;V¿ÌÒ/‰óÉqà,àšHgO §&ÇğDâ(O §'pŒ6NèMúÑÑâùêÄá¹88¡ã2å;.¿ÊÒú"ñ<3±x†&ÏÙˆçk‹gx"ñ”'Ï×'Ïê‰Ä38x<›7 uâºõÇİğL(	LÆH2Ş`ì°µã·Ù¡óßÈ}{¥’á÷Œdÿ&ÂÄO¤C…]Ø;•ûo%GÕ¿ş›ğ;\üj…ı,²rÔQº¹<ÚÄ=\~ÓÈöAÙo¸ÄT^+Ğ²fBhù¬/-Ù÷J¾>FZŞZ-o”´<7´¼^ ¥xîåMn´ŒèZ@8wÒ¢ã6Ç><>vƒä}Æ¥‡mú$÷³+‹9§’úÀÈÑœËZ›¯ÄÇ¨[8N3øÀé·5yè†Ë“>øæ¬Îşö¬}¼Ê•‹ÆIƒ­c¢ûŞPÉSDƒKEÒ`µAöw¤€RÌşö¾ÿí|^ÉùæÉ·Ğ¡<ïÛºc
+q‹À†GÁúšº`Ü~Ö€é·Ùf÷Ù—w²½èn±Š~{í·’æ¤	àašŞcÎËOs˜í™æaŞ$™gh6q`G—ÀùïÏäú§a\ı³Ã·®/¾B~ıÓæÒ?oÙ?ãí·:Ş<Aıña¾?RZ"’IÇ|û@xÇÅ/kkÃÇV•zœÁI¥Ğ¦oPŸ¼–Äo¹	çá\kk¾hPk2ë?¾ïë#½Erÿ.åB–N·ÚW~Úz¯¼—µOâ654ÿ-¯·…s@Äs3o³ÖWuqÍq}?ã‹k¥‡?8ÂÒh¸ÊcÀÕ†[íXqËúâ6Ç7•¥Eà¶lœıø›"®cåÙ÷[|qëkK›‹Àõ«ãÄõŸD\×u¾¸Şê«ÆÒ¯kë8q}Ï:#§„l6dSösXÊ¿+”éu–I$ª­Ì_eÎ»—	DÓ-˜Ú¢Æ!¯òåï¢ç÷/ìO¤ÃÅáUûÂÏ‡p£«[W»â{ixáà‰ø^ğÀWg\ñÄë`ô0¸¯¿Ó|6ª%™Ã¸×YdÌò¡PØúLID‰s×	CO"×ñ NÉ:·¯¤Â8³Ê8sá<ËWpy¾­l[»V!~È~	GÓóÆº?—çáÿ‰ ?ÌÁ{ÀŸÄÍÁçY~†üïÚàÓÁô:¶¶:¼–ÕE®Él&ÈÉ"“VS=hsµ6ıÜı.VCÄº¦¢)®ÿÔxÜØ]@®Y;O½•£át–^`é!?SÈÏò³…üÕBş!-—çñŒòm8l:³½×{”WíåãQò×y”o´•*EÏ¤“ªŒ±Tì«&¾¯ÔLscñùÆ˜¢7óy¶±Á¸6¹Ò<ëÏ¬ÿF®şÉ:gŞÈß$ä?,äoàxóñÀ'bÓ£âJ$hÄÔàu ®iqI7¥œÏÌ˜W®óàíßµÁ¤×#Ÿ†-œƒÌ™\KòuÌö¨ã÷íudüê¨`uóÍt!?ÃƒN¿'àÑ”	p±<m®ÚmŒû>æ¸Áä¾mºŒƒY&Àœ$äoxLáò|Èñ*³ÕâFÈ‰’›Ìº¥½œ?ù&Äñy'Ãğƒ)ììvÒ8¢F\Æî$¯ùú>g‡Ğ#1×ò7x”_#–*®åoô(ÿ¯˜ó#^Ö7‡p‰ó£ñm„~–/çò<ü¹ü?ä¿B€?İ~« ?ÌÁÇùÑ¨A„?C€?ÓşF~5¿Ú~	÷ëçæ{7ø›ø5üø“úLò¡ÿf~-¿Ö>‹W"pû-ûÂ–7à?k‡¯sı«£şKGÖ
+gÍ˜4šìÁ“1ƒ‘ñ€q•Œµü€¬W;&yÀøš¯v”yÀĞDQ-èV¾Â£|ÜY>äV¾ÜcI8Ë‡İÊOó(Ÿt–¯v+ï¥¦å“®øOñÀÿ	gùWınåÓÎòø»•×å«½èïV>#ŒN>éaŞ.åôMfÏ‡/K9V„‘aD5×ò×{”_ç(Ÿt-Gùõ]ªmg8è)óúk¥‰‹al­&bÍÉ	n~Æ³yy;óÕÁõ6=–İÛîÑ3§0Å	]8ßÈ&»Üì©Z>ä)sÜÊ?i/oˆWyá6Şr”w¯¿Ü£ş§åÃ’×xq+ÿŒ£|µä5^İÊİæSk¦-ˆ×û÷Ëx}®ÌCŸ›g‡—åã(L]¯[š‡=Ëƒ‡ï´Á^qğB>ğf{À[ ÀsğÂ>ğ®ö€àUsğª‡ç%3
+ğj8x5>ğ¼äØË¼Z^­</™òŠ oo‘</w\€·˜ƒ·Ø—}B€WÇÁ«óè_¶fKôŞIŞŞxåğN‰üäø™ .0gxÀ<-Âq0Cş0gzÀ|U„æ`†ıaÎò›gD˜ÕÌj˜^öûk"Ìf?L/]„YËÁ¬õ‡éÅçgy˜iµÑ˜ôØ^ŒŒbÛù 	ù0Ÿ¤­k˜˜…É®Ñ-P#ú°|oòçò¥œ}%úÆêíuøõk^O)õ(ÿU±|<êZ¾Ä£¼"”rû¯x™aØ âüÕÀ·ÀIvz†ùóIÌ³éu½FúÇ$^ø[})Íœ#ñZ)AÁæıå×ù™c¤¯&=è)SİÊou”yÎnå·	ø†8|Cø–
+ştÃÇW&øøÜè»ƒ¯Ë_Ã'èV¾İQ>äZşCúÕvß0‡oØß«¹övŸ¿Ö£½]|]>ø^çQ¾ÃQ>äi§¸•ïğ­æğ­öÀwçÿ0ÖO¦
+ùrúãëòÀw³ÜÊït”¹–ŸâQ~—cÏ£±¯zs6“L7¹ë-%cäˆéRu-/¹”?j‹[RŒíËìÚrŠ>:#¹—ÓsË\dä"ü?çİ˜Ÿ¶aGõr~óR—:ësu„½ë8ß«ÇM²ş±j®jï:J¸ù¹—›‹ÜğØ-ÖQÃÕQã_Ç$¡Éuìë¨åê¨õï®ùï-‹uìëXÄÕ±È¿2¡IuìëXÌÕ±Ø¿«„:&{Ôñ¢XGWGx÷z:ö‹u,áêXâ_Ç©uàëhI¦$~^4ë|>$äÃB¾šÏã(1QP-ŞĞûak]Æ:İÒ¸6Ü¢¼ºÙÃg°Eˆ³$°Z"‘Ú– †QH8¢ê¾®4ÙCş¹I†ª²ô*8ßãÃ ÿ¨q^ ÑÅñF mHi7 Ü¿·éóF“Œk=`üÌfø·ã:ÿà„áÙë=`ü£i%×©iïvsŒŒŸ;a4yÁ¸ÚÆ?‹g¬OEô ]¯ÜØbe¥Úz¨Ç|dÄÆ¦è_XfÅˆÑ˜[¦!ÖÇ5M5ciM:.k$gßğ±fó$÷o”æˆfœçÂrø³_Ù¶¹9¾]`|_bK_”¸ïÓ{2Wbx¨Dz}2Ùà/üÉöÍ
+òM½¸ù|Sa	ßÔÃx´û$û÷øÄoìyŸ{C¾¹¬1±7×=–7E¾çhJ7rÎ´ÇÑşƒNoü©äøîx¿ßJÖB…¸ZR×=ºÆû=Ğ›J$ºîuÔ5Şo1ßTêU×}Î~k¨ãúíVÉãûŸÕ.çè»?hãâzßö‰g‘Ø·^·="ºÇ¡ó{¬nc©q¦à:ÉüV(ÙWB¾à)±‹„d;/„ßò÷>ªŠ0<½bàNE€Ó3yú|S¾Ëºxôßeéû“Æ7Og3_øı±6–¶³”}Øß×0»r"¾yÊçõ¨d}„»~‰»>Ì]’F÷×‰ø¾êeÉùWÊî»}_õ²äş}ÕË’óûª\liQßW-“lßW%2òË4õü¾ê$6|Sı·U­oı.ã¢×qüÍ³[°ÿbÛÎï²şËl{Ê—õ_d{êö]V¡ú‘¾%Ì/æÉû›­nã”ÿ«d_hj|K*îû¬BÌ·ï·Zı¾ÏzØ%ù²4Ò÷YgKn£ø>«	ôù>«!÷ê®œÜÃ{U.ro'Kw±ô9–>ÏÒ®€Ü;ÁõùqîúîúeîúØ‚Üû¶‡Üû¶‡Üû¶‡Üû¶‹Ü+äŞTAîMõ—{2“{ò•—{­‚Ü»İ.÷~>‚Üûùl{ÊË½ŸËöÔMîµ]î}kŒrï7ÙÚÑ¶Ü{ÙEî}[ˆ¹VÓ	5ƒrC±Ë×s7Ñş3ì4t…Ô,7İòÇşNşûN7sí¾‘—×á¸¸Zú		šV¿NY«Öc†=ÛWdœ7·Å¿Ê5lÿå5loÿü"Ks1bfâP-T)ARÏ>pg\fÖKDdAÔ[üÊˆÂòD`‘ã=¥‚u—Ê¤ê­ÖÄZÆŠÁ_?¸ïİYm|öjNÁ.ú-‹O¦,ãá·7¾ÃåÑÎümîİu#ìÇæÏÜÂÑÙxÖÏîmfí?/qg’,ŸğAÅƒ@¬TÖvöcÆşçR€®VñU©m§x~ÇuìŒße±ã¿Ïâ½ÿĞâù
+ñìõ’íûí¸wvÒ{w½CôQ®MÇ%ë[‡˜?Ëæ¹’xTKÚé#-àØßx<Ò7	Ìq†rsYÈn—òÏšªªuÁğÂê@$¶Ù€S¹\ÎâÆ}Î<!ãıw¨Ì‰ê.ó½k[á]ÖD¯º+ÎÛ÷UW\Š)	N.V|g­yœ#‹Ÿ˜a'ÌRfé(`Út:vÊz-À‰sRlÊ)­.óğln}Í/Ûíóæ”öç„¿eÆ,¬<‘U³ªn«Ò,{ÆEö~‡ø(°PĞ†GIÆÖ7]`ı¶,cÏ~jq{ô[Âx»1ê”áŸwø‘ø¹¥Äc¿çr–.“¸oáÙÉÜÁÂ÷?KØ÷?KÖXòiJù>·qjåÈßtúã‘ülŒ&uã¢É¯ûÒ¤Ôƒ&ì›Ğ%÷Œ‚&ì¬%ŸMş¤Hš,M¾àK“2š°o;—Ü7
+š|A²¾C3Vš|W*î¨ğ„œ[´É±gš÷©ß€1¾[?Ús‹>.|nÑw¤Ñ[ô§ÒøÏ-ºÁä¯æ¤Î­YA{*¾GÏyß"uíq?QÀîE{bq?¡F2IËF+Å3#Í:S£DMDSI{Ü.âÖôgB[¿(ÊÎ–hÊ"´Ú”)|}dş7oÈÊ‰dñÓ¤_AY<—$b¾ª‚»æúìªôĞ§9ıíª•ö<iß÷¸5¼ê–ê ˜­BËFn[i)_foqmñ¨­mö|kßÖÛ…õÆñ´Ê¢­¾ttmë­]‰Y+4v¤¶Nçèj¸TŠ¡¢ù·œÍø6Ó]?"ØŒÿ"•Íñ¸UÀã[.k¼ã¡9[z¾"4ÿ—¶’uíQÒ] _E†Ñor‘sÀŸs6‡w=¶e¢pÿ÷7=ÖâGÛW^¸_U$îß·äªwh‹$Ç·í{\
+ÈÃ`Ë’QãHÚFaÔ3EòäŒ~û˜³ç[xÅµ1ÔR7î6Œ"Ûxó:;]íy[}%iFâÉ„ÆšèÔÓÜß™^æòMïõè´ÇUÍˆİ„¼³ ×’|Ámíò]çÜHv&çS%gIIVyR¶$½¶%ªFHMË‚6¾6üäçD;÷où9<’¥[Ü}àä¡šnÑ"‚|úMöõ£éa.ïw&×,İ!•Ú©J°†§½ŸZ 3 »dTMZÂN:şı$ÎõëĞ§wØc&ÿXK?QÏ,tlrö¦ïYí`ş÷zÈI3wí¢o˜¥7[Ï¦T´hQ5Y¯H4mæh1ùß }ÈÅ'Ì}ÛkúCœßó_úà	+këÓM
+RÙö=ª™vı¼I	»ñèÏ|m•/r´åcKşKÁÒµÖÜ=¡>JL¼0RWÿx¹n_K©MQD-j;ÿñ£‚íÑÀ-&
+¹Æü£äÇGŸt·Ë¤ÿÃÒ_‚gôvşYÀÒÀ(øç/Gà•WJFKc-g)kê,»«ßµN3&Y×1û“øe‘ÖK9Z—ã˜%ı\g­~«0è,iJD•¤"úÆg¤ãû#¬Srë/M¹¥R¹¥Úe¾Sn©	o¹õO¾ü¶Ìƒßşƒ¥ïO ¿-”¬ïËo?ßJ~+5¿©)$­ø-†Ù6ÚÂK®4}OâC3EšÖyÈ«ÿÍÒcé/%î›>„Ç¨’îõM#Æçv–Î·ì÷)i=ÔÄ›É¿º¿œó¢ëU]¯úåGEáÆ`]p¢Æğ{SE_­é¼«¦Œ,ò4O¿±-ÕbxŠ¿?²æÄ™@Æ~N¼Ñ1o˜ã7äÄÿ¾ã·ÃMï p.±˜%ŒWJ&±ÔèÛ[üÆ6^_m=uú‰«ßú+²tËR‘WïhÖ°´ÖZ[q}ššµˆk^eB{ÉºÖËÕmğç­u®éı”ş6=ÆçË/sé÷™şı>ıyeï÷@4Ú*òö˜iA2¥¦•~ÙŒ¸Ãtï1fcùÿš«¯2Õ’áÏÒõı)Ê,½E*‰¬'ƒ¤$²A*ÙzÔ.§ÿŒX%Ø°ğ’Åb0êñƒBŸ"OÿÌn¯Mÿ•=?c†4ãÜ÷çf|ŒåKºj‚AÏºnøÁ³’­®™_ÿ¹­.[êšùÑíuõÛö2†\ã8elÁY® ùe‚^Á¯£wrëè]ö¹`ò)o ˆ
+JÖuÈE^ÙÆ«Ÿ¼B×twı©"äØÌ"äØ9~Q€D­3Bxñ½‡3T_J_Éõ™}YÊË8È—ˆ2×â¿6¿.Å´ÄZÉ5Nüñl0.6ªd*K§±´œ¥ÆsãÌÄ»F”JƒÂII¼hV["ì>?îí2s~ó~îùŒè"0Å÷yıiéã?áp1eí=ÂzÖ}ÂZÎı½M™:u¼Qş4Ú!´¥ÎG†¬9yÎÛ("ò"÷½ä{™åeúßŒ ¿'	ò›ËÏx™ù X3ÎÍvÄqÏø6‹\2ò?äöºCÏåÆÆ˜dıT&ëÂÉû(ïcª²ViR%Aîƒü˜ñsÖz#®í³LG/±Şq›È|PòÏc“ÿ^ò¼nÜ:%'o¦Úåù/§.ó±¿ÄñT“áĞç¦¡(Êm^¶øÉm1P´ø7’uÖjİâ7]\÷<¤×âÉHÜ]vP’Cï”¸PvMöq4™40$&Œ‹“MJ¹ıfsXÊli>¿_AÄ5Œí’HÀ©i‰k¬×Øc¯&ädgw’3y0]`ù¢¦TèÔPÒ©¥äÚœ¯‘Ø¬'È£wıûf&öåO¹¾…C1²h:óÃÒô½§Éx°t ™Ìd2#¿<ü
+ğ3¾#üy‡‰7hz&Ğ×¶EK4&%=¥F´F-H&êéòo}"oPÓRZ+éµ6p2p&·æ5óniÖ=œŒ˜ùIº¶Ë7Úí‡™ÆeC\ÌWĞ]v­şKª×®ş!ÓqK9·ÌC¦õîµË&2nşÎ”y®riæ«Ô§C¾l“U?û6‡Èªé¿|”ü(î¦¼«%\N¾úÂ­%\N¶úÂ]4J¸Üxó…»x”pç_œg‡‹óş,ŞšNç·û0ïØÛaÜÿ˜ûı™}^í®e»«z¦ÚÛ6
+şÄv»ŞÇùxb»]ñ„vÛï›í^âİîwkwíña¡İ?y‘üív»¶È%ü‰ívÅÛmÃÓlw(hkøˆí¾ûÀïÛÛğŒßn×ûØnW|>æ´Û‰×:=w>«Ø´jÊzqæÎ@F\ÿ &ºÆ´ú¯UçL"±XV9c~a>ú©]§ùO’u~³ÑÖ±ÌQXü‡ ß‚—áÃş2Æ!O&Ä±Ä§.n,‰z¬;øyB} jMCpÂü°ƒç$yŸ¸–BKûZ
+ï‹õ¿btäÉcĞ‘ß5cŞÒRüÒJuï‹½Á&ô]—¸Á:›Ù Ò`G™Ãõk,]ËÒKãâÚ
+çÿwù¼©ûÆxİ—ÓIø=šÄ}kâHëÿ5\á	3¾Àå¾[,Ë,–åïÙùÿÀÎ_ø9;ÿ ãÍôL‰4æÿCîİ•6©[~‰;oá;Kr‰y/b¶ŞãÎ¶0ŞûN²±‘{gíhâuRÖ¦´ª&ÆÒR—v\kçÓY×YGäÙÛv¡I¸xš”A“ëŠ¡IØ…&áâiRZM®w¡IX¤	=kÃNrÏNÜ«r‰Ü·ãæFƒÛ¸3>„zì8Ózl8ûÕSjµYÆ˜pçğõ_-Öß}òIÎ®š‚õ÷øò~|mázãËr¶Xİµdëó¡Ï~¹Yw°ırúxGWè“YõÑ}ë´ÄÚ˜wyµQ?Š ÷p„6|Vè3ã~½@Kã~’µù{ßÏzŠİ¿V¸ßÎî_'ÜßÃî_oã³–pgà›Fk/ÌT²Ø~ç k8ş ù8ëÖfôc¶²øCôÿı_k®™õ¦µõĞ2çœVRÂõ÷4kÃbJI«‰Œ4G‰FÓªı¬Æbº4G×TÙu$O.‡J^<Ucv^ü"ÿ†É¿Õäß‰|‚|§|L|ñ€|–€|;€ú‚,±4ÌÒj–Ö°ÔxK³´¥K$rÀ$9u‘EHÎç#G„’s.íXAó*$EU«ÏlH©RZm’Èa9€q$™Œ¡ÂJ‘V¨ÕâP.•ÜÔY-Q"Íj )ef ‚pGW3ºåß:Şòï&Ôõöé,rWÂx?=›JÅ6H©f%…~` ğ%vMhš%½YI³Ëæ'I×"édK&]‚m ¦dÔDdC ¡ÓY=¥&¢R¢%®Æ¬ë@B‰«º„!ùº¤¤ãôx$ E%½Ş ºˆ´®ÅS@5ò•-h}:º ËºÜnL¦ãJÆåA´—@#@Ê(°Yôd6DM29V·.Jc£–Ğ2H³É@Fƒ¦h	!Ú6´²ˆ/ËÓŒZô‹š yEï§•D$´{µyù‡'H€`‡!„[EÉ¬MÆ<ÒÔA¸C{qÖ ßTŠ¦ëq!$ƒIÇÓ½ˆš^Ÿ×#ğø‰¬–^+Cà6
+×MÆs¸»¤âZ@‰i
+½bXÄu/+øMµHÆüä9)ŠgaX›ü†¹°‘k‰D¸g$WmËÕØrµ¶Ü"[n±‘›C?²C+Wt]kJX‰y@&£:nRùÅQåiŒèí•&\1ºáÄŠ&Ìie•Ø:eƒs°u¯!™ÌØïÄ¿¬ñÄİWÖ»ŞO+ñT Ä&LT-„5	ŞÖs˜Šy–#€)Oqôãû€ï¾7ø¾à{‚ï‡ÅÜuw½Ä¸Æ=ÛYÉl:ÂS
+ˆß ácûmW$6ÍûFYe€5u|,ÌÀ:-ši&½Yk6Å™’ÍOüP3Y·²¦xP˜±S¡4µWi1Ê€ôİF­1	}•"{Ç×s‚ƒŒMnG*ÉÇÉakY´èL¿ãe{neì·2z’^À“ Wéh}RO×ÇâĞº´=omOƒ,««xIÅ¤—OfÔ€¹uj)H¡†;£0œŸQ†ä1tå4~LágĞåCÄ	Gá¸s‹¢¯µßÂÅöìz<…u”ÈÆZth"š\§“lÒÊ"©q}>@7Ü£0B(øVLI¨F=®•XF%Z!ùPb_Ç­Ûâ‡ÿ°™”q"Ø8˜ªšµ¦f
+ïèQîsÅÖ¥¤|ÕOpBƒP}]T“ u[ˆ×‹HRBqœR±êê` t-ÕÌøb¾ÁøÆ/ªD€Ü9Ö¢ÚïJ,®„UBO¦u	$ Q=²iUjF ¤Ğà6Ô 
+Uh¬Îj^Èà)½,lÎj!i¸ÁşbtP;nCC•4Îµsp®E$
+Ñ’VMÁfòo‡ÂØ~Ç87m^MÈêøŸ0hÄ‡À	?’g“Úú€h€	ÏüF,É°®…Ù¨Ğ30K4Sh	œúõHs\Ëàœä®…ü¼m4ÙŒqbÙ$Òb
+Z2Õk‰z<Ißg
+^:Òákò/ŸW"lZ,¹¿Kø@‡á,eÖ×S¦H‘dæ¯Æ,ô¨s’a4¢®5e¢Iì&°dÚ+«ùªt&Ëf"o¢i°Å“ø¥\ë.k"]€üY –·›Ù”N,á	nÒp)Ÿ°ñWÜşÀ‹J¤qj›IÒ@:ÿc):s“p9Ûµdâüœ/<‰4ÛâÀCAñFH¼v6§‚‰õˆÑ<Â“Lšk’mQ<C” Àë…¤ÿˆüK*Q‰î“";t,òE`jlQìwP'a³%OP©SJÇ¬y›-ğÚ)„NWSÜY‹¾Và(»€Aó:ë.6›Îóf pœ˜²jM®£ÒÈq' D¿–Å
+m€ˆ"Ax€š'\õBßT[…@òcTLÙ8j,ö<»)€²1†@dã(`a\ÑYËè±MM qôuZ&Ò\Oo:UŸHf`0ª©ú`
+‰a€>RJ~}Ì0ê‰+ˆä›£!ó^óOÂÜ“0÷ÄïÄÊÓ±*]ú/ñ×¨ÅT½ªQı)¡&ZzÈ?tÆ/®­•ŒÅ{^^–‚ÖŸU-–äàA€,ÊZYÎLfüŞéùÑ¿9·T5h‰ªEo.Ÿ#›|p—\8Ö=xùp®û@áôeù¾5÷È¹C§:ß»ÔÑ˜XŒ’YŸ‘•£ä!9ß±-·ë¹\÷æò9 (÷Ê¹ü‹]¹ÖKƒ½¹­ûógû¡øĞåıÃÛ:Ş»t`°¿K®R3‘*=ˆfMY%]ˆj·<ÔÓÿŞ¥¶¡ù½ÛûÏv¿!Ã4ŸQb±…q%¡5ªzÀcÅôõc…İGòm»Ş»ÔMŞx9·¥óİÖCùŞ-¹Î=ùİû¶ş´uãĞ³ò‡^‡Ê‡.¿XØ³¿p¸5¿ï´îİÖÃ j°÷xîø³…ş·óÛÿ´uE íx¾³;·óLáĞÚ 0Ô÷´¾p°;t¡	¶CoVÂµ‹äÂÙöÁ¾®¡îw€d 9wîü‹=¹‹ğ
+)% ÖĞå]Ğæ|ëF¹*Â°Šêƒ ÀTµŠ8ìäw[wÃÿòğ¦WÀÙ}…×Oö¾™{ã¥|ë)@;Ø? ÙäÜÎÁş@ŞÜ.¸İ:Ø{ª!@à½ÂîÓĞˆÆŞ³@Üö£CĞ 
+-¡7 P »hgÏğá£îù7åµ3
+œ{Ÿ·T wBtx•"êW?¸
+C{‚b)^<‚ïŸ}ú»ªĞ½3ÛúHr~ßyhÂJ’6Ë=·}èìÉÜÅóXË®“ÇÎáÖÖÜÁ—°'	ñ)@h€„–@«ñ5RW~Çek.|zfèäÖÂÁ½”âˆaoknç+¹w »d·éÍ´÷6$"õp˜.¿ï(Å
+AOÈa@QØ~Z&/µÀ¡mo”‚ÎÈ>6t¡gxó@îò–ácı¹w v}ãEc¨»7·ñŞ³Ã­»‚PJ–ß}î¨Œ|Òv°‘I±|ÛŞÜÖ-¹î‹È,¯Ÿ”ßİú¼\xmG®ó-2…S±[ocıOèßørî8ÊÂ³çs»º
+ı§
+ıgYÇÌÁ™»ğf¡'¢ù³¯ Ñ[/á; ŸrC¡¿­°é"Â!rú_È{h4¼­3·«;§û ÁšŞŞ×D~ñMöü3…®:{Û‡7¾` ûí2Ô‰İ·å­ü¡¾¡ËÛ
+§w =°—IQ S•Î&ª 17i	¨ S‡JT¦e`¼P|fÏÎüëÇr—Zñù¡ÖÜñù®çó‡€%Zá¾úœ4PóĞ;¤Fe»CİØ=¬İo½üÈ‹Â«}ô¡§)è¡îcù=çä%]Ól«ŠÂ\H4kÀvèòK@:9,›íB¶Øù\¡ë\îÒ\Ï¥á-…n¨ø	È@GşQâööı´µƒÇÊãÛ_Ê÷øi+v3pSşìËSo½}tøÀ£¡“ûúòí;[iÓ“öö·^láï€„…§)EK/lŒ)MĞn‚ìµ1™V—rÊ İ«dÉmiºğÖß½9¿};?Ïw†L±y`ğrwîÄÀàÅÀˆğ*pÁ¹-›qœ	j›­Bc´	»aãóĞ09hÈ;µCİÇ‡¶É]xòĞFc KÏõ]>3xé€Á4H<-ù£½Ğå…ƒoC‘Éár/À(¶„Ş¾Sl mÇÙåØiè¨½°±'·åô`_7ŒòÂÀs()ï({½pğE»ß¸?|§Ò$ßŞ
+ÒV&ÄBæl)«Aó†vàõácvÊZ$ ¢çÚÎá›İÇñ>í¿¶]¹íG€X¹¶£ù®v -­	˜ ûZpr#Eú°`ùÔ¬0d‘W¨p$"Ä"Ê‘‹”Q@àáü±ë$…€ÂmË[&×³–ïê‚ƒä =•—¯ZZ9÷©ÕáúU<²æ®À3•²ËĞâ;†zöäßÜ_è~#ÄÆÁ s¨iúj_yù½<|? Zå>ÉW–ßÿğŠ‡?·´
+Y´ÊT'ÊW­¸¿ş¾÷/ì¡5K«\“zåå‘&5sû|hËS2(á)9É•_™^Z)WÎUÊáOâÌZ•ÈÆbòÓr$›‘Ñ¥r 1¸[~¦f£úd#”J~nÒ"_–o»Mæz6îf<Ê„ô•Æ%‰©’3‡º_¥	Ü˜ï:‘ßñ<Ì“ÈÀ0E·wÒ	bèÔ+ÃÏƒ<è5#eè¦aN§3W9½­-GêCF‰É©¥¤
+¹ÅH!O?mÌ]Aò,’Œƒâ•-rLW2™´Ìáşäm!G	eéÜÛÙ«(k§ƒ²n­<ï©TZKdä¹¡gæÍ§)º
+o+• °•¬r‡vÇ|†<¦9}©\d.è5Òœ”+9]”ÒL›‚Á›ë:‚ÜÊ`Ş©Áø¬tH9À|~ùª‡W>ü ÀAˆ8X.µZX)ß}7£êJ„\˜T!=M¸UÎ]|+TT‚¤BYH™X†Nì}çw¿°Q&SÅ”™m}ğ$0s@!ôÅ$Uåô:™è¢¨l€(0åõ Îjó¾TxıõÜÁƒ¹¶}(J^i…ÑHt´s¬ :¢šrŒÎ ÓAçx9Ù€ªî®­¦ØíŞˆjäåÃù ÛÏ›ŠÌ¨…îc()ÚAâœEiEĞÆfİâ¡şóËWƒœX,ÇZëÓëL~L@_¯bƒÊÆ]	†‚Á»´’ PiğVÍ3óà)àOÈó¾’NÎCx|å!h )£³. 1)-\˜=“ÎªbÿR’Eağ8<xŠkÃ] ÈÉ¥rˆ¾ëlK²ˆ¶Ø	*rŸº>¥F@y‘‰’€¶R~tåÃõ÷ß·æş•­˜·Ñhãe&Ì²•†ó¥ŠÅÀ­Ó2ë5%ÙœÕzx!°qeù:%‘+±ôüùå |İƒä¶ê‡wLAÔˆ³€%Ö+ËËñõG—¯yLdÀñc5šÌÆŒw³ƒY‚jLŒ4†Pğzêş–ÏZ˜³f›³‚ÑÆŒ8töàÏg“3`D½á@~ßËÔ”¢V!N.hN\<Â¬=h¤íÜ4Ôº9×ŞƒöÅ‡³~˜İÓù–i÷ÆdÓDÆdÄáN­FJ"„úàòÏ­¨¿wÕÊ5+V­|äaàB­Q¶çn9Ó¬Rá.¼*Wc:ådO±K±æûÏ‡€
+v>µ' ©ü[{òGŸé ¾¢ñTÊŸ¼-ì^§õ‡d}ı³a¡ˆæÚsqx÷~Jj@ám–‰Î´ZïC=†°ñ\Û^î ÆË”Ñ±	Z9Ui,Æ%ÙÊòÕ/òÖÃ…ÉlZ‡a`èÃ@f¦Ãt,íTªÊšÚ#ªÔíş:ÕÍA)Í™ª…NE<·] ÅAWÁ‹¶sTÛD6hÛ†FZo/Õ^±â>™*İ8q‘-ûP¡¤ı…vQa©6Iç¦úû‘×Åét”këwSÇmº5©•Y)İÇßVü(E`»åö`±ûZş ‘"¶™©ˆW–“[õä1 30µLåÙÈæŸ‡°8Õ¢A¿%ø9â;`úG€ixdĞÁŞÂYÃtà*0.‘ïìpõv¸wÀª>¹–›œ*çÚÇŸ1ıXª\ˆW™[éúJ%'ÒÌ7ç#HsàS( üÉ¡…ráRÅ_®’=\t„QÒ9` ¹E¦râ…ˆ'–·4¹÷˜9ÂÑİ‹îN!tnœm9“oÃAM_7¡8Dˆ)™/3@c_åÎFÛ‡Š‹`TÅ¨Ìt™<ìt¶¦Ì˜^eæ™iP)ÔJ4 µQTìê&ÆÓ[«îxFĞİ9ƒèq;ƒ,ÔÃ	u°‰€î¥ØĞq¼î­ÑŞ‘æx2*/ª©e¹x‹kÓlÜÌ•(‡8+Ún8º8wáM±owQÉn+jŠëÅ0Æ„71};ÀwÂDmÇjXîøCoƒZÑf™œè(cf	3H 9dB‡yÉÑRïé™P"ßGÑÇ5B jXú™µÉ ·¦e×‘ Uã¬è"4ÂÉü;°ËšfÛXİ0â¨K„:A_!vàä*7R#’Mc|èhœS€ÕB<Ö<ìç"˜Ï‹ “SNµv!»õ ó£î`îUÏ~1|·|Z¾İhÅ|›˜¹…ò”Ø,o˜”²<Ïh«^xuKÿ©,‚{ŒV®St0áX3ç-À•$-Ñ$g’p× Ú¼Ê‘%‡Œù	TÔ¥Øf%uã¿ád3¬IOÆp“$j”x/ô§ÍBïxÚ¸4ñ{Ú‡Å¼Å±uåy_J oÕ¿”˜gã¶O~²Èl´s¼;Îa0Ï»
+YC›õ”Ş"Èâ=ĞÛÏàÊŞ6ô“é†²—íÇ‡¿ì!é ñ¶Cˆ2wèUDPw›àó6F =m˜¥'Ğ¢şÔ
+A'QI+<$]õByøP«éÄ¡ ˆP½™©Æšèğ‹ı¹c/9…‘*–S{Ë[Ã»»‡.ô›vûĞ¹Íè¢+%‘LŒùü±šîÍ Š(Pú] õ‡šCŞ`ßÜöc(œº;¨;}¨µÃùBng4–¥võgQ­°÷øĞ;û‡ˆ­Ñ—ÛutÙŒêOGT^Ç¥ØËÑß·µğV¡ÿ˜LGŞ}„ÿ`ßñBÿ~sõ‡ùÉÛOë †u¨¡bÙÖOÅj®oÏğæÓ¹İèÓFcX]¯e¨3?„u .É@s´CÈR¿à‚z²”ï"Øt å88°Óg]ù
+°À%Ö£€š	;;a:3\÷›hÕC»€²a­`ğëE„bùöX+Y×şÊ¿±‰.ç˜ ÊÑD"&úY¨NÂùÈÓyÊÆ¡ó!“œÉÃŞáF·cìPSÌi“R{“_İBÃıöŒ¢ÅĞs2Í,NÌÌ7Gîˆf;ëÃnìÇ)^HåØÛ@|´|‰k­tÀ"8hk¢÷>¼ÆÏ^´Öò*Ëi®>£ÅUİ´»ZĞõ¥Ï×Ãkì(ñğô€Ëóæ=}Çã·K¾|Ç|(”ï¾Ûò,SÄáM0¬"1UI×£J$-ÒA6c2#¾&Ö‰ˆœ³÷¨‚MYÅ¯«²¹óqêÕ§Ø@«Â Ñhr]¢‚_Ë¥bŒw¹Ãì:º¼D;.<ÓãD·…¿Ó„r_Â-¦‘<û€–ßõ<.(’E/sùê;8½G˜õşÖ-liÖıZÊÍk	àiæ‹s16Ğ¤Â`w›E=gD&"æ>•xf«Ê…½Ï^ºÄ,SZUú×ëæ7Ûj-Ó3WÇ…7éR/Ê*~¹Yfdì|‹8ôèìİn¯rÑ7ŞÌm}‹¬z›ğ;¶ddàrî¹P˜ó‡¥²NÉƒ—Ød0é ºú=Ø»›éì;:¼Wîå—†÷\Fqi¯™
+bP"
+{öÖµD‹I#3¡Ú»±´n.<ç÷£Ü.xƒçds!¾[pøÙÇI‹ã‹ÛéškÕğá—ŒIr¾¼.™Ee=Ò¬F³ 9Ñ¾¨¹y‚Z¦GP¾YË…–bÁK:ÓÍ¯GNP®*«§I™YÆİ"Üh çaaIÄ…¬<_(€[Th¸ôÒê d³	-³T.k‚øDU=’ÖRPº´’­†÷Ÿ "
+ØÅÛ®.6µTz@¡Ø‰d .¬ÎâĞaÃÀ Óè"Co» al6œihrUÔßw©/¿VØ? ÿ0üPs¯ŠŒX'0PÙéA;Ô?ê•Âs½ƒ·PEä|7Ì#;ŸŒ>÷öÛå„|'ÌfóçËŸt™f}AÜE<B~FÕ
+Ñd0DU,Ä‘H?`3ƒ›ù:sGYHÒ¾óÃûŞvˆ?Ÿé90<cøIP2l5…2X',§Ï\ßµKTá;wo}ş§vEŸdÎy²ĞîÑZÙpë˜oÀ‚ÁÀcÆ¼ttèwÀ¢ ‘—›¨è¦Ñ-‚È¥11¦Zg1Ê,xÆ£nº4A£‡BÖº„aÒZÑéŒÈR–7‚Ã:èÚ†i€åÛ_ æÉ&¯ÁCgtJ…Ê+‹ğì¥•ôë¦×±]OÉoßNPèŞP®«Ÿ†‹È‰O.cÿxÔ;¼¯wxßi:Jöˆáaƒı]ù³Ça¨3ÎÜ<€aD={hgŒ–ıuRƒá•ìê¹`Ó*‹ƒÆ)vİzğ.¿Ş-D	àfkP:€¥^Ş¿…®:Ğ¹™úÔœUs®Ïæ7"GXÒäuQ”øO G_	ú¬%@\ß"cÖ4M§¥1ºòİ;@‰2c)i³
+ÀqÄáÂ4#½ƒ20½eöGí\W İÆ‚3Ê©e/ıÏß„ïÿ¢#>Èı¡0ü_-îÿ¨®şÏşhÿ‡¡»ƒ$’Ù>¥ãùƒòb´SF
+¯¿0ÑŒ
+'7‚6ûnë!”b»/ÊB0(‰p1ãƒp†|·õğĞ1˜À7?ÿjîì.ºKcç™ÜÆ¨6ôŸìÛA<¬h›«Ïmıî6ĞM5‘¡W@xkèÜF%Ë¢=à:¿·iPõÎÜ BÊÑèP›ÒacaE´b£y´K|“r•M'ñV\'nÚb˜¡I³Hl¨œS»¤èğİ…“ı¹>Ú¦Á>˜À_¤^Qq !:ÜÙW`ÈmëCTI+ŒÅˆ§M’=aUFÄj m{©+¸Š ƒJ€ªÛÑZAZÎa(Ët*èAÒó”˜½· ôì=4tâ2:ß%ã,q{Ú<€[K¶É?ÛF±fn²ÈzLş0š(¹ƒGAM!6Í>VRÄØGÒtÄ¸ç¾“ùÃhnçÚæÚ;1øœzÀÁPˆGkáßÂ®­¸Mhè2š@Iv|«Ñ…±dÑ1Œ§ü‘<QZnKj„æ¶ñ~rÏ“˜÷öVôìÎìAõr×³¨T1e’DóöwHâk·V,:6¡Zñvû}t?Ö€T6İ¤.lT Ó¢ÜŸÂ©Îüf˜Í¿3j®ø<vüñ7ò{Ú€ÂÌßê®¡ÿôğ?Îo?<‘?l¢	|jxÒÑDFÏËàÀt×G?îË294xT;:öÒaÉ:­í(+Ç:Ã ¥8ğ
+÷<„„éÀğ×öË€w®ûò`o?4î£SŠ@Efèü[¹ãG0Vº{3bÃ¼û¶àf¤Ö­·´
+š€Nb«©FÂu`÷fyÅz5²·J³İg&'í8Á"sĞ´_~m°w;Ñ•‰¾D£îñN›Š[¾ûĞˆ™}ÄÛ(Éş’áíÇƒÇ_–ïM&¢ºU2Í+ÖkzF_zŸQÖªÀ¤i†û2ÒV49äå5½Ô.VĞ¯JÊüşh
+^İm¹Î×p…y»¹_Æë#Ó»;pÀƒøvéN*>9/I¦èšÊ©“ f±ŸÑÜ2œì¸§n÷æÎ(´üÆ…ÁË‡‡z6rÃZX#Œ=<ù}¯šP}Bİ <\B{REÏOÜSBö¹¡S[QĞÈì*ÚmU2Jt ãJÏnÜóØ©ç‘1ºèØ±…Ì[ûûöğ¢ÚZÿÑPë3ò“OÄ)—É>-ZØØ£87ğ|á.i í¾929–ùß9,QäÑ*_<<‰SÅË2AV‘PF&9PçŞ}·6öïçMFgsR#«dt@@×Ó½€ Â¸8æ2c`ÇÃË?³b5[5£±’$4¹gó`ÿë(üéœ!Ğ;}è4H*œáÁ¶8±ø,¿çmâR¹Sf™ÆÄ#«é^¾ü¾Slvßô
+¼VUáRßğş4^“ú6@V´í¶d»IÌ ë›]0Ãì£a‚\€¨¹+nÎ¤}j2í0Ö›/aó[ì%ï’m¬ˆ©À$cg/:àQàNTõvåïÍ½òõKÒ½«2kË"2;¾"ÀèœÆìõË/æº
+öÙeY]KF‰)Z]mGéæ)Ú¯†HÂøDœ¤¾ÂöóyÈ›Í”
+¨ÛX¡’ÀU6ßFq©™{æÚ¹™Å‰%Ú;¶‚LeÕÑHF@1U#6-‰6ŠHêÏ2›FºÅbÄ$‹	b,oZŒœOªÆaÙ?`8úÛ
+[NƒÓtÆ6«¡¯1AÁXÜ
+M‚JåÆuõºšAıõEÜÀÑïÃw× {dÍr²{²í§Û¢vb¬^c¤ÕñmƒïœÂZ½–ïÛ%Î©]GØ¤K"ŞğÂdZk
+4(kQÓØy&¿sWáxå)ªT"o í")Ùh¿ÑxJ1…ö63öza*­¶Rk›ŞÀÀˆt¶4cµ`Ü³Ï¯lA)Nõ>¡Å0áƒ°i;Š£T»öÃÇ.Òe%Ü%sğ%ÜECJãºşı¸FşMId´„Šš5U±¢(VöÈ]Ş]•kÛÏà ]x&:ËÎ½ “ñˆ!m1Á›ª)0Héf—ÜÖ7g6â
+sy†'SÆ¥ ©K™BÉ”İmùíÇ1¨´ïR†ÊŒ0Ä¤¯ƒÜì@·\wÉ¡…Á…AĞn¶çz7~™Š;"‚ûA|ç.tç.m"±cæˆGè;%úzÊ¶Q (dÜõºç)L|“od~MZÜ¦ÕËh2¿ø¦ŒœƒÄ`ä:·Á{ YS˜1Dˆ©†ÄÒÒğœ“ºåÚ^ìë#ó$nØ4úR %$ƒ}Ïç÷0i$¶	÷Gc[/î [4;†_>òe¨¦ğ×pg8Ñ„ÁD@hoôç^Ú‘Ûr~°/‘õ”6}ê5¦ù³/ãşşûèk ¹##ìzÖœÈ6bìÊÁ^Ã‹Êß‹}*ç·ïËïîÏmë7[Dİ/óXÛ¤€ÏrN3Ù°ÃFl<Ÿvgáô\ßÎBÏ1"Xï¥3H4`Åş=C—·™LuzãĞæùÓÇ K”?Œ‘L´1°†F2÷ô ”¾­¸Ï„ ˆP‡'	®²’R´)«¡Ö-ù=[°e¬şªÉ¢¹-½Hó—ATC;ôfæ4*Ó1âÓŒ«¬y'’N&¬—ìêÓAFåNb¶lgckÿĞ;Ï.A¿?3½¼â¡ûÍµ×Ü;­æ!ùÏË?ö3òĞöM”Œ$v¨]ëm¦¡B­L«+@Ñ€¸•2]û7K FÌS„D(SÉ¥ùö×ûa*¹ğn{[ì'ÂµB”[—7“•€ƒhŒ™šØˆîÎ‡·íx¬˜m¤’µˆNœåò=»±	¦P™Ü¢£EÕ™?ø6L lĞyò‘s9Úp4Ë—ÛÛ²íád;µ³©j˜öÄp¼´³pèUlĞ›½~]ZË¨š+§6dš“‰ª”š¡üECö…ÎÁC(ÛÓ-­hƒRÖFÚC<ßX/¥Øà@ª\„†lÏádzæƒXEZÒF¶;ãˆË·³ı‰–’ÔkŞÁ!`ãÙT1PÍa\Á†•Ñµ¦M¯PÖ&³"h© ¢/ûÒÑÜ”Lk–Î‘©‹õ@ 5šö <^¾tî= 1!¹}áÂ…óÙ›[·mÜ~ƒmÛsûOæ…£0à6^ ÙlFA+èÂ[æèqOd.N½töè>ÔJ}æC=Ï^ÂHµÀJÔĞ…#€M¤rßI¬–ğÑpëá-D€1\ÙP ;B	ˆ`ş‡.õ1Lz	nNÁN×¡Iw•oIÓEÓÉÏ¨àø¢ı(ì`¨W‘}¥ïäß:8c/‘œ‹­÷5­Ğ½zöà&ÑïšGRĞ*çîêÂ¸‹ËÛ¬ŠhX9óìÎÜÁwˆJtNN$3º¬ˆ–Åv³!ËãEa?¾²úŞU+]³ºşÁ•k¬ê^6ªëêj¡û¡½³p©•R:Ô´;ÀXcÛ§v¡P±—ß·³Ğ~1÷ÎÆ¡|õ]56ƒÉypÁ¨Üij^GšÕÈÚ;8¥ğİç^‘©š‚Ëƒ0èº_2bLÛh›{wšUÌ—‡ƒ
+¿ûÜqP©õˆ¢ó@¹ÁaN
+RgófvZõœ »#s/¿„‚9ò£Ÿ~`)1NÒKxQ¾ı…\ç9s†»ÜML—é:”2#…ÌÓ)÷|Î\“PhÚÍ€ë’Gs}»¡„!g¦ô¼O# …ll'>0Z÷øœË ˆËlRÆó	Ñ{VÄ‘#WPÜqæ†UÓ<®Äİ¬÷­\eßËj˜#•å«×,_³Â3ä°²ü³´,y­ÊRz+Ë×,¿ç~ó‹ó\˜Ñ[pwì£Ë¹Bü.7Yamß¢IO“ éÈIAoX?z±ãjIhİúÆ9”¯†&¯^z;â„ë'[SÀ
+%4)êñÂüòÇ^¹†œ·\ŸÕU5±´òéÊòÆdZ®b¥;
+Û½ô™Ëı»åhÒØ‡õÆi<²RK°µÇútŠ„ò)Q<å”Æ!â›ÂZ¥µ«>¾`¥¨8Ğ;*Ÿ0Ÿ®ÄƒXE¶XPmVˆ¾|·læN$6M&Ôòl Ğ^cEË£j$¦¤U9°\é·zÕ½@Îò‡y ~n´³Ü½-_ù™¥•n®ÈÊr(½t}=AIÇ4…ÜÊÂ?_B¶÷Xd˜gË1¦39¨Ë–B6r<YäşWiİÆ™(»ºx¦&_é‚‘¹÷Õ¹ñ%,°&ÂÖ<tÆæÓA7º’MJâ¹3‡Îğ»\Aİ%"ÏÑ‰bMµ3¸NÑıÒĞ®trQOóÊu°¨x0dÉµÃÉ×ü¨8€("²ˆ´ğ^p·¸Y66ŸÜU`ÚŸwç­÷Ë·®™7ûğ©Ğ]ZÃ3lK
+•FîpŸ)%›àßªÙüfÄfIvtpÛmÆ“ Æc3fÇ<È3nš;0¡¨óLß'¼íñ’Ì$”D2¥ÒµºUtÕ
+ã¾N!úİ[¾´Òã¸v
+[idûğ€/ÈÄ«şı8¥õï3Ù²ÿYZéËmÛZ¾ôäz&€‚cÜÈzD×ğlTĞ7¬{.«¶›†çİ½úßñÌŸ8n%§~óÜÎí`çä÷½ŠÎ†Ş“ÄÄäíÃ|-ŒÎ#ê*Êu·ƒfHRG,õaĞ#Õ„·u°±8Åšî9'ÌÛèY(`Ó˜Àm¯a@V÷ftmË,¿ëuP¡¹…ØM”pL«´‘®Ù±¼íDµ²|ùC=òyƒğFÖùÊÏ-Èzj9*ãÅ¨«ä¨¡ÁKÇeWeÄ%:IljY;wØ˜Ÿ{Üly„N÷#'è;Ğ,Z=’!™à–+šA	'Çî˜y˜Pt<³Õ¸ÏÔ?Š¶I iRQCrÁ4mªUã¦nUË¦æÍ:Åå[Ûd×–Éœjo)öœZ_YnmI gğ±Ú-ş‡²áÒ-l¸MáW¦ÜAœTò…@e‘= áä[úr·{yChy‚°D^0ùƒ`Üb…Û@˜¼ä	„Š.b¨#À0[â
+cä–pƒŞ¥%6‘0¯–ã¡`]LkQq.fo£¹tÿ#«î]QÿĞÊÏ­ F“óœ#Æ6Orç =î³yá™r<Z=¦éD¤Š°<÷©0@—™&,Ïô`£C¾Û<’Áhz=Èzt'"(Ù€KÕHPfLÎ©dï+±XrY@|ŸëáJ¾º@(ñThÎœ;ª1ëa¤´×4RI?EÓZ‹óÆŠë}{	«2¢"¿»'ß±ÑœŠvN çq¸u.ùî¾ `jİEŸÜérK9t¨Šˆ&™Šİ8×ÆbhTVOéæ¹ª[ã…;Ö*DaádÅgú]¯ÑM®0ÇÓÅ@ó`K¨$ô½€şßCíü©‘ğÈÏÜ›pb?~æ¼ÁŞİÔi<xñÜó¯Så›AïTé=‰6ñN<‡=«\¸pa%m¡<®æ1¯Ğ–6Ô¶É«¨ˆuÙò7qíaÑ¶£ÔOéòLåèŸÄ8oj‡Ïp¦: !FËĞ" +é2u¯®tÎ¦cæq1…Có]íT»Á“ÓîDcTèë!á{dÉ´·æ±ÓÖb[ë‘åªÅLÎ³›å¸Ïi‚t?÷ÊûW/•Ñ8–i(ğ	—ã…Œ7šmÇÎ›sË¼;(aîxšf€<ì‰d	‰q,ŸYXü‹³ßFJØ% „ìV2Ëg`óù¨¢³Å¦‰o£à9şÿ¶÷ìßMVÙÎÏı+!N ¤-b*Î¸f†ñ¢w\ë¶¥+M¾Ø\Ú¤Ó¤¥LÓ»ŠØÒB_•y¢ E¥jÿ§I›Ÿæ_¸ûqÎùÎ÷JRğq]«qI“ïq{ï³ß{K×ÇhÕØ1¼/@ÕèèÈ7[aO¦Ğ5”It1dùnv^`E3Ñuô˜èB“HŠd¼EtYÃ&Œe@ âoòïš`"G>Âêˆöpç¼U¥‰À=Ç#£!Ç|(1p©Coê¥ |£È¸‰d:ÄãÆgåOç	¹4@Ã3)_1şdzJfQ¼¦cDP¹üøËé“¥…ouo2ÄAÌNôÆÛ!ï.â1šŒÛG¨œ >×ØÙä¨KÒ-ÿXz£8 wJ+¯øM¾»——û÷â‹Q½¤>Ô!Ruô˜ûğ³«ÈÁ; ™@wØJFèŞnqßvê²ìBµwFÜ+¼ïˆP¦c£†2›(ïRpÏGÕìíÏt†g#Ï(ï™J"uÑÆç¢ÊEÅøm0¼;7\„ô=€ÿñˆøF®¨5w®7}yVÏ\#òBENúé)3É?Ûmã¯Ûì¯Ïv4ÚWGüDÄ`_ …‚4êO²bq9¢—Ğe w2h¤Œw$²î‚S"UŒ7vıÑ%òú»gšu&Ñ‚D–²LİÔ–Dğá E­+œçæKs§}Ğ ¤l‹. Àñ¯MtÃ–­Aa0š#Á/’7"¬¬O“÷W'ó­–Ë×úmæòeœÕÌÖƒ¤ŸyæIRñbK”½y¤ş5áĞ£¨4¿¦õ7–¦¥ÖÒÀ%´~5æcGb"ÖÈpPİZ%*§NU&DÍ€‰òØäIu´Á>¶vKo9™ô„|äØu×a8õ°rj®ôàziüØa3€+gÕŞ0R‰v÷!æ-WîÄÊ}>Ö]…Y#3Iæ1±{úİ$Ï@[Ôbr`†4½àÈUä¦váã¬ÆèôENèC±t­r-Õ¼È¹))™F€PrçÓòwgÄ«oş'ô¸ëyôÆÕ+v$•‰f•OŸGíØ©˜,´¦×D2Ãîòj=÷ózÖ4>/0‰BZ…NµmÑï5¼Úõg²_½Úõ¦ü{ˆş¾uğà!´fµ™¶i2o%R©. :N*0ĞÏî5?µÖ°>µ:OØ¯6=IË“[ £çy€ô<=Ga6drj	ñ”èG+ÿ8D?vCw ì£ÎXÎ‚S4ißTúFµÔ Šã“å±±õóT=`Â»àÀŸÁ
+OÍ”Ï}o¬Fšh¢ƒ™LKyg¦ı‹üşğÊ¹}ığ¯òbX §" úH‡<Z—ÌğPZ¸ÄuzÎu<¹¯´ßñ%AC˜½…L‡XZ½7@6~áãáÃ£ÅPpêÕ«„mG¯+Œ¾ç©cAäuçt½§“ßd‡W‡uÌPÁå»½¹nLJåŠA;W¾'Á“ŞE{"ÃÉô è4Chel^Ú‰ˆ"}¢/Òı‰lMàšâ#<-†_yãNô€èéAƒ,­ÜÓÙ	{ßĞB™­R¡ØvoR!y`˜”.’™–ÒYOO;şèŒ·´I†Tì1¤8iæü°'Ë'Ù½t»÷“ ` O€†Q¡¢÷ÁºĞ±^”|:´Ü$j†§?1ŠúÄ¿{Ì+£Œ <…ÓR5ì^Üö<²IüŞÄRó®‹gId¯ŒEd•¬†á¡á<–ƒŞ)¬Íf@âGnÉÂŠ€¢Úå‹åA.]KR~Üûc²ƒæEñbS:“•]D± 9Œ&JR—‡¨ŒŒT=I»iAv‹lÑ‚ß-Àô+rÂL¾+E~22õ0®nIëy‘¦øS\“ØÇÆíÀÓÊççÑVN¶~”¢[XÃâ¨›`"Áƒş{L5Ã…FŸğºèöÃÑá8zÔ¥&ûô©‰‹SiõÄÿÖA©¼À ßÃÃá‘îÑŒ4Ûè«ÔÛÂÛG$‰DjÒd]Wql ©w'&ÑÛ™ØÙ›È¤\d fS¯ø;Ò.:
+Û·Å~¾ê‡œßl¶`h¹/³|Ç.Ê wÎhƒİM1êbÇ¶ö#¡áÖ}ÛÃ±"Ú)z#uöcúGƒ¹şù#ÿÉ4½ôÒËPû‘—~_lëÜÎ	"N]z=/6uì’ŞxÚ¯ØAnzèi	j4Ï÷÷f
+°ü‰4õ¶âï;wÄ@ÚÃ}ˆ'Ú³ŞAÀ;
+úôS	3ı‡¤¨:Š4å­T1Ù_ì*ÊÂb*U,XV±0 À‘(XÅ¾bo¶È
+¤"%“/¢­¨ÈÖ£İ/¥*—W$h£şK©ûb¤½¢KìøX{ŒiàùËİ«fúû‡ÿv¨=„`ßĞ–ÇÚnòõC‡ã€‡# £§:{wcG4ŠíïoXŸ9ØÁ˜ğâ [¸9QZ„Ğ;…góô =ğîxg(˜‘/à[;ÄZÃø%Ev´  ÖişaÇ3±€*Cx‘ j 
+¨|¤Í3„D{Kç3ñPÈÄA÷ ğ‘6‘µ†>ënö,2Uè¡™	ísú“wj²•F)i'6ùV½-øW¦ÏP?(²ÜÃP¹äªM¶·)1¬;®I¿DšB2ÁWå–j<fğJúÉ*J
+z2*Ÿ´yÒÄ8²Ùä?†Úq
+g¶³¥@‹Õ˜;iæÈ1ƒï¨2c ôU0ŞÃPh»[àtOÉó|¦£>ºîá>Ùp¸'i0ÓÆÔèÙ‡S·†ı,5\ô«š©ÆÈ±†·1–ú™ÔöÊß¸*B'¤Lô™¨ÌEOpõfi~5gËKÍF™jö2ÅŠ;lØ<ÃyÍñH;UŒ­T*0,h”ÕGR»BÌƒ„W,ÅHH8ÕNSg8™Ÿ._~`òšœ†µÜçÀ·˜vo¥(ôG<½«·à	SU[øÊÉºæ£J¥€6y9Ğ„H¦×©™Ò1¥©@¦´ºÔšL“rx5Å~yıH@á{bXW2,×Æí»R@Ñ¯¹ÑKiÛExd[2İş‡ÎQ}· Ì_5!ûçã¡SOÄC§:µÅCoñĞ[<ôıÛç¡G˜ ‡üãTÊàŒSnúKgC*ˆ ›Œ5½ÇB§JºûS?Kéf'¢|ˆK®B¹ş¦;ç£p3“ú)³)öÒg<õ±™u³šµØÍM°œUØÎ€}y*.Ô—İ<7Z'™C•­––?¨‹õÙD“'M9yR¯SÃ(Wı¤,$3kK³˜ºË:cÒ‰ÒäU®¾àÍ1ÉÉŠ0©Ä·åg1[ÜÜ|iòG/êXEö‹†ö0’+¥sJ¢‚°~JŒm1ÁåT0üÀÔDXÂºĞ_d^£)Ê^M¾$*RËÈÚ‡¡û ¹Ÿ Ë€®á]…+œ•M§?*ÍMJ/òã ªÈ»pæQgdô{*Ë'Ûº‚“c;ŸÄÅ3_„:”ş@&UÑrå.a.û´³³*Æû›TEk£»ê$ºÇyE8c€É)ÿµMòŠ;‡wfvf‡vş³³\Ÿóá1]È—Ë Fí@%ÿ¹ÒülåâU´3?¦™ºşÛæ+ÛÄ»¼l¡NµPÈú{ÆÆm5ò/ÁùNmH„n×CÀ˜ĞÚÂKÇI)ÛîÜùÒÜıÒØã-öçâh±­¿8ü²vºÿ°ïòe‡$Œà;ÅP€ #òz0#/Õ”‰·´e^Œg‡Ú2;vø5‡ŸáøP¾=Óé{èC<d‚xG¨óåp„ëPS¸Ø~ä@ô¿Ñ6G÷wuFü+ ¨¥BZã¿ µz¡îFŸ¶yh›BG‚g!UóA5€HĞşúíáŞ+£õ
+S(K@%FDÍÏ6™ç»rÓË”>¸¹¶¼ ­«·6¾;C©º&ìÎy
+ÄÃÍZ¢Ã€ä¡¼’š¬áşÜ@¡Hj«¢L}QDÎ5—í=q¼ãÁ«¾D!ÙÓXó&wu¶»½=
+8ç#ùíµê Å–â0™|ûOÑ/ş!~Š8ÿ!dv¿
+½@è*†ªlJ€ô6âCQÈmiãÚ‡£ğŸÏ†,Oó†`şã+Óì~¯[;xè5t’†×›Ò/7¿ ¤ß–ğZ¼ù;°l]®·×JêH²Í;Á¾¢[¤ğœ)Ør£Q t3$_’Î1à8yÀÆgK27¼[Æ¬GÄtûÄÕ-\Öé±â<”öøöú¾¨½'dh{´'—;ªŒ.F–`)ê‚™y0@p­¹Ì«ƒ;ƒ3!×¥¼¾†)d0Çß®”§L–ãvH7½Çİï$2æµJĞ¯‚ hñmOOzÊ9!]A[Hî¢ÁKUµv]ö>Ğ`7Œ^eô@®¿ªEñÈÃŒÏ	]=E©Fo–§n)ÇÓivšSÌÊ£ç8¥—òUşŸªÀ¿MpòIõ4Š™â„c, ±»¼JSßÂj7ŸÕ}‚JÁw“ƒ0l(Ã(PL¡DU‡­'Ñ[”#—NcR”BH«ìÚÒiŒ	Ä©úÑ¿ÔS±pAÚtwKdù ²aÕ">¶Üúí¹›°éú“ÿ™u;‰‘·öLÆ¯-ÿD\õµW¹3L{åé÷0;”ŞA™ıÏ±¾¢.‚WOà—¨¸CÙ´º(w\˜¾‡¬l~pÀê¢´Ü(ë;Êâñãõ—ÆSIGø=	N#TêÎ¸ê„Eı#5(=Z¦”éä ÛÄ(F?!bÙƒTEg}›4ó'‘
+Cb¥Òd„[âfˆù!Â­q­è""ôïÇÍq`8ñkSZŸ±SßŠ–8sç«iõ]$¯«óJQÉ…¬oÍÔZOà\T¼0´¦­è©òteçiUæÎ>À‚¼ıŞ‘®j1ùÎmÑÚ¦”v}CæÜ(íkÀ›-*\Íˆ‚kHeò*×•Íã0v‚Òõ\pÕôÀ€)UŞ+œruœ‹#6(Æ°uBÆ=â÷x½Ü•Š=×õÉ˜HŠeV`Rƒ8Sü…KÆÃ/›Á=ICŒÚ	„a9îğ p
+œ|7™wbµN·5h¢mèC@‡;µ,h4p2‡±.<Ò¤…÷Ä!bÜ~[°ëc¤V_.‹ús‰”_¢ÅuMS|5“—õLE4úÁù: ßGÙì¬ÌÁoÔê•÷×VmùöU	«óÀ4âqùù£lf¸šaŒç U›Q=pÛ^€>|ğ¯ûûÁ×ºşò·?é-u%ŸPÃëŞø‹ë¾YD'Ô@¿ºPOc&ëˆ$I§XP5.W>¹FéÀ°Æö1±ÚÑ—zn‡z˜îÎÏr%—fò†îöÕİí‹‡› Ùü`_ıQ¸O’¿OÛê
+Õùõ£û4}ë{!ú2k%;”Lë§·"¸Od–	ô‘~&ÜÌl±ÆÓœè`Q9;µ¶2Wºs’íhåÉóv…%Šú—q¤´-ï*£§	fˆHRÄ”7 yDB÷G°µBNÈVŠ’“e«ŠÚ	¬¨ƒ*âd¼lsÂ¤ùÒSó· ª«|}3¨œÃ7*1ÖE™Yÿ{³½Ï6Õ±EÆÆØ(¼/f‚ü`ÿ€•Ï;#M3â¨èß$„!Wœ‘ÿ3 äkn_“‡£ÀĞ¾Úõçöp¦8Œ~úõ&ıªåRÃa»o[›¡Õo5ƒIÍğ†òÇ?”ÏÉüàR‚â‚†ÁÀ8*ye9pÅaş³]#õ¾âÅ‹V5"lZÄpŠÜ_×!\¢fªCÃ:ToÚà—5UeFÕ±i:´;QıŒ˜¦®XÀşf®IÊˆªJ0lmpvÙ¹(¤Ñ‹_­=iõòíÎ6ÎPÔCÖ@&}ÜÒƒ¢;‘’iWè”vSàÚ¬"›Sl.PÑ„	6mÀwyê>õt ¶ÑÔÃMMğgGK$Rİ­TÎ²É`z ÊhŞê°•ìõ9ÔY{#›}6çà¹<œòYÄ“·%É¢{èÁo&á€‡ëâdJŸ•³T*&šàjT”™·fZ,887¯ËY©êR˜ó€r”æ'7n¼Ï…ù°–•àt¦•/¿.ş"V^œ)¾‚…ÿN® ¿±~çÊú•¯ÈJ¾à*w]ı8¶¨ëËÈÚ$À±ã`/OÈ†fÁ;?]t•Ãú×Ø{›©……9ŒrXT·ñ©*bÁó€´ÏGd#q<Ş(}z­üÏ0_Îêa’t:p’õÑ¦¤ÓÖÄQJ’—ïIÈ·8).óWşÉ¦“-Ñ½{HŠİÆÕ—Déá}¬7»iœğ¸;\;Nv®}ClÈ·øè¹È;«X73»¬~Ìµ…l§JñŒy0`Íî}iorlÈçâğ
+–°È©<vH/^ÇÄ(_š_[^¨|¸X:9‡%/åx—–`Œğ”ôŒøü'+]» À…ô}êÌú£ÛX’&$ÓNSÚ{hTæÈ•‹Ÿ®¹Ìm¬_½'«TRÊi|ãx¦ëoÁÃ@O¹øò1En¥Ğa¿„‘}T2Ì‡³Ş;¢)„“»‡ò©HeÀË@®Û3ûn1æ¨ª'|İ	kÄ«QMÖ1Y=º	`¾ªc/D›Geò*|Ö;”\Cq.§[êÉÏ&» Ö¤oœÿÒYx3·0Ö.3
+sbhUU,¾)İ[)^­qülmõ
+×¶*/Ï›	G¬´@¦ÈŠT¾ Ğï†¤-=Ê4éµdªX)ÓÃópÕNÿ2ïJá‡„C†ğ|+Š<;¢O2A»sÁÈ1‹¤ˆo­ß8AsB‚%ÔĞ¸fHùş‡åËW*7§c<YÁ.p¶öeÔŒĞfš0 !oÛWk‘”CÏ°æ§Ém¶Óë˜~H<·gî:àÕ|g(à\À"°“ç×–fåò0ÁCÿÿõ¯>÷©;3G«™™C)2$zk)K¹5ä9ø#€ØR&Ô0ÓÏÀV¥ò,Ö\¼Adr-€æUÚL&EË“øš¾
+ §KWn$ºëÇ˜¹ü¡0©Õ\’Œ½Ç(³a#‚U@íd^(‹éü÷ãKÎØ 61êNmgO;ôİ^­Òc…æ„¨û‰OJã×fy(îŒÕP
+C©.¤%ö|ÑüÃ@]ü81o`É$gfÒ°¤j+2 ádÿQßèDêIç\Ê«å™«®•Ç%k„aLKã\Á)¤–Ñ0Ô…ÂÔ­Ahá4²Ã±kˆe¿‡¡Ó =£ŸFò£YcxB~ªS+´º2Ù¬5 	ï6»¼—âƒJwVVæyeÅu¿­Ş»ãœi
+OãïïÇ8c!«€êŠ=’3aÒŞ$ğ$Ds‰Ãâ5°SE*¡U¤qÑê!Û„/¡¦Õ®ŸÉ´mşw°ÄÊ†ÈÌ<Ôs”!%ÅgvŠª¯`Ó «§$WŠ>vß\€‚l«Èš5,øÜ)¢æŠd\º³×ŞâVVù4÷@CSÀ§¸HeùŸ1fcÓèİ&ÉƒòÅÜ*S.A3R³KÒöÄÇ}lFÌ=„!0	4»ò?
+4ôö ƒJlwiì1¬¶‚¨Äšé^&½ÿtGH’{$I«H*¿1z
+3Sw¬P÷1íçµKÄ«^P0+dbå…Ë˜òOÓÔÔÓ	ŞÓhöÀ‘xõ ™°@Bân‘½^DĞù`½¦E,Ù[äàÄ5Y˜@CT™eÀ˜íğ+Ÿ9»şè¢0hCò¥Õcª:†9‚UüißØsr_ä.H	Èw£ËAÏ`=*Mh··§Á“DŸÜ®}NÔ­Î3Œ‹¬IçšVıfWvkyªÊÑ<Z­>°é}÷‘‚AtHÅ]ÈĞøÊÁ?¾qh¸P§a<¦EÊ˜”!ŠÄCbø<¶ĞWÊù?ë¼vğĞk#™tÓ3)9ãhiÔX_
+à%<.wR¶[rNJ6tŠ2'€Êƒ )ÄÍ“>†@uT´¹Y9ğ:kz²®Û¯s“D½ Â#@’^ˆb¥eâ-à½QÊæëXğBšû‘C»†‹3?ËåÚ©bğ$×A^[½X>}­rñªæÖäXŸ3Çêà"YåÆP÷<óÜ›Ï$äbò@-§Ç©œë˜Ê3‡µq%AÈ¥›êáÒ©eª¾<2œ-Ø£bÀÂ•FáRùòÅ­¸’E²fÌÁÉ˜<ƒz}S×ÖPšÉ¬75tc„8]DàİšØl¼Y$’óÜÙ¦®"jıw%{¬t=™˜ÒÜÿ®ÏŞã¨#äD;KudMÃÜ»‰g£-{òB•˜âDü€\Í4î:Š¡§PÛ/`îñF]{\Û' ®«êÊé=6J6z•ô4=ÊÖjÛ6îíÀPî«Z+‚»Ş.oş8v®10ÕwĞ˜+²ÕâhØòä˜’fU‰ÄÓ¤€}»ÓöÉöCÎCaª“Ì VGæË¢²¨uÎ¢ÎÙ)Ø£r÷Î•Òã¼âÙ”¨\yHæ¾¯ËS·ÊssòÏ•¼"m@\Kåº¸ô¦CñÈ?ún×5À}òw’4¨\É³Q×}	VŸ:ô*²-×2r¥rT÷Ru²²©MRo0Éª	E9¥No±¢JÒQP§F†OfcI·ªZFI8_F—µIò*Ğd)Ç33px„ĞO¦éç0¤…‚Ì|b3ïF×ÆÅÍuÆXBøt$ìNG/İ…ráÒ½`	rºâêHW/sõ… ŠûóÑØüÊ‰¸;4 ‡êè?H'ÆãIéß4˜Ş¼ˆ¶èKN`<–Ñ^=¾f×¸Ğ\Áöxc\ˆIöÎ«56ı8™Z~Ñ}ÙLa#ügtëzÌ1
+´9ù™	Ã„Ê†5¶NÁ²xÇhšà]C4oĞxÊ1À¬™P%ôÅúµeàSœåÛ8³<ªVˆ™À¬–0Êº”x&am}Ş®÷Hä«I&Ww Z,
+¢’VìÊ¸ÎÆ˜-uÁ…ëİ|6ÑŸïA+Çê­õñ áS#JaëğAïIX±c¹äñn,}4ÖŠ©×chfğà(n3y£¬Q:ŸPZ"ÜcX]¸÷„	ıú£ÊŸ.ò*£BÚ„Á¹^c}z³ØI\àe>’™x
+™Öİ&¥v]+á¨Yå*E%\å¥œ`s“5ÏPaûÉµGãvnÓàÌçSupÄ¨QÅ4ñ&Î©·ŸCóyÆIf–€çUYÚ©{‚jÜ.îÍW ÁKsœ<\bB–ÏŠÏZÀ—Y*@¾™å&ğ:9)™æææ«”S*5™4
+ŸTğÀP ZçhcD¯ºLÎ ªÌ}VÓoø¯¯Å¹*¬ˆä.áñ•\ı;"“sz!MFùPÉUÛ;B¸)¹ç(	D¤°`{&7­Û¦/ƒK—éuHëè\¹)	kÈåv!ÿAm±óF¿~Yµ"S„±u2Ï	„òA±±zd³$böƒot5kš¥Ûåó·ËßXÿâŒV”IIûÕCòj¼HAÎ.grÑo`æşÚÊ*rDA8“ôÀx€h%ıbÑLã@óëéKfåõõÅ3ìrÊH	œ0ÍŠ»üœñw¦Kãú$º@#ÇËtıÀ<f.
+›CÇá·˜òª	²„+C×^ù•üñĞ¸OåVcÈ=”<İTİg¬á	Â+^aeŞ®¼÷ “ìkãÆç é•&ïAGh&¿ó)#Úúü*‰,¿?·ö’5S9W,«ÌÊE ÙúÍ Ï0øşôR+­‘–Eíâä8?e·8ç^q‘ÕÙÌ›ÅìÄ\s“ÀZ`)İ5.Cé“/6æWdÙÃÖ(U&•Ñ›™,ÒŠû•±1µ•ÛÀ#ciÏÈ@ÿË§ 4pBÔæúW_‰}¢|ûúq°Şä$ ‡4£"ut“¿!…Q¬A27Ør÷ºC	x›•ç¬j”Åâm)¢Ğ3ßk\Òª6põÑŠE:¸n‚Z(¹K“J×WJÇJ7Î¯HÁ§+¯"|u¥üÙXùÒutøø.R^RyÈb{°· öSÄš^º®*q]—æ?/M~‚03>¹ñİÚ¤˜¯kĞf.¯­Ì±§…]X¹ÄñêhÈAõ‹ ŒİÊ]ÀE €éójaZÄM-ûRlE¢Búl“N'9~z‚Ei-fKs÷˜, ÌİT!½	+'•©ãg?#œ’ˆ…6ß¨Å«æÃç©ƒ]Å¡O-Ÿ÷s½ĞÍ•àD(â…	5ÜO–N]F šŸå…Cr¦Éº(Ÿ½V97†ùVÀ‘°ŸşmuXr*äÖ„ùpıÌWpšé~6î> ,sxF‹%¹ò#!cLËÊnj˜4åÄ"ZbîœthOí$y5›
+L¥,ı~±&Ôğ+(XÁÌUû¡l„)Õ4	Z}ı…ã5Û…3ôşpl9ì®7ûv·c§¼ñÇd—EÆÍ¢~²~qa~åëÒ3èH	‚ÊçÑ¯GupÕÂpO›Ù ,3@È¤µÖí@Èâ½ÌpóÁö!ÅºDÎ%­˜hŠÇ£—-­ìÚÆt}miv}öìÒÄ7ë7O )»z‹CöG7¤O3JA÷A:ˆÕ¨”OùÈ±b¶4ùpF@rqÎ}½¶¼\š¸_ºsNFéã6uSÍ‡¡¨°Ñã¯Ş>ğÊëÁŞ4Ré¡fTGÏV<sÈ'ûª3‘ä?²å‰ <¬#x³J¦|é„ãÓ‚Ü4iVbádC®L£j’&òl“LŒ*:B‹1]9±ZŸÑ˜ŒyoNÍ ŠâAsç€šH÷&Ş•|˜<#—°L3#lÒ/Ï-/^r-¶Cù°äx°£=³©¦b$‚§ƒÎê¤T0“7NãÉğ™:?K>î_ñ™®NéÊâÂ@Éµ÷ñ uXiú”réÍ¬İR±EÈ¤ÌBæŸÎZÙ¡(ßF·” Œ×±`›sÄœ éÌ€ŒØ$%<°5š×¼	ì8ß2·[êü`|šhÀ"Ò~÷·=b¨CÎÜÿbíÌºõIRdq´¨d™¢>;Y'Ğ¬¸–VlÍ¿Ûúüv>¨NÉÇÒ™a{û“öÑŸ½{öĞ_ø¸ÿ¶ìŞÓª¾óõ–=-Í-¿Í¿Ä\ñ;TV{®Öıßè‡ƒ§^³Ø™Éeã¯g†…Väj•[ƒ¨ÅßŞ> r #pe$*,‰I'>¯XÀt[qÉQEá/ĞCN(Âmúƒ¼,Å2 µ^zÍJ'{¯YıV6ee“+ÏæL
+ft»^¹0_z<'d÷ñ<eáèä°e0ËKKÂ¿{–aŒÑ§,Éæ©ªS «W>?Iæ&ç×gïª©áy#‘HD_rD^1zÅ+új@M¹|öSh&^¹0W^\æ|‡p…Òƒc¥ñß¹nL2üÑÃI˜YùıÉòå‡\RõQ|KÈ¾A(CO:(©'à‘äO>Xûá†¬a?yİ¼§P{r}…¿ Op}Eæ/äµ'}O4W“ğ_¢††ö·ø[gÃÛÀPÇAÕ|ƒq×¥=2	POÃÛ™>+7X 'ß²’ñ–ç›[}‰Gò„Ó&~ÜÊC7o° ŞÙğN"gõ+Çã} N™è ŒD±a‹Æ×¦ÿ~¹~1úß¼§uŸ›şïŞ·o‹şÿJôÿ5}åXî"yàô(¸Æ«í#"7`k†ı	Eƒ$©>ã	H…V{s¬[Dã'ÃT§ü’ü_ó¾}{\ø¿{üÙÂÿ_ÿßÁ$‰2ò1&d	rgâ¹dO"û®•'g&˜´Š”ã€`˜š¥³ÿık.•Ig¬TÜE2ün ê\±®û^U]Í¢jÀ®'¹íïå½7íÌuA78Ï]àk˜ğÎç&g¾ó¹¡rÒ¹nåú¸g|FJZ7ÈjTÎÿİmıüøßº×}şïmŞİº…ÿ¿ş–6ûü×øŞÔš)«;7˜MZ‘†à¼Z?É±.áĞ÷dßbÜÚó?™ÏÀz£¦ïgĞ ÕÒÿìİ»ÛÍÿïiİÒÿüzøp Şzõ­7D7Àıç ëV²€yq@ÈôõY©L¢`õ¹,`Ù³èk«AÖ)ÍÏ¢ÏÃø¤Œgi÷`ôŠ[[úfã»{¥;Óä'&ícåËK¥Õ“ÊE‹İfJ'.”§n­/|¬“,`j8¦@Ò˜İ/ÏqM{lC^{x‰K«¡İšAcÓg'àº^~€%Ô®Şâ „ÚêÁ”5Í[…B¯>%…W´‘2Oa Ó×E§¼ºá¯õ
+¤™XÕ|è°Æ½„õ,îÈ‹¡¨€ÿ0`	ÙŸX²7‘g¤îÂ×bøÏöí*ºAL?¬ŒÏ”&ï‘şîÚÚÒMÌ²tš»@Å™˜±:zÅLLÎ‹D_wæİÁÜ`„ÀTf @Ã“>ü¶|ñ
+UäP%²­ÁªbtËÔ-Ô MŞc×ê,ÕSyjæ_cÓëWï•ÜÀèÑs^Hõ90Ÿ	†©Ş]Xÿh=r1%î»ó°üñÍ2<IhÜÑ¤hDî´]ak,Š*g‡^x=.Ã]›{éßô˜h­kS®2m¢Ô?ëö57ş‘M}ä?´ªÿÂú7ÿ·{ïŞ½[ôÿ—øp”IË.øo_t ¥¹Á¬ˆëd;Gw?·÷ùè±La8“Èõf¢ùV¬ğÑ }ÌãAy#›ÈæúÉx.¯_<|ğõxl(!s “Ş½vàu|o*¹ÿ¹D"¹¿eO*m=··åùtóşæÖ}©İ--û›Vs÷ó{û¬t*™Ü·_:ÑœNìŞo%Óİİ–Õı\óşÛ»Ú«†>ğclE5IÉëÓ`úm›İö7¿ûÏF]—okä²=á\Råo¿íûòB”ÅÒÀëòõVææ²ZnÖ/à’=Vò¨>¿>ŞÆÈpRC@§ğ‹êE¾ÙCÍxºè1[ïñE±vôzÉ«b_İ®:Ü.¶Ëä7j|û£_•ş§@Ö¯¯ÿ§'şõÈÿ^ıß}[ú¿_ˆş—¡™ñôeÌnªáßäV¶~å+`æÄ[=pømQ^ú²´üyeŒÊLŒ›.zõÿ_¾ğmeñvâBNïúJéÚûåïV>›-OÚ¸w²2†®`ÀÑ­/ßå71Èùî#nQ£­—æfJ×Ğ„)ò}À<‘íòÜµÊÄÙÒã0DLƒâ–`ë³õÙúl}¶>[Ÿ'üütf˜: 0 

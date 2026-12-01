@@ -1,0 +1,36 @@
+#!/bin/bash
+# 安装前：环境检查（不要阻断安装，只做提示 / 关键依赖校验）
+APP_NAME="${TRIM_APPNAME:-wocyber_S2}"
+LOG_OUT="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+PY=""
+for p in python3 /usr/bin/python3 python; do
+    if command -v "$p" >/dev/null 2>&1; then PY="$(command -v "$p")"; break; fi
+done
+if [ -z "$PY" ]; then
+    echo "系统中未找到 python3，S2 硬件控制台无法运行。" > "$LOG_OUT"
+    exit 1
+fi
+
+PORT="${wizard_port:-18899}"
+case "$PORT" in
+    ''|*[!0-9]*) echo "端口必须是数字：${PORT}" > "$LOG_OUT"; exit 1 ;;
+esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo "端口范围需在 1-65535 之间：${PORT}" > "$LOG_OUT"
+    exit 1
+fi
+
+TOKEN="${wizard_token:-}"
+case "${wizard_enable_token:-true}" in
+    true|1|yes) ;;
+    *) echo "必须启用独立网页访问口令。" > "$LOG_OUT"; exit 1 ;;
+esac
+if [ "${#TOKEN}" -lt 6 ] || [ "${#TOKEN}" -gt 64 ]; then
+    echo "访问口令长度必须为 6-64 位。" > "$LOG_OUT"; exit 1
+fi
+case "$TOKEN" in
+    *[!A-Za-z0-9_-]*) echo "访问口令仅允许字母、数字、下划线和连字符。" > "$LOG_OUT"; exit 1 ;;
+esac
+
+exit 0

@@ -1,0 +1,284 @@
+#!/bin/bash
+# 卸载后：停掉并移除本应用自己的守护，按向导选择决定是否清理数据。
+#
+# 口径（1.4.0 起）：本应用不再有任何补丁，卸载也就不需要"还原 v4 / 重建 install-1014"。
+#   · 旧补丁文件（/usr/local/bin/fan-control.sh、install-1014、/boot 备份、patches.d）
+#     是用户机器上的既有资产，一律不删；
+#   · 只删本应用自己装的东西：s2hw-daemon、s2-power-schedule.sh、s2hwctl-cli、定时开关机 unit；
+#   · 顺带把历史上被 chattr +i 过的驱动文件解锁（否则系统升级写不进去），但不重新上锁。
+set -u
+APP_NAME="${TRIM_APPNAME:-wocyber_S2}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
+DEST="${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}"
+LOG=/var/log/s2hwctl-deploy.log
+say() { echo "[uninstall] $*" | tee -a "$LOG" 2>/dev/null || echo "[uninstall] $*"; }
+
+# 0.0.7.9：从 unit 文件目录缓存单元名；卸载无需调用 systemctl list-unit-files，
+# daemon 与两个电源 unit 合并停用，减少卸载时的 D-Bus 往返。
+_UNIT_LIST=""
+for d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system \
+         /run/systemd/system /usr/local/lib/systemd/system; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*.service "$d"/*.timer; do
+        [ -e "$f" ] && _UNIT_LIST+="${f##*/}"$'\n'
+    done
+done
+_unit_exists() {
+    case $'\n'"$_UNIT_LIST"$'\n' in
+        *$'\n'"$1"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+
+_HAS_SYSTEMD=0
+[ -d /run/systemd/system ] && _HAS_SYSTEMD=1
+
+# ---- 卡片布局标记：告诉下一次安装"卸载时用户选了什么数据处置" ----
+CARD_STATE="${S2_CARDS_STATE:-/var/lib/s2-cards/active.json}"
+CARD_MARK_DIR="$(dirname "$CARD_STATE")"
+mkdir -p "$CARD_MARK_DIR" 2>/dev/null
+{
+    echo "uninstalled=$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "app=${APP_NAME}"
+    echo "data_action=${wizard_data_action:-keep}"
+} > "$CARD_MARK_DIR/.uninstalled" 2>/dev/null
+
+# ---- 停掉并移除本应用自己的守护 ----
+if [ "$_HAS_SYSTEMD" = "1" ]; then
+    # 先让守护把灯 / 风扇交还系统：写标记 → SIGTERM 时走 release_all，再摘单元
+    : > /run/s2hw-handback 2>/dev/null
+    systemctl disable --now s2hw-daemon s2-power-shutdown.timer s2-power-wake.service >/dev/null 2>&1 || true
+    # 兜底：单元没跑起来 / 已被屏蔽时，直接调一次性 --handback（幂等）
+    if [ -x /usr/local/bin/s2hw-daemon ] \
+       && ! systemctl is-active --quiet s2hw-daemon 2>/dev/null; then
+        /usr/local/bin/s2hw-daemon --handback >>"$LOG" 2>&1 || true
+    fi
+    rm -f /run/s2hw-handback 2>/dev/null
+    # 恢复安装期间临时停用的 fnOS 原生 LED / 风扇服务。
+    #   led-set：LED 的原生值守，必须 --now 立刻拉起来（只 enable 要等下次开机，
+    #            硬盘灯会一直黑着 —— 这就是历史 bug 的直接现象）；
+    #   pwm-fancontrol：本机是 failed（board.json 的 model.id=nanopi-r5s 与设备树不匹配），
+    #            只恢复到「enabled」原状，不 --now 再造一个失败单元；
+    #            风扇已经交回内核 thermal（thermal_zone/mode=enabled），不需要它。
+    if _unit_exists led-set.service; then
+        systemctl enable --now led-set >/dev/null 2>&1
+        if systemctl is-active --quiet led-set 2>/dev/null; then
+            say "原生 led-set 已恢复并运行"
+        else
+            say "原生 led-set 已 enable 但未起来（systemctl status led-set 查看）"
+        fi
+    else
+        # 本机没有 led-set（fnOS-S2 实际就是这样）：默认交回 ataN 触发器，保持 DTB 原生
+        # 语义（读写才闪、空闲灭，实机状态就是 [ata1]）。只有在 led-override.conf 里
+        # 明确写了 HANDOVER_SATA=steady 时，才交成常亮（停用瞬间就亮，但不再随读写闪）。
+        if [ -x /usr/local/bin/s2hw-daemon ]; then
+            if grep -q '^HANDOVER_SATA=steady' /etc/s2hwctl/led-override.conf 2>/dev/null; then
+                /usr/local/bin/s2hw-daemon --handback --steady-sata >/dev/null 2>&1 || true
+                say "本机没有 led-set.service，盘位灯按配置交成常亮（HANDOVER_SATA=steady）"
+            else
+                /usr/local/bin/s2hw-daemon --handback >/dev/null 2>&1 || true
+                say "本机没有 led-set.service，盘位灯已交回 ataN 触发器（读写才闪、空闲灭）"
+            fi
+        else
+            say "本机没有 led-set.service，盘位灯保持当前内核触发器状态"
+        fi
+    fi
+    if _unit_exists pwm-fancontrol.service; then
+        systemctl enable pwm-fancontrol >/dev/null 2>&1
+        say "原生 pwm-fancontrol 已 enable（未拉起：本机 board.json 与设备树不匹配，风扇由内核 thermal 接管）"
+    fi
+fi
+
+# ---- 纯 shell 兜底交还：守护不在（没装 / 已被删 / 起不来）时也必须还给系统 ----
+# 只写标准 sysfs 注册点：不碰 /sys/class/gpio、不 export /sys/class/pwm、
+# 不写 pwm1_enable=2（那是与内核脱钩）。幂等，可重复执行。
+
+# 1) 风扇：有 pwm-fan 冷却链路就恢复 governor；没有就满速（别停在一个没人管的低档）
+HW=""
+for n in /sys/class/hwmon/hwmon*/name; do
+    [ -r "$n" ] || continue
+    [ "$(cat "$n" 2>/dev/null)" = "pwm-fan" ] || continue
+    HW="${n%/name}"; break
+done
+HAVE_CDEV=""
+for c in /sys/class/thermal/cooling_device*/type; do
+    [ -r "$c" ] || continue
+    case "$(cat "$c" 2>/dev/null)" in *pwm*|*fan*) HAVE_CDEV=1; break ;; esac
+done
+if [ -n "$HW" ]; then
+    if [ -n "$HAVE_CDEV" ]; then
+        TZ=""
+        for z in /sys/class/thermal/thermal_zone*; do
+            [ -w "$z/mode" ] || continue
+            case "$(cat "$z/type" 2>/dev/null)" in
+                *cpu*|*soc*) TZ="$z"; break ;;
+                *) [ -n "$TZ" ] || TZ="$z" ;;
+            esac
+        done
+        if [ -n "$TZ" ] && echo enabled > "$TZ/mode" 2>/dev/null; then
+            say "兜底交还：风扇 governor 已恢复（$(basename "$TZ")/mode=enabled）"
+        else
+            say "兜底交还：风扇 governor 写不进，保持现状（内核按 trip 自行调速）"
+        fi
+    else
+        echo 1   > "$HW/pwm1_enable" 2>/dev/null
+        echo 255 > "$HW/pwm1"        2>/dev/null
+        say "兜底交还：风扇无冷却链路，pwm1=255 满速防过热"
+    fi
+fi
+
+# 2) 电源灯 / 盘位灯 / 蜂鸣器：全部回 DTB 原生口径
+for b in /sys/class/leds/power*green* /sys/class/leds/power; do
+    [ -d "$b" ] || continue
+    echo default-on > "$b/trigger" 2>/dev/null
+    grep -q '\[default-on\]' "$b/trigger" 2>/dev/null \
+        || { echo none > "$b/trigger" 2>/dev/null; echo 1 > "$b/brightness" 2>/dev/null; }
+done
+for b in /sys/class/leds/power*red*; do
+    [ -d "$b" ] || continue
+    echo none > "$b/trigger" 2>/dev/null; echo 0 > "$b/brightness" 2>/dev/null
+done
+for b in /sys/class/leds/sata*g*green* /sys/class/leds/hdd*g*green* /sys/class/leds/disk*g*green*; do
+    [ -d "$b" ] || continue
+    slot="$(basename "$b" | sed -n 's/^[a-z]*\([0-9]*\):.*/\1/p')"
+    [ -n "$slot" ] || slot=1
+    echo "ata$slot" > "$b/trigger" 2>/dev/null
+    grep -q "\[ata$slot\]" "$b/trigger" 2>/dev/null \
+        || echo disk-activity > "$b/trigger" 2>/dev/null
+done
+for b in /sys/class/leds/*:red; do
+    [ -d "$b" ] || continue
+    echo none > "$b/trigger" 2>/dev/null; echo 0 > "$b/brightness" 2>/dev/null
+done
+for b in /sys/class/leds/buzzer /sys/class/leds/beeper; do
+    [ -d "$b" ] || continue
+    echo none > "$b/trigger" 2>/dev/null; echo 0 > "$b/brightness" 2>/dev/null
+done
+
+# 3) 一次性指示标记与残留 pid：留着会被下一次开机 / 关机误读
+rm -f /run/led-boot /run/led-shutdown /run/led-standby /run/led-boot.done \
+      /run/s2-glow-pwm.pid /run/led-indicator.pid /run/s2hw-handback 2>/dev/null
+
+# 4) RTC 闹钟：别让卸载后还留一个定时开机
+[ -e /sys/class/rtc/rtc0/wakealarm ] && echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null
+say "兜底交还完成：风扇 / 电源灯 / 盘位灯 / 蜂鸣器 / 标记 / RTC 已全部还给系统"
+"${DEST}/power/s2-power-schedule.sh" clear >/dev/null 2>&1 \
+    || /usr/local/sbin/s2-power-schedule.sh clear >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/s2hw-daemon.service
+rm -f /usr/local/bin/s2hw-daemon
+rm -f /usr/local/bin/s2hwctl-cli
+rm -f /usr/local/sbin/s2-power-schedule.sh
+rm -f /usr/local/sbin/s2-power-wake.sh
+rm -f /usr/lib/systemd/system-shutdown/s2-power-wake.shutdown /etc/s2hwctl/power-disarm
+rm -f /etc/systemd/system/s2-power-shutdown.service \
+      /etc/systemd/system/s2-power-shutdown.timer \
+      /etc/systemd/system/s2-power-wake.service
+    [ "$_HAS_SYSTEMD" = "1" ] && systemctl daemon-reload >/dev/null 2>&1
+say "已移除 s2hw-daemon / 定时开关机 unit / CLI；灯与风扇交回内核默认行为"
+
+# ---- 开关机声光特效：按「固定」标记决定留还是撤 ----
+# 固定（缺省 1）：脚本与两个 glow unit 一个都不删，并确保仍 enabled ——
+#   本应用卸载 / 停用后，开机两声 + 快闪、关机橙灯照常生效；
+# 未固定（0）：调 s2-led-glow.sh --revert（disable + 删脚本 + 删 unit），系统回到无美化状态。
+GLOW_PERSIST=1
+if [ -f /etc/s2hwctl/glow-persist.conf ]; then
+    GLOW_PERSIST="$(sed -n 's/^GLOW_PERSIST=//p' /etc/s2hwctl/glow-persist.conf 2>/dev/null | tail -1)"
+fi
+case "$GLOW_PERSIST" in
+    0|off|false|False|OFF|FALSE) GLOW_PERSIST=0 ;;
+    *) GLOW_PERSIST=1 ;;
+esac
+if [ -x /usr/local/sbin/s2-led-glow.sh ]; then
+    if [ "$GLOW_PERSIST" = "1" ]; then
+        systemctl enable s2-boot-glow.service s2-shutdown-glow.service >/dev/null 2>&1 || true
+        say "开关机声光特效：已固定，保留 s2-led-glow.sh 与两个 glow unit（卸载后照常生效）"
+    else
+        sh /usr/local/sbin/s2-led-glow.sh --revert >>"$LOG" 2>&1 || true
+        say "开关机声光特效：未固定，已随卸载撤除（s2-led-glow.sh 与两个 glow unit 已删）"
+    fi
+fi
+
+# ---- 历史 immutable 解锁（只解不锁）----
+# 老版本给驱动文件挂过 +i，解不开会让后续系统补丁写不进去。文件本身保留。
+S2_FAN_FILES="/usr/local/bin/fan-control.sh /usr/local/bin/fanctl /usr/local/bin/fan-policy.sh /etc/fan-control.conf /etc/systemd/system/fan-control.service /etc/systemd/system/fan-policy.service /usr/local/sbin/fan-api.py /etc/fan-api.conf /etc/systemd/system/fan-api.service"
+for dst in $S2_FAN_FILES; do
+    [ -e "$dst" ] && chattr -i "$dst" 2>/dev/null
+done
+
+# ---- 随包铺的扩展模块安装器副本：按 fpk 内 modules 的文件名精确删 ----
+# 只删我们铺的那几份，用户自己放进外置区的脚本一个都不动；待安装区卡片算用户数据，保留。
+SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
+SHARE_DIR="${SHARE_DIR%%:*}"
+SHARE_DIR="${SHARE_DIR%/}"
+EXT_SCRIPTS_LIST=""
+[ -n "$SHARE_DIR" ] && EXT_SCRIPTS_LIST="${SHARE_DIR}-scripts"
+EXT_SCRIPTS_LIST="$EXT_SCRIPTS_LIST
+/vol1/@appshare/${APP_NAME}-scripts
+/vol1/@appshare/${APP_NAME}/scripts
+/home/${APP_NAME}/scripts
+${VAR_DIR}/scripts"
+MODULES_SRC=""
+for d in "${DEST}/modules" "${DEST}/target/modules"; do
+    [ -d "$d" ] && { MODULES_SRC="$d"; break; }
+done
+if [ -n "$MODULES_SRC" ]; then
+    OLD_IFS="$IFS"
+    IFS='
+'
+    for d in $EXT_SCRIPTS_LIST; do
+        [ -n "$d" ] || continue
+        [ -d "$d" ] || continue
+        for f in "$MODULES_SRC"/*.run; do
+            [ -f "$f" ] || continue
+            rm -f "$d/$(basename "$f")" 2>/dev/null
+        done
+    done
+    IFS="$OLD_IFS"
+    say "已按文件名移除随包铺的扩展模块安装器副本（用户自放脚本与待安装区卡片不动）"
+else
+    say "未找到 fpk 内嵌 modules 目录，跳过模块副本清理"
+fi
+
+if [ "${wizard_data_action:-keep}" = "delete" ]; then
+    rm -rf "${VAR_DIR}" 2>/dev/null
+    # 模块三态库（已装 / 待安装区）跟着应用数据走
+    rm -rf "${S2_MOD_STATE:-/var/lib/s2-modules}" 2>/dev/null
+    # 共享目录可能是一串冒号分隔的路径：逐个删
+    S2_OLD_IFS="$IFS"
+    IFS=':'
+    for sp in ${TRIM_DATA_SHARE_PATHS:-}; do
+        [ -n "$sp" ] && rm -rf "$sp" 2>/dev/null
+    done
+    IFS="$S2_OLD_IFS"
+
+    # 彻底删除：一并卸载 patches.d 里的兼容模块，还原系统到安装前状态
+    PATCH_DIR="${S2_PATCH_DIR:-/etc/s2hwctl/patches.d}"
+    if [ -d "$PATCH_DIR" ]; then
+        for m in "$PATCH_DIR"/*/; do
+            [ -d "$m" ] || continue
+            script="$(sed -n 's/^SCRIPT=//p' "$m/module.conf" 2>/dev/null)"
+            case "$script" in
+                /*) : ;;
+                *)  [ -n "$script" ] && script="$m/$script" ;;
+            esac
+            dis="$(sed -n 's/^DISABLE=//p' "$m/module.conf" 2>/dev/null)"
+            if [ -n "$script" ]; then
+                for d in ${dis//,/ }; do
+                    [ -n "$d" ] && "$script" "$d" >/dev/null 2>&1 || true
+                done
+            fi
+            svc="$(sed -n 's/^SERVICES=//p' "$m/module.conf" 2>/dev/null)"
+            for s in ${svc//,/ }; do
+                [ -n "$s" ] && systemctl disable --now "$s" 2>/dev/null || true
+            done
+            for f in "$m"/*.service; do [ -e "$f" ] && rm -f "/etc/systemd/system/$(basename "$f")"; done
+            for f in "$m"/*.rules;   do [ -e "$f" ] && rm -f "/etc/udev/rules.d/$(basename "$f")"; done
+        done
+        systemctl daemon-reload 2>/dev/null || true
+        udevadm control --reload-rules 2>/dev/null || true
+        rm -rf "$PATCH_DIR"
+    fi
+fi
+
+say "完成：旧补丁资产未删；本应用不在系统里留下驱动、unit 或 immutable"
+exit 0

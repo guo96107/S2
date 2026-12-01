@@ -1,0 +1,343 @@
+#!/bin/bash
+# 升级后：刷脚本区、刷硬件守护、停用旧补丁服务。
+#
+# 口径（1.4.0 起）：S2 的 LED / 蜂鸣器 / pwm-fan 已在 DTB 里做成标准节点，
+# 本应用不再下发补丁 —— 不跑 install_all.sh、不刷 /boot、不装 fan-control v4/v7、
+# 不 chattr。旧补丁文件一律保留（用户资产），只把会抢硬件的 unit 停用禁用。
+set -u
+# 0.0.3.2：与 install_callback 同口径 —— 旧服务清理循环只读一次
+# systemctl list-unit-files 缓存（17 次 -> 1 次），消除升级/安装停在 55% 的等待。
+# 0.0.6.8：连这唯一一次 systemctl D-Bus 往返也去掉，直接读 systemd 单元目录；
+# 输出仍是每行一个 <名称>.service/.timer，后续 grep/判定口径不变。
+_UNIT_LIST_INIT=""
+_UNIT_LIST=""
+_unit_list() {
+    if [ -n "$_UNIT_LIST_INIT" ]; then printf '%s\n' "$_UNIT_LIST"; return 0; fi
+    _UNIT_LIST="$(
+        for d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system \
+                 /run/systemd/system /usr/local/lib/systemd/system; do
+            [ -d "$d" ] || continue
+            for f in "$d"/*.service "$d"/*.timer; do
+                [ -e "$f" ] || continue
+                printf '%s\n' "${f##*/}"
+            done
+        done
+    )"
+    _UNIT_LIST_INIT=1
+    printf '%s\n' "$_UNIT_LIST"
+}
+[ -d /run/systemd/system ] && _unit_list >/dev/null 2>&1
+# 单元是否存在：只读内存缓存，零 fork，替代 _unit_list | grep。
+_unit_exists() {
+    case $'\n'"$_UNIT_LIST"$'\n' in
+        *$'\n'"$1"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+APP_NAME="${TRIM_APPNAME:-wocyber_S2}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APP_NAME}/etc}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
+DEST="${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}"
+
+# 把卸载前备份过的用户脚本还原回来（只还用户自己的；旧补丁内置脚本随后删掉）
+BK="$(cat "${VAR_DIR}/last_backup" 2>/dev/null || true)"
+if [ -n "$BK" ] && [ -d "$BK/scripts" ]; then
+    cp -a "$BK/scripts/." "$VAR_DIR/scripts/" 2>/dev/null
+fi
+
+pick_dir() {
+    local name=$1
+    for d in "${DEST}/${name}" "${DEST}/target/${name}" \
+             "/var/apps/${APP_NAME}/${name}" "/var/apps/${APP_NAME}/target/${name}"; do
+        [ -d "$d" ] && { echo "$d"; return 0; }
+    done
+    return 1
+}
+SCRIPTS_SRC="$(pick_dir scripts)" || SCRIPTS_SRC=""
+AGENT_SRC="$(pick_dir agent)" || AGENT_SRC=""
+POWER_SRC="$(pick_dir power)" || POWER_SRC=""
+
+# ---- 内置只读诊断脚本 ----
+S="$VAR_DIR/scripts"
+if [ -n "$SCRIPTS_SRC" ]; then
+    for f in "$SCRIPTS_SRC"/*.sh; do
+        [ -f "$f" ] || continue
+        install -m 0755 "$f" "$S/$(basename "$f")" 2>/dev/null
+        echo "==> 内置诊断脚本已刷新：$S/$(basename "$f")" >> "$VAR_DIR/server.log" 2>/dev/null
+    done
+    # 随包的单文件安装包（.run）：和 *.sh 同口径刷新，脚本窗口才会列出。
+    # 0.0.6.3 前只刷 *.sh，导致 S2自愈包 打进 fpk 却不在脚本窗口。
+    for f in "$SCRIPTS_SRC"/*.run; do
+        [ -f "$f" ] || continue
+        install -m 0755 "$f" "$S/$(basename "$f")" 2>/dev/null
+        echo "==> 随包安装包已刷新：$S/$(basename "$f")" >> "$VAR_DIR/server.log" 2>/dev/null
+    done
+fi
+# 从备份里还原回来的旧补丁脚本必须清掉，否则清单里又出现“刷 DTB / 跑 install_all”
+for old in "00-部署全部硬件配置-deploy.sh" "10-重装定制功能-install_all.sh" \
+           "20-恢复定制DTB.sh" "30-重启硬件服务.sh" "40-自检并修复.sh" "50-收集诊断信息.sh"; do
+    rm -f "$S/$old" 2>/dev/null
+done
+chmod +x "$S"/*.sh 2>/dev/null
+
+# ---- 硬件守护 ----
+mkdir -p /etc/s2hwctl /var/lib/s2hwctl
+# 0.0.6.8：和 install_callback 同口径 —— 内容没变就不重写、不改 mtime，
+# 后面据此跳过 daemon-reload / restart，同版本覆盖升级不再白等 systemd 两拍。
+DAEMON_CHANGED=0
+UNIT_CHANGED=0
+if [ -n "$AGENT_SRC" ] && [ -f "$AGENT_SRC/s2hw-daemon.py" ]; then
+    if [ ! -f /usr/local/bin/s2hw-daemon ] || ! cmp -s "$AGENT_SRC/s2hw-daemon.py" /usr/local/bin/s2hw-daemon; then
+        install -m 0755 "$AGENT_SRC/s2hw-daemon.py" /usr/local/bin/s2hw-daemon 2>/dev/null \
+            && DAEMON_CHANGED=1 \
+            && echo "==> s2hw-daemon 已更新（/usr/local/bin/s2hw-daemon）" >> "$VAR_DIR/server.log" 2>/dev/null
+    fi
+    if [ ! -f /etc/systemd/system/s2hw-daemon.service ] \
+       || ! cmp -s "$AGENT_SRC/s2hw-daemon.service" /etc/systemd/system/s2hw-daemon.service; then
+        install -m 0644 "$AGENT_SRC/s2hw-daemon.service" /etc/systemd/system/s2hw-daemon.service 2>/dev/null \
+            && UNIT_CHANGED=1
+    fi
+else
+    echo "!! 未找到 s2hw-daemon（$AGENT_SRC），沿用现有版本" >> "$VAR_DIR/server.log" 2>/dev/null
+fi
+if [ ! -f /etc/s2hwctl/fan.conf ]; then
+    printf 'POLICY=curve\nMODE=auto\nTEMP_PROFILE=quiet\nFAN_UI_MODE=quiet\nHDD_T1=42\nHDD_T2=48\nHDD_T3=52\nHDD_T4=55\nHDD_D2=30\nHDD_D3=70\nCPU_T1=60\nCPU_T2=65\nCPU_T3=72\nCPU_T4=80\nCPU_D2=30\nCPU_D3=70\n' > /etc/s2hwctl/fan.conf
+fi
+[ -f /etc/s2hwctl/led-override.conf ] || printf 'POWER_LED=auto\nSATA_LED=auto\n' > /etc/s2hwctl/led-override.conf
+
+# ---- 定时开关机脚本 ----
+if [ -n "$POWER_SRC" ] && [ -f "$POWER_SRC/s2-power-schedule.sh" ]; then
+    install -m 0755 "$POWER_SRC/s2-power-schedule.sh" /usr/local/sbin/s2-power-schedule.sh 2>/dev/null
+fi
+
+# ---- 旧补丁服务退场（只停用，不删文件）----
+LEGACY_UNITS="fan-control fan-policy fan-api sata-led-manager sata-led-enable sata-led-watchdog power-led-net power-key-daemon random-mac set-hostname selfheal boot-version-guard s2-setmac-guard"
+# fix-fnenv / fix-fnenv-shutdown 属于永久层（OTA 自愈 + 关机守护），应用不碰、不停用。
+NATIVE_BUSY_UNITS="led-set pwm-fancontrol"
+if [ -d /run/systemd/system ]; then
+    _DISABLE_LEGACY=()
+    for u in $LEGACY_UNITS; do
+        if _unit_exists "${u}.service"; then
+            _DISABLE_LEGACY+=("${u}.service")
+            echo "==> 旧补丁服务已停用禁用（文件保留）：$u" >> "$VAR_DIR/server.log" 2>/dev/null
+        fi
+    done
+    [ "${#_DISABLE_LEGACY[@]}" -gt 0 ] && systemctl disable --now "${_DISABLE_LEGACY[@]}" >/dev/null 2>&1 || true
+    _DISABLE_NATIVE=()
+    for u in $NATIVE_BUSY_UNITS; do
+        if _unit_exists "${u}.service"; then
+            _DISABLE_NATIVE+=("${u}.service")
+            echo "==> 原生 ${u} 已临时停用（卸载时恢复）" >> "$VAR_DIR/server.log" 2>/dev/null
+        fi
+    done
+    [ "${#_DISABLE_NATIVE[@]}" -gt 0 ] && systemctl disable --now "${_DISABLE_NATIVE[@]}" >/dev/null 2>&1 || true
+    _DISABLE_TIMERS=()
+    for t in selfheal-hourly.timer boot-version-guard.timer; do
+        if _unit_exists "$t"; then
+            _DISABLE_TIMERS+=("$t")
+            echo "==> 旧补丁定时器已停用禁用：$t" >> "$VAR_DIR/server.log" 2>/dev/null
+        fi
+    done
+    [ "${#_DISABLE_TIMERS[@]}" -gt 0 ] && systemctl disable --now "${_DISABLE_TIMERS[@]}" >/dev/null 2>&1 || true
+    # 0.0.6.8：unit 没变就不 reload；守护内容没变且服务在跑就不 restart。
+    [ "$UNIT_CHANGED" = "1" ] && systemctl daemon-reload >/dev/null 2>&1
+    # 先 enable 再 restart：即便这一拍重启失败，开机也会自己拉起来。
+    systemctl enable s2hw-daemon >/dev/null 2>&1
+    DAEMON_ACTIVE=0
+    systemctl is-active --quiet s2hw-daemon && DAEMON_ACTIVE=1
+    if [ "$DAEMON_CHANGED" = "1" ] || [ "$DAEMON_ACTIVE" != "1" ]; then
+        systemctl restart s2hw-daemon >/dev/null 2>&1
+        DAEMON_ACTIVE=0
+        systemctl is-active --quiet s2hw-daemon && DAEMON_ACTIVE=1
+    fi
+    if [ "$DAEMON_ACTIVE" = "1" ]; then
+        echo "==> s2hw-daemon 已启用并重启（灯 / 风扇 / 温度）" >> "$VAR_DIR/server.log" 2>/dev/null
+    else
+        echo "!! s2hw-daemon 未启动，请 journalctl -u s2hw-daemon" >> "$VAR_DIR/server.log" 2>/dev/null
+        printf '%s upgrade_callback: !! s2hw-daemon 未启动\n' "$(date '+%F %T')" \
+            >> "$VAR_DIR/logs/install.log" 2>/dev/null || true
+    fi
+fi
+
+
+# ---- 风扇温控卡片：升级时把 fpk 内嵌卡片刷新到卡片目录（保留用户自己放进来的卡）----
+# 但**用户在界面上移除过的卡不刷**：界面「移除这张卡」只把 id 记进 active.json 的
+# __disabled__（卡片文件仍在盘、可恢复）。升级若照旧拷回来，卡片虽仍被隐藏，磁盘上却
+# 又出现一份"看不见的卡"，等于升级擅自把它复活了。要它回来只有一条路：显式重装该卡片包
+# （或卸载应用再装新版）。
+CARD_STATE="${S2_CARDS_STATE:-/var/lib/s2-cards/active.json}"
+card_is_disabled() {          # $1=卡片 id；返回 0 表示已被用户移除
+    [ -f "$CARD_STATE" ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$CARD_STATE" "$1" <<'PY' 2>/dev/null
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding='utf-8'))
+except Exception:
+    sys.exit(1)
+off = d.get('__disabled__') if isinstance(d, dict) else None
+sys.exit(0 if isinstance(off, list) and sys.argv[2] in [str(x) for x in off] else 1)
+PY
+}
+CARDS_SRC=""
+for d in "${DEST}/cards" "${DEST}/target/cards" \
+         "/var/apps/${APP_NAME}/cards" "/var/apps/${APP_NAME}/target/cards"; do
+    [ -d "$d" ] && { CARDS_SRC="$d"; break; }
+done
+if [ -n "$CARDS_SRC" ]; then
+    mkdir -p /usr/local/share/s2-cards /var/lib/s2-cards
+    for c in "$CARDS_SRC"/*/; do
+        [ -f "$c/card.json" ] || continue
+        cid="$(basename "$c")"
+        if card_is_disabled "$cid"; then
+            echo "==> 卡片已被用户移除，升级跳过刷新：$cid（恢复请重装该卡片包）" >> "$VAR_DIR/server.log" 2>/dev/null
+            continue
+        fi
+        mkdir -p "/usr/local/share/s2-cards/$cid"
+        cp -a "${c%/}/." "/usr/local/share/s2-cards/$cid/" 2>/dev/null
+        chmod 0644 "/usr/local/share/s2-cards/$cid/card.json" \
+                   "/usr/local/share/s2-cards/$cid/card.html" \
+                   "/usr/local/share/s2-cards/$cid/card.js" 2>/dev/null
+        chmod 0755 "/usr/local/share/s2-cards/$cid/run.sh" 2>/dev/null
+        echo "==> 卡片已刷新：/usr/local/share/s2-cards/$cid" >> "$VAR_DIR/server.log" 2>/dev/null
+    done
+else
+    echo "!! 未找到 fpk 内嵌 cards 目录（DEST=$DEST），跳过卡片刷新" >> "$VAR_DIR/server.log" 2>/dev/null
+fi
+
+# ---- 扩展模块包（.run）与 wocyber 卡：升级也走「外置待安装」口径 ----
+# 与 install_callback 同一套逻辑：同名文件已在则读它的 #S2PKG ver 与随包版本比对 ——
+# 比随包旧就整份覆盖升级（旧文件被替换），与随包同版或更新、以及读不到版本的一律保留原文件。
+SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
+SHARE_DIR="${SHARE_DIR%%:*}"
+SHARE_DIR="${SHARE_DIR%/}"
+EXT_SCRIPTS=""
+if [ -n "$SHARE_DIR" ]; then
+    # 与 install_callback 同一处口径：TRIM_DATA_SHARE_PATHS 已经是最终目录（含 -scripts），
+    # 再拼一次就成了 <share>-scripts-scripts，服务端扫不到。
+    EXT_SCRIPTS="$SHARE_DIR"
+else
+    # 候选判定与服务端 share_scripts_dir() 同口径：看【父目录】是否存在
+    for d in "/vol1/@appshare/${APP_NAME}-scripts" "/vol1/@appshare/${APP_NAME}/scripts" \
+             "/home/${APP_NAME}/scripts"; do
+        [ -d "$(dirname "$d")" ] && { EXT_SCRIPTS="$d"; break; }
+    done
+fi
+[ -n "$EXT_SCRIPTS" ] || EXT_SCRIPTS="$VAR_DIR/scripts"
+MODULES_SRC=""
+for d in "${DEST}/modules" "${DEST}/target/modules" \
+         "/var/apps/${APP_NAME}/modules" "/var/apps/${APP_NAME}/target/modules"; do
+    [ -d "$d" ] && { MODULES_SRC="$d"; break; }
+done
+# s2pkg 的版本写在声明头前 5 行里（#S2PKG:type=module ver=1.2.3 root=1）；
+# 老一点的包或用户手改过的文件可能没有这行，取不到就返回空。
+s2mod_ver() {
+    [ -f "$1" ] || return 0
+    head -n 5 "$1" 2>/dev/null \
+        | sed -n 's/.*#S2PKG:.*ver=\([0-9][0-9A-Za-z.]*\).*/\1/p' \
+        | head -n 1
+}
+# $1 比 $2 新 → 输出 1，否则 0（按点分段比数字，段数不同时短的那段按 0 补）
+s2ver_gt() {
+    awk -v a="$1" -v b="$2" 'BEGIN{
+        n=split(a,A,"."); m=split(b,B,".");
+        k=(n>m)?n:m;
+        for(i=1;i<=k;i++){ x=A[i]+0; y=B[i]+0
+            if(x>y){ print 1; exit }
+            if(x<y){ print 0; exit } }
+        print 0 }'
+}
+
+if [ -n "$MODULES_SRC" ]; then
+    # 顺手清掉旧版误拼出来的"多一段 -scripts"目录（只删我们那四个同名副本）
+    if [ -n "$SHARE_DIR" ] && [ -d "${SHARE_DIR}-scripts" ]; then
+        for f in "$MODULES_SRC"/*.run; do
+            [ -f "$f" ] || continue
+            rm -f "${SHARE_DIR}-scripts/$(basename "$f")" 2>/dev/null
+        done
+        rmdir "${SHARE_DIR}-scripts" 2>/dev/null || true
+        echo "==> 已清理误拼目录（多一段 -scripts）：${SHARE_DIR}-scripts" >> "$VAR_DIR/server.log" 2>/dev/null
+    fi
+    mkdir -p "$EXT_SCRIPTS" 2>/dev/null
+    # 三态目录（与 hwctl.py 同一口径）：installed=已装、pending=待安装区。
+    MOD_STATE="${S2_MOD_STATE:-/var/lib/s2-modules}"
+    for f in "$MODULES_SRC"/*.run; do
+        [ -f "$f" ] || continue
+        nm="$(basename "$f")"
+        newv="$(s2mod_ver "$f")"
+        # 已装：随包不比本地新就别再铺回清单（否则清单里多出一个已装完的安装包）
+        if [ -f "$MOD_STATE/installed/$nm" ]; then
+            iv="$(s2mod_ver "$MOD_STATE/installed/$nm")"
+            if [ "$(s2ver_gt "$newv" "$iv")" != "1" ]; then
+                echo "==> 模块已装（已装 v${iv:-未知}，随包 v${newv:-未知}），不重复铺：$nm" >> "$VAR_DIR/server.log" 2>/dev/null
+                continue
+            fi
+            echo "==> 模块已装旧版，随包有新版：$nm  ${iv:-未知} -> ${newv:-未知}（铺回清单，标「有新版」）" >> "$VAR_DIR/server.log" 2>/dev/null
+        fi
+        # 待安装区已经有它（用户自己删进去的）：尊重这个选择，不往清单里复活；
+        # 只有随包确实更新时才把待安装区那份换成新版，位置不变。
+        if [ -f "$MOD_STATE/pending/$nm" ]; then
+            pv="$(s2mod_ver "$MOD_STATE/pending/$nm")"
+            if [ "$(s2ver_gt "$newv" "$pv")" = "1" ]; then
+                mkdir -p "$MOD_STATE/pending" 2>/dev/null
+                cp -f "$f" "$MOD_STATE/pending/.$nm.new" 2>/dev/null \
+                    && chmod 0755 "$MOD_STATE/pending/.$nm.new" 2>/dev/null \
+                    && mv -f "$MOD_STATE/pending/.$nm.new" "$MOD_STATE/pending/$nm" 2>/dev/null
+                echo "==> 待安装区里的模块更新：$nm  ${pv:-未知} -> ${newv:-未知}（仍在待安装区，不进清单）" >> "$VAR_DIR/server.log" 2>/dev/null
+            else
+                echo "==> 模块在待安装区（用户未装回），不再铺进清单：$nm" >> "$VAR_DIR/server.log" 2>/dev/null
+            fi
+            continue
+        fi
+        if [ -f "$EXT_SCRIPTS/$nm" ]; then
+            oldv="$(s2mod_ver "$EXT_SCRIPTS/$nm")"
+            newv="$(s2mod_ver "$f")"
+            if [ -n "$oldv" ] && [ -n "$newv" ] && [ "$(s2ver_gt "$newv" "$oldv")" = "1" ]; then
+                # 旧版覆盖升级：先写成临时名再 mv，中途断了也不会留下半截文件
+                cp -f "$f" "$EXT_SCRIPTS/.$nm.new" 2>/dev/null \
+                    && chmod 0755 "$EXT_SCRIPTS/.$nm.new" 2>/dev/null \
+                    && mv -f "$EXT_SCRIPTS/.$nm.new" "$EXT_SCRIPTS/$nm" 2>/dev/null
+                chown "$APP_NAME:$APP_NAME" "$EXT_SCRIPTS/$nm" 2>/dev/null || true
+                echo "==> 外置模块旧版覆盖升级：$nm  $oldv -> $newv" >> "$VAR_DIR/server.log" 2>/dev/null
+                continue
+            fi
+            if [ -n "$oldv" ] && [ -n "$newv" ]; then
+                echo "==> 外置模块不比随包旧（已装 $oldv，随包 $newv），保留原文件：$EXT_SCRIPTS/$nm" >> "$VAR_DIR/server.log" 2>/dev/null
+            else
+                echo "==> 外置模块读不到版本号（已装『${oldv:-无}』随包『${newv:-无}』），保留原文件：$EXT_SCRIPTS/$nm" >> "$VAR_DIR/server.log" 2>/dev/null
+            fi
+            continue
+        fi
+        cp -f "$f" "$EXT_SCRIPTS/$nm" 2>/dev/null
+        chmod 0755 "$EXT_SCRIPTS/$nm" 2>/dev/null
+        echo "==> 扩展模块待安装（只铺不跑）：$EXT_SCRIPTS/$nm" >> "$VAR_DIR/server.log" 2>/dev/null
+    done
+    chown "$APP_NAME:$APP_NAME" "$EXT_SCRIPTS" 2>/dev/null || true
+    chmod 0755 "$EXT_SCRIPTS" 2>/dev/null || true
+fi
+PEND_DIR="$(dirname "$CARD_STATE")/pending"
+PEND_SRC=""
+for d in "${DEST}/cards-pending" "${DEST}/target/cards-pending" \
+         "/var/apps/${APP_NAME}/cards-pending" "/var/apps/${APP_NAME}/target/cards-pending"; do
+    [ -d "$d" ] && { PEND_SRC="$d"; break; }
+done
+if [ -n "$PEND_SRC" ]; then
+    for c in "$PEND_SRC"/*/; do
+        [ -f "$c/card.json" ] || continue
+        cid="$(basename "$c")"
+        if [ -f "/usr/local/share/s2-cards/$cid/card.json" ]; then
+            continue          # 已在卡片位：升级不去动它
+        fi
+        if [ -f "$PEND_DIR/$cid/card.json" ]; then
+            continue          # 待安装区已有：保留用户那份
+        fi
+        mkdir -p "$PEND_DIR/$cid" 2>/dev/null
+        cp -a "${c%/}/." "$PEND_DIR/$cid/" 2>/dev/null
+        chmod 0644 "$PEND_DIR/$cid/card.json" "$PEND_DIR/$cid/card.html" \
+                   "$PEND_DIR/$cid/card.js" 2>/dev/null
+        chmod 0755 "$PEND_DIR/$cid/run.sh" 2>/dev/null
+        echo "==> 待安装卡片就位（未激活）：$PEND_DIR/$cid" >> "$VAR_DIR/server.log" 2>/dev/null
+    done
+fi
+
+exit 0

@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S2硬件控制台</title>
+<link rel="icon" type="image/png" sizes="64x64" href="icon-64.png">
+<script>
+/* 主题：默认日间（对齐 fnOS-S2 视觉语言）。用户手动选过就按存的走。必须跑在样式表前 */
+(function () {
+  var d = document.documentElement;
+  var saved = null;
+  try { saved = localStorage.getItem('s2theme'); } catch (e) { saved = null; }
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  var mode = (saved === 'light' || saved === 'dark' || saved === 'auto') ? saved : 'light';
+  function apply() {
+    var light = mode === 'light' || (mode === 'auto' && mq && mq.matches);
+    d.setAttribute('data-theme', light ? 'light' : 'dark');
+    d.setAttribute('data-theme-mode', mode);
+  }
+  apply();
+  if (mq) {
+    var onChange = function () { if (mode === 'auto') apply(); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+  try {
+    var ua = navigator.userAgent || '';
+    var touchNarrow = window.matchMedia && window.matchMedia('(pointer: coarse)').matches && (window.innerWidth <= 900);
+    var weak = (navigator.deviceMemory && navigator.deviceMemory <= 3) || (navigator.connection && navigator.connection.saveData);
+    if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS|Windows Phone/i.test(ua) || touchNarrow || weak) d.classList.add('lite');
+  } catch (e) {}
+  window.S2Theme = {
+    get: function () { return mode; },
+    set: function (m) {
+      if (m !== 'light' && m !== 'dark' && m !== 'auto') return mode;
+      mode = m;
+      try { localStorage.setItem('s2theme', m); } catch (e) {}
+      apply();
+      return mode;
+    },
+  };
+})();
+</script>
+<link rel="stylesheet" href="style.css?v=312">
+<link rel="stylesheet" href="cards.css?v=303">
+<link rel="stylesheet" href="wocyber-compat.css?v=307">
+<link rel="stylesheet" href="apple-design.css?v=205">
+<link rel="stylesheet" href="linear-design.css?v=258">
+<style>
+#run-confirm{margin:2px 0 10px;padding:10px 12px;border-radius:6px;font-size:12.5px;
+  border:1px solid var(--warn);background:var(--warn-soft);color:var(--muted)}
+#run-confirm[hidden]{display:none}
+#run-confirm .rc-hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+#run-confirm .rc-hd b{font-size:13px;color:var(--fg)}
+#run-confirm .rc-lv{padding:1px 7px;border-radius:999px;font-size:11px;white-space:nowrap;background:var(--warn-soft);color:var(--warn-t);border:1px solid var(--warn)}
+#run-confirm .rc-lv.danger{color:var(--crit);border-color:var(--crit);background:var(--crit-soft)}
+#run-confirm .rc-list{margin:0 0 9px;padding-left:18px;line-height:1.7}
+#run-confirm .rc-list li{list-style:disc}
+#run-confirm .rc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#run-confirm #rc-input{width:82px;height:28px;padding:0 9px;border-radius:6px;border:1px solid var(--line-2);
+  background:var(--card-2);color:var(--fg);font-size:12.5px}
+#run-confirm #rc-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+#run-confirm button{height:28px;padding:0 11px;border-radius:6px;cursor:pointer;font-size:12px}
+details.run-note{margin:9px 0 0}details.run-note>summary{cursor:pointer;list-style:none;font-size:11.5px;color:var(--muted);padding:2px 0;user-select:none}
+details.run-note>summary::-webkit-details-marker{display:none}
+details.run-note>summary::before{content:"▸";color:var(--accent);margin-right:6px}
+details.run-note[open]>summary::before{content:"▾"}
+label.row>.lbl{flex:0 0 88px;white-space:nowrap}
+label.row>input[type=text],label.row>input[type=password],label.row>select{flex:1 1 auto;min-width:0;width:auto;margin-top:0}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a9 9 0 1 1 16 0M12 13l4-4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></symbol>
+</defs></svg>
+
+<div class="app">
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark"><img src="icon-64.png" alt="" aria-hidden="true"/></span>
+      <span class="brand-txt">
+        <span class="brand-name"><em>S2硬件控制台</em></span>
+      </span>
+    </div>
+    <span class="spacer"></span>
+    <span class="chip neutral" id="b-uid">连接中…</span>
+    <span class="pill okp" id="health-chip" role="status" aria-live="polite" title="硬件与服务整体状态">连接中…</span>
+    <span class="top-meta">
+      <time class="clock" id="b-now" title="设备时间">—</time>
+      <span class="uptime" id="b-uptime" title="设备运行时长"><span class="up-lbl">已运行</span><b>—</b></span>
+    </span>
+    <button class="icon-btn" id="btn-theme" title="切换主题" aria-label="切换主题"><svg id="theme-icon"><use href="#i-moon"/></svg></button>
+  </div>
+</header>
+
+<!-- 兼容层：旧 JS 仍写这些 id，隐藏保留，避免空引用 -->
+<div class="compat" aria-hidden="true">
+  <span id="ng-temp"></span><span id="ng-cpu-v"></span><span id="ng-hdd-v"></span><span id="ng-fan-v"></span>
+  <svg width="0" height="0"><circle class="ng-prog ng-cpu"/><circle class="ng-prog ng-hdd"/><circle class="ng-prog ng-fan"/></svg>
+</div>
+
+<main class="content">
+  <!-- ================= 概览 ================= -->
+  <section class="view is-active" data-view="overview" data-mode="brief">
+    <div class="status-strip" id="status-strip" role="status" aria-live="polite">
+      <span class="ss-item" id="ss-scripts" title="仅统计此浏览器保存的最近 20 条执行记录">本浏览器今日脚本 0 次</span><span class="ss-sep">·</span>
+      <span class="ss-item" id="ss-last-script">本浏览器暂无脚本记录</span><span class="ss-sep">·</span>
+      <span class="ss-item" id="ss-todo">当前 0 项待处理</span>
+      <span class="ss-meta" id="ss-meta"><time id="ss-clock">—</time><span id="ss-uptime">已运行 —</span></span>
+    </div>
+    <div class="view-toolbar" id="ovw-toolbar">
+      <div class="seg seg-mode" id="mode-seg" role="group" aria-label="概览模式">
+        <button type="button" data-mode="brief" aria-pressed="true">概览</button>
+        <button type="button" data-mode="ops" aria-pressed="false">硬件控制</button>
+      </div>
+      <span class="toolbar-hint" id="mode-hint">只看状态判断</span>
+    </div>
+    <div class="grid">
+      <div class="gbar col-12" id="gbar" data-zone="judge" style="grid-column:1 / span 60;grid-row:1"></div>
+
+      <div class="card col-8" id="card-trend" data-zone="judge" style="grid-column:16 / span 30;grid-row:2">
+        <div class="card-hd">
+          <h2>温度趋势</h2><span class="sub" id="chart-sub">近 20 分钟 · 每 10 秒采样</span>
+          <span class="chart-stats" id="chart-stats" aria-live="polite"></span>
+          <div class="spacer"></div>
+          <div class="chart-legend-slot">
+            <span class="chart-readout" id="chart-readout" aria-live="polite"></span>
+            <div class="legend">
+              <span><i style="background:var(--accent)"></i>处理器</span>
+              <span><i style="background:var(--teal)"></i>硬盘</span>
+              <span title="风扇转速：按右侧百分比轴读数"><i style="background:var(--violet)"></i>转速</span>
+            </div>
+          </div>
+        </div>
+        <div class="chart" id="chart">
+          <svg id="chart-svg" role="img" aria-label="处理器与硬盘温度、风扇转速趋势图"></svg>
+          <div class="cross" id="chart-cross"></div>
+          <div class="tip" id="chart-tip"></div>
+        </div>
+      </div>
+
+      <!-- 风扇温控：正面切档位，背面调四锚点曲线（结构对齐 fnOS-S2hwd 仓库） -->
+      <section class="card col-4 flip" id="ov-fan" data-zone="judge" data-s2c-anchor="fan" style="grid-column:46 / span 15;grid-row:2">
+        <div class="flip-inner">
+          <div class="flip-face flip-front">
+            <div class="card-hd">
+              <h2>风扇温控</h2>
+              <div class="spacer"></div>
+              <div class="seg seg-fan" id="ov-fan-mode">
+                <button data-profile="quiet" aria-pressed="true">静音</button>
+                <button data-profile="performance" aria-pressed="false">性能</button>
+                <button data-profile="custom" aria-pressed="false">自定义</button>
+              </div>
+            </div>
+            <div class="fan-read">
+              <span class="big"><span id="ov-fan-duty">--</span><small>%</small></span>
+              <span class="fan-src" id="ov-fan-source">等待采样</span>
+              <svg class="fan-svg" id="ov-fan-svg" viewBox="0 0 100 100" role="img" aria-label="风扇停转">
+                <circle class="ring" cx="50" cy="50" r="46"/>
+                <g class="blade" stroke-linejoin="round">
+                  <path d="M59 50Q73.89 57.35 80.47 77.43A41 41 0 0 1 32.03 86.85Q47.17 74.84 52.48 58.65Z"/>
+                  <path d="M45.5 57.79Q31.69 67.02 11.01 62.67A41 41 0 0 1 27.07 16.01Q29.9 35.13 41.27 47.82Z"/>
+                  <path d="M45.5 42.21Q44.42 25.63 58.52 9.9A41 41 0 0 1 90.9 47.14Q72.93 40.03 56.25 43.53Z"/>
+                </g>
+                <circle class="hub" cx="50" cy="50" r="8"/>
+              </svg>
+            </div>
+            <div class="bar"><span class="fill" id="ov-fan-fill" style="width:0%"></span></div>
+            <dl class="fan-rows" id="ov-fan-rows">
+              <div class="fan-row" data-src="cpu"><dt>处理器</dt><dd class="t" id="ov-fan-cpu-t">--</dd><dd class="a" id="ov-fan-cpu-a">--</dd><dd class="d" id="ov-fan-cpu-d">--</dd></div>
+              <div class="fan-row" data-src="hdd"><dt>硬盘</dt><dd class="t" id="ov-fan-hdd-t">--</dd><dd class="a" id="ov-fan-hdd-a">--</dd><dd class="d" id="ov-fan-hdd-d">--</dd></div>
+            </dl>
+            <!-- 0.0.3.3：并入原扩展卡的后端实时采集信息（温控来源/取温通道/硬盘状态）。
+                 CPU/硬盘温度已在上面 fan-rows 里，这里只补来源三态；值由 renderFanCard 从
+                 /api/sensor 的 duty_source/fan_source/hdd_pwr 填充，与内置卡同帧，不再依赖扩展卡。 -->
+            <div class="fan-collect" id="ov-fan-collect">
+              <span>温控来源 <b id="ov-fan-ctrl">—</b></span>
+              <span>取温通道 <b id="ov-fan-tsrc">—</b></span>
+              <span>硬盘状态 <b id="ov-fan-hpwr">—</b></span>
+            </div>
+            <p class="help" id="fan-help">取两路较高值 · 点「自定义」调锚点</p>
+          </div>
+
+          <div class="flip-face flip-back">
+            <div class="card-hd">
+              <h2>温控曲线</h2><span class="sub">四锚点</span>
+              <div class="spacer"></div>
+              <button class="btn sm ghost" id="curve-back" title="返回"><svg aria-hidden="true"><use href="#i-back"/></svg>返回</button>
+            </div>
+            <table class="curve">
+              <thead><tr><th></th><th>起转点</th><th>第二点</th><th>第三点</th><th>全速点</th></tr></thead>
+              <tbody>
+                <tr data-curve="hdd">
+                  <td>硬盘 ℃</td>
+                  <td><input type="number" data-k="t1" value="42" min="30" max="55" aria-label="硬盘起转温度"></td>
+                  <td><input type="number" data-k="t2" value="48" min="30" max="55" aria-label="硬盘第二锚点温度"></td>
+                  <td><input type="number" data-k="t3" value="52" min="30" max="55" aria-label="硬盘第三锚点温度"></td>
+                  <td><input type="number" data-k="t4" value="55" min="30" max="55" aria-label="硬盘全速温度"></td>
+                </tr>
+                <tr data-curve="hdd">
+                  <td>转速 %</td>
+                  <td><input type="number" data-k="d1" value="30" min="30" max="100" disabled aria-label="硬盘起转转速"></td>
+                  <td><input type="number" data-k="d2" value="30" min="30" max="100" aria-label="硬盘第二锚点转速"></td>
+                  <td><input type="number" data-k="d3" value="70" min="30" max="100" aria-label="硬盘第三锚点转速"></td>
+                  <td><input type="number" data-k="d4" value="100" min="30" max="100" disabled aria-label="硬盘全速点转速"></td>
+                </tr>
+                <tr data-curve="cpu">
+                  <td>处理器 ℃</td>
+                  <td><input type="number" data-k="t1" value="60" min="40" max="80" aria-label="处理器起转温度"></td>
+                  <td><input type="number" data-k="t2" value="65" min="40" max="80" aria-label="处理器第二锚点温度"></td>
+                  <td><input type="number" data-k="t3" value="72" min="40" max="80" aria-label="处理器第三锚点温度"></td>
+                  <td><input type="number" data-k="t4" value="80" min="40" max="80" aria-label="处理器全速温度"></td>
+                </tr>
+                <tr data-curve="cpu">
+                  <td>转速 %</td>
+                  <td><input type="number" data-k="d1" value="30" min="30" max="100" disabled aria-label="处理器起转转速"></td>
+                  <td><input type="number" data-k="d2" value="30" min="30" max="100" aria-label="处理器第二锚点转速"></td>
+                  <td><input type="number" data-k="d3" value="70" min="30" max="100" aria-label="处理器第三锚点转速"></td>
+                  <td><input type="number" data-k="d4" value="100" min="30" max="100" disabled aria-label="处理器全速点转速"></td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="help" id="curve-err" hidden role="alert" aria-live="assertive" style="color:var(--crit);margin:6px 0 0"></p>
+            <div class="flip-actions">
+              <button class="btn primary sm" id="curve-save">保存并生效</button>
+              <button class="btn ghost sm" id="fan-fulltest" type="button" title="全速 5 秒听诊/测温，随后自动恢复">全速测试 5 秒</button>
+              <button class="btn ghost sm" id="curve-reset">恢复默认</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card col-4" id="card-status" data-zone="judge" style="grid-column:1 / span 15;grid-row:2">
+        <div class="card-hd"><h2>服务状态</h2><span class="zone-badge" style="--zone:#378add">监控</span><span class="card-alert" id="svc-alert" hidden title="有服务需要关注">!</span><span class="sub" id="s-tag">系统正常</span><div class="spacer"></div><span class="chip" id="svc-sum"></span></div>
+                <div class="svc-pane" id="svc-pane">
+          <div class="svc" id="s-services"></div>
+        </div>
+        <div class="ov-acts">
+          <button class="btn" id="ovw-recommend">一键推荐</button>
+          <button class="btn" id="ovw-restore">全部恢复系统</button>
+          <details class="help-fold ovw-help"><summary>说明</summary><p class="help" id="ovw-acts-hint">推荐：静音曲线 + 休眠橙；恢复：全部回系统原生</p></details>
+        </div>
+      </section>
+
+      <section class="card col-4" id="todo-card" data-zone="judge" style="grid-column:1 / span 60;grid-row:3" hidden>
+        <div class="card-hd"><h2>待办与建议</h2><span class="zone-badge" style="--zone:#d43d3d">待处理</span><div class="spacer"></div><button class="btn sm ghost" id="todo-goto" type="button">前往处理</button></div>
+        <ul class="todo-list" id="todo-list"></ul>
+      </section>
+
+      <section class="card mini col-4 zone-mark" id="card-plug" data-zone="ops" style="--zone:#1d9e75;grid-column:1 / span 12;grid-row:3">
+        <div class="card-hd"><h2>电源灯</h2><span class="zone-badge" style="--zone:#1d9e75">灯光</span><div class="spacer"></div><span class="bulb" id="p-bulb"></span></div>
+        <div class="state" id="p-net-state">初始化…</div>
+        <div class="field"><label for="p-ovr">灯光设置</label>
+          <select id="p-ovr" class="ovr-select"><option value="restore">系统</option><option value="auto">自动（按网线亮灯）</option><option value="off">关灯</option></select>
+          <div class="seg ovr-seg" data-for="p-ovr" role="group" aria-label="电源灯灯光设置">
+            <button type="button" data-v="restore" aria-pressed="true">系统</button>
+            <button type="button" data-v="auto" aria-pressed="false">自动</button>
+            <button type="button" data-v="off" aria-pressed="false">关灯</button>
+          </div></div>
+        <details class="help-fold"><summary>说明</summary><p class="help">系统原生：绿亮红灭；自动：插网亮绿、拔网亮红；非原色标橙。</p></details>
+      </section>
+
+      <section class="card mini col-4 zone-mark" id="card-disk" data-zone="ops" style="--zone:#1d9e75;grid-column:13 / span 12;grid-row:3">
+        <div class="card-hd"><h2>硬盘灯</h2><span class="zone-badge" style="--zone:#1d9e75">灯光</span><div class="spacer"></div><span class="bulb" id="d-bulb1" title="槽1"></span><span class="bulb" id="d-bulb2" title="槽2"></span></div>
+        <div class="state" id="d-led-state">正在读取硬盘状态…</div>
+        <div class="field"><label for="d-ovr">灯光设置</label>
+          <select id="d-ovr" class="ovr-select"><option value="restore">系统</option><option value="orange">休眠时亮橙色</option><option value="off">关灯</option></select>
+          <div class="seg ovr-seg" data-for="d-ovr" role="group" aria-label="硬盘灯灯光设置">
+            <button type="button" data-v="restore" aria-pressed="true">系统</button>
+            <button type="button" data-v="orange" aria-pressed="false">休眠</button>
+            <button type="button" data-v="off" aria-pressed="false">关灯</button>
+          </div></div>
+        <details class="help-fold"><summary>说明</summary><p class="help">系统原生：读写绿灯闪、休眠灭；橙/灭持续干预，非原色标橙。</p></details>
+      </section>
+      <section class="card mini col-4 zone-mark" id="card-buzzer" data-zone="ops" style="--zone:#ba7517;grid-column:25 / span 12;grid-row:3">
+        <div class="card-hd"><h2>蜂鸣器</h2><span class="zone-badge" style="--zone:#ba7517">提示音</span><div class="spacer"></div><span class="wave" id="b-wave"><i></i><i></i><i></i><i></i><i></i></span></div>
+        <div class="big"><span class="ms-label">鸣叫时长</span><span class="num-edit pending-init" id="b-ms-v">—</span><small>ms</small></div>
+        <label class="row range-row"><input type="range" id="b-ms" min="30" max="600" step="10" value="130"></label>
+        <div class="sw-inline">
+          <label class="row sw-row"><input type="checkbox" id="b-enable" role="switch" aria-checked="false"><span>开关机提示音</span></label>
+          <label class="row sw-row"><input type="checkbox" id="b-persist" role="switch" aria-checked="false"><span>固定声光效果</span></label>
+        </div>
+        <div class="buzzer-foot">
+          <div class="btns"><button class="btn" id="b-test">试听</button><button class="btn" id="b-save">应用</button></div>
+          <details class="help-fold"><summary>说明</summary><p class="help">长按电源键超时长即鸣叫。开关机提示音：开关机播放；固定声光效果：持续保留，卸载后仍在。</p></details>
+        </div>
+      </section>
+
+      <section class="card mini col-4 zone-mark" id="card-port" data-zone="ops" style="--zone:#378add;grid-column:37 / span 12;grid-row:3">
+        <div class="card-hd"><h2>访问端口</h2><span class="zone-badge" style="--zone:#378add">端口</span></div>
+        <div class="port-block">
+          <div class="field"><label for="port-v">网络控制台端口</label><input type="number" id="port-v" min="1" max="65535"></div>
+          <div class="btns"><button class="btn primary" id="port-save">保存并重启应用</button></div>
+          <div class="cur-url-line">当前地址：<b id="cur-url">—</b></div>
+          <details class="help-fold"><summary>说明</summary><p class="help">1–65535，避开系统服务端口。</p></details>
+        </div>
+      </section>
+
+      <section class="card mini col-4 zone-mark" data-zone="ops" id="sch-card" style="--zone:#ba7517;grid-column:37 / span 12;grid-row:3">
+        <div class="card-hd"><h2>定时开关机</h2><span class="zone-badge" style="--zone:#ba7517">电源</span><div class="spacer"></div><label class="switch"><input type="checkbox" id="sch-enable" role="switch" aria-checked="false"><span class="track"></span></label></div>
+        <div class="mini-times">
+          <div class="mini-time"><div class="k">计划关机</div><input type="time" id="sch-shutdown" aria-label="计划关机时间"></div>
+          <div class="mini-time"><div class="k">计划开机</div><input type="time" id="sch-boot" aria-label="计划开机时间"></div>
+        </div>
+        <div class="mini-foot"><span>距下次关机</span><b id="sch-hint">—</b></div>
+      </section>
+
+      <section class="card col-4 zone-mark" data-zone="ops" id="card-info" style="--zone:#378add;grid-column:46 / span 15;grid-row:4">
+        <div class="card-hd"><h2>系统信息</h2><span class="zone-badge" style="--zone:#378add">监控</span></div>
+        <div class="info-grid" id="info-grid"><span class="muted">正在读取设备信息…</span></div>
+      </section>
+
+      <section class="card col-4 zone-mark" data-zone="ops" id="card-scripts" style="--zone:#888780;grid-column:1 / span 15;grid-row:4">
+        <div class="card-hd"><h2>脚本窗口</h2><span class="zone-badge" style="--zone:#888780">高级</span><span class="card-alert" id="scripts-alert" hidden title="有异常">!</span><div class="spacer"></div><span class="hd-dot"></span></div>
+        <div class="drop" id="drop">
+          <svg class="up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
+          拖入脚本或安装包到这里，或 <label class="filebtn">选择文件<input type="file" id="file" accept=".sh,.run,.txt" hidden></label>
+        </div>
+        <div class="script-list" id="scripts"></div>
+        <div class="trash" id="trash">
+          <button type="button" class="trash-hd" id="trash-hd" aria-expanded="false"><span class="ico"><svg class="ui-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4l-1.5-3M20 17h-4l1.5 3"/><path d="M4 7l2 3M20 17l-2-3"/><path d="M18 9a7 7 0 0 0-12-2M6 15a7 7 0 0 0 12 2"/></svg></span> 回收站 <b id="trash-n">0</b></button>
+          <div class="trash-body" id="trash-body" hidden>
+            <div class="trash-acts"><button type="button" id="trash-rest-all"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg> 全部还原</button><button type="button" id="trash-del-all" class="btn danger"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg> 全部清空</button></div>
+            <div class="trash-list" id="trash-list"></div>
+            <p class="help" id="trash-hint">装完或去重的旧文件在此：左键还原，右键还原/删除。</p>
+          </div>
+        </div>
+        <div class="run-confirm" id="run-confirm" role="group" aria-labelledby="rc-title" aria-hidden="true" hidden>
+          <div class="rc-hd"><b id="rc-title">这个脚本会改动系统</b><span class="rc-lv" id="rc-lv">会改系统</span></div>
+          <ul class="rc-list" id="rc-list"></ul>
+          <div class="rc-row"><span>确认要跑的话，输入 <b>yes</b> 再点继续：</span>
+            <input id="rc-input" autocomplete="off" spellcheck="false" placeholder="yes" aria-label="输入 yes 确认运行">
+            <button id="rc-go" type="button">继续运行</button><button id="rc-cancel" type="button" class="btn">取消</button></div>
+        </div>
+      </section>
+
+      <section class="card col-4 zone-mark" data-zone="ops" id="card-term" style="--zone:#888780;grid-column:16 / span 15;grid-row:4">
+        <div class="card-hd"><h2>执行日志</h2><span class="zone-badge" style="--zone:#888780">高级</span><span class="card-alert" id="term-alert" hidden title="日志中有错误">!</span><div class="spacer"></div><div class="term-tabs" id="term-tabs" role="group" aria-label="日志视图"><button type="button" data-tab="live" aria-pressed="true">实时</button><button type="button" data-tab="history" aria-pressed="false">历史</button></div><span class="hd-dot"></span></div>
+        <div class="hist-bar" id="hist-bar">
+          <span class="hist-count" id="hist-count">—</span>
+          <button type="button" class="hist-clear" id="hist-clear" title="清空全部执行历史">
+            <svg class="ui-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>清空
+          </button>
+        </div>
+        <ul class="term-history" id="term-history" aria-label="执行历史"></ul>
+        <div class="term term-live">
+          <div class="logbox" id="log">// 选一个脚本，点「运行」，输出会实时显示在这里</div>
+          <div class="term-input-line"><input id="term-input" autocomplete="off" spellcheck="false" placeholder="脚本运行时可在此输入应答" aria-label="脚本运行时应答输入" disabled></div>
+        </div>
+        <div class="term-foot term-live">
+          <details class="run-note"><summary>说明</summary>
+            <p class="help">访问控制台需先通过网页访问口令；外部脚本运行前需确认改动清单。</p></details>
+          <div class="term-bar"><span class="term-bar-label">实时输出</span><div class="spacer"></div><b id="term-cur" class="term-state" title="输出状态"></b><button id="term-clear" class="tkill" type="button" title="清空窗口内容">清空窗口</button><button id="term-kill" class="tkill" title="终止脚本" disabled>■ 终止</button></div>
+        </div>
+      </section>
+
+      <section class="card col-4 zone-mark" data-zone="ops" id="card-patches" style="--zone:#888780;grid-column:31 / span 15;grid-row:4">
+        <div class="card-hd"><h2>自定义模块</h2><span class="zone-badge" style="--zone:#888780">模块</span><span class="card-alert" id="patches-alert" hidden title="模块异常">!</span><div class="spacer"></div><span class="hd-dot"></span></div>
+        <div class="patch-modules" id="patches"></div>
+        <details><summary>说明</summary><p class="help">在脚本窗口装好安装包后，模块在此单独启停；无模块时自动隐藏。</p></details>
+      </section>
+
+    </div>
+
+    <!-- 0.0.1.2 手机端分页：概览 / 脚本（纯 CSS，radio 状态 + :has 切换；桌面端全部隐藏） -->
+    <input type="radio" name="m-page" id="mp-overview" class="m-page-radio" checked aria-hidden="true" tabindex="-1">
+    <input type="radio" name="m-page" id="mp-script" class="m-page-radio" aria-hidden="true" tabindex="-1">
+    <nav class="m-tabbar" id="m-tabbar" aria-label="手机页面">
+      <label class="m-tab" for="mp-overview">
+        <svg class="ui-ic" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>概览</span>
+      </label>
+      <label class="m-tab" for="mp-script">
+        <svg class="ui-ic" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6l-4 6 4 6M16 6l4 6-4 6M13.5 4l-3 16"/></svg>
+        <span>脚本</span>
+      </label>
+    </nav>
+  </section>
+
+
+</main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- v1.4.88 I2 全局命令面板 Ctrl+K -->
+<div id="cmdk" class="cmdk" role="dialog" aria-modal="true" aria-hidden="true" aria-label="快捷命令">
+  <div class="cmdk-box">
+    <div class="cmdk-in"><span aria-hidden="true">⌕</span><input id="cmdk-in" type="text" role="combobox" aria-controls="cmdk-list" aria-expanded="false" aria-autocomplete="list" placeholder="输入命令：关灯、全速、日志…" autocomplete="off" spellcheck="false" aria-label="搜索命令"><kbd>Esc 关闭</kbd></div>
+    <ul class="cmdk-list" id="cmdk-list" role="listbox" aria-label="命令列表"></ul>
+  </div>
+</div>
+
+<div id="edit" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-label="脚本内容">
+  <div class="modal-box">
+    <div class="modal-hd">
+      <span class="edit-ic" aria-hidden="true"><svg class="ui-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg></span>
+      <b id="edit-name">脚本</b>
+      <span class="file-kind" id="edit-kind">.sh</span>
+      <span class="ro-pill" id="edit-ro" hidden>只读</span>
+      <span class="modal-meta" id="edit-size"></span>
+      <span class="ro-pill" id="edit-dirty" hidden>未保存</span>
+      <button class="btn ghost cancel" title="关闭"><svg class="ui-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="edit-bar">
+      <span class="edit-bar-l">脚本内容 <i>·</i> <span id="edit-lines">—</span></span>
+      <button class="btn sm ghost" id="edit-copy" type="button">复制</button>
+    </div>
+    <pre class="code-view" id="edit-view" tabindex="0" aria-label="脚本内容"></pre>
+    <textarea id="edit-ta" spellcheck="false" aria-label="脚本内容"></textarea>
+    <div class="btns">
+      <button class="btn primary" id="edit-save">保存</button>
+      <button class="btn cancel">取消</button>
+    </div>
+    <p class="help">覆盖写入原文件，立即生效。</p>
+  </div>
+</div>
+
+<script src="app.js?v=346"></script>
+<script src="cards.js?v=302"></script>
+</body>
+</html>

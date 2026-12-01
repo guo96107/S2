@@ -1,0 +1,14 @@
+# 换行符统一为 LF：设备是 Linux，shell 脚本与 service 文件带 CRLF 会直接失效
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.run  text eol=lf
+*.service text eol=lf
+
+# 二进制
+*.PNG  binary
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.fpk  binary
+*.tgz  binary

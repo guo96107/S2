@@ -1,0 +1,75 @@
+#!/bin/bash
+# s2hwctl-cli —— S2 硬件控制台命令行入口（等价于页面上的按钮）
+#   s2hwctl-cli status
+#   s2hwctl-cli beep [ms]
+#   s2hwctl-cli fan [status|quiet|performance|custom]
+#   s2hwctl-cli sata off|green|red|amber|release
+#   s2hwctl-cli led <led名> on|off|blink
+set -u
+if [ "$(id -u)" != "0" ]; then
+    echo "需要 root 权限（硬件操作）： sudo s2hwctl-cli $*"
+    exit 1
+fi
+SELF_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+SERVER_DIR="${SELF_DIR}/server"
+[ -d "$SERVER_DIR" ] || SERVER_DIR="/var/apps/wocyber_S2/target/server"
+PY="$(command -v python3 || command -v python)"
+[ -n "$PY" ] || { echo "未找到 python3"; exit 1; }
+
+op="status"; params="{}"
+case "${1:-status}" in
+    status) op="status" ;;
+    beep)   op="beep_test";     params="{\"ms\":${2:-130}}" ;;
+    fan)
+        case "${2:-status}" in
+            status) op="status"; params="{}" ;;
+            quiet|performance|custom)
+                op="set_fan"
+                PROFILE="$2"
+                params=$("$PY" - "$PROFILE" <<'PYEOF'
+import json, sys
+profile = sys.argv[1]
+conf = {}
+try:
+    for line in open("/etc/s2hwctl/fan.conf", encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            conf[k.strip()] = v.strip()
+except FileNotFoundError:
+    pass
+def g(key, default):
+    try:
+        return int(conf.get(key, default))
+    except (TypeError, ValueError):
+        return default
+print(json.dumps({
+    "tempProfile": profile,
+    "hdd": {"t1": g("HDD_T1", 42), "t2": g("HDD_T2", 48), "t3": g("HDD_T3", 52),
+            "t4": g("HDD_T4", 55), "d2": g("HDD_D2", 30), "d3": g("HDD_D3", 70)},
+    "cpu": {"t1": g("CPU_T1", 60), "t2": g("CPU_T2", 65), "t3": g("CPU_T3", 72),
+            "t4": g("CPU_T4", 80), "d2": g("CPU_D2", 30), "d3": g("CPU_D3", 70)},
+}))
+PYEOF
+)
+                ;;
+            *) echo "风扇子命令: status | quiet | performance | custom"; exit 1 ;;
+        esac
+        ;;
+    sata)   op="set_led_override"; params="{\"sata\":\"${2:-auto}\"}" ;;
+    led)    op="set_led_override"; params="{\"power\":\"${2:-auto}\"}" ;;
+    *)      echo "未知命令: $1"; exit 1 ;;
+esac
+
+"$PY" - "$op" "$params" "$SERVER_DIR" <<'PYEOF'
+import json, os, sys
+op, params, sdir = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, sdir)
+os.environ.setdefault('S2_VAR_DIR', '/var/apps/wocyber_S2/var')
+import hwctl
+ok, data = hwctl.dispatch(op, json.loads(params))
+if isinstance(data, str):
+    print(('OK  ' if ok else 'ERR ') + data)
+else:
+    print(('OK  ' if ok else 'ERR ') + json.dumps(data, ensure_ascii=False)[:2000])
+PYEOF

@@ -1,0 +1,106 @@
+"""Rebuild wocyber_S2 FPK: replace selected members, keep original tar metadata/order."""
+import gzip, hashlib, io, re, sys, tarfile, time
+from pathlib import Path
+
+W = Path(__file__).parent
+SRC = Path(sys.argv[1])
+OUT = Path(sys.argv[2])
+NOW = int(time.time())
+
+APP_REPL = {n: W / "app" / n for n in (
+    "power/s2-power-schedule.sh",
+    "server/hwctl.py",
+    "server/s2gate.py",
+    "server/public/style.css",
+    "server/public/app.js",
+    "server/public/index.html",
+    "server/server.py",
+    "server/public/apple-design.css",
+    "server/public/linear-design.css",
+    "server/public/wocyber-compat.css",
+    # CLI 默认蜂鸣时长与服务端同源，漏掉白名单会让包内 CLI 停留在旧默认值。
+    "bin/s2hwctl-cli",
+    # 守护/代理：硬盘温度采集（先判休眠、逐盘取最高温）在 daemon 里实现；
+    # 不列进白名单，daemon 的安全采集修复就永远进不了 app.tgz（旧包会唤醒休眠盘）。
+    "agent/s2hw-daemon.py",
+    "agent/s2hw-agent.py",
+    # 内置脚本与随包模块：文件名曾因编码问题乱码，现按源码正确名重新打包；
+    # 不列进白名单的话，这些文件的改动（含改名）永远进不了 app.tgz。
+    "scripts/00-硬件自检.sh",
+    "scripts/10-收集诊断信息.sh",
+    "scripts/20-开关机声光特效.sh",
+    "scripts/S2自愈包-1.1.17-r10.run",
+    "scripts/_common.sh",
+    "modules/SATA兼容.run",
+    "modules/USB兼容.run",
+)}
+PKG_REPL = {
+    "cmd/main": W / "pkg/cmd/main",
+    "cmd/install_init": W / "pkg/cmd/install_init",
+    "cmd/install_callback": W / "pkg/cmd/install_callback",
+    "cmd/config_init": W / "pkg/cmd/config_init",
+    "cmd/config_callback": W / "pkg/cmd/config_callback",
+    "cmd/uninstall_callback": W / "pkg/cmd/uninstall_callback",
+    "cmd/upgrade_callback": W / "pkg/cmd/upgrade_callback",
+    "wizard/install": W / "pkg/wizard/install",
+    "wizard/config": W / "pkg/wizard/config",
+    "manifest": W / "pkg/manifest",
+}
+
+for p in list(APP_REPL.values()) + list(PKG_REPL.values()):
+    if b"\r\n" in p.read_bytes():
+        sys.exit(f"CRLF found in {p}")
+
+
+def rebuild(src_bytes: bytes, repl: dict, extra=None) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(src_bytes), mode="r:*") as tin, \
+         tarfile.open(fileobj=buf, mode="w", format=tin.format, encoding="utf-8") as tout:
+        seen = set()
+        for m in tin.getmembers():
+            data = tin.extractfile(m).read() if m.isfile() else None
+            if m.name in repl:
+                data = repl[m.name]
+                seen.add(m.name)
+            if extra and m.name in extra:
+                data = extra[m.name]
+                seen.add(m.name)
+            if data is not None:
+                m.size = len(data)
+                if m.name in seen:
+                    m.mtime = NOW
+                tout.addfile(m, io.BytesIO(data))
+            else:
+                tout.addfile(m)
+        missing = (set(repl) | set(extra or {})) - seen
+        if missing:
+            sys.exit(f"members not found: {missing}")
+    return buf.getvalue()
+
+
+def gz(data: bytes) -> bytes:
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=NOW, compresslevel=9) as f:
+        f.write(data)
+    return out.getvalue()
+
+
+outer = SRC.read_bytes()
+with tarfile.open(fileobj=io.BytesIO(outer), mode="r:*") as t:
+    app_tgz = t.extractfile("app.tgz").read()
+
+new_app = gz(rebuild(app_tgz, {k: v.read_bytes() for k, v in APP_REPL.items()}))
+md5 = hashlib.md5(new_app).hexdigest()
+
+manifest = PKG_REPL["manifest"].read_bytes().decode("utf-8")
+manifest = re.sub(r"(?m)^checksum=.*$", f"checksum={md5}", manifest)
+PKG_REPL["manifest"].write_bytes(manifest.encode("utf-8"))
+
+pkg = {k: v.read_bytes() for k, v in PKG_REPL.items()}
+pkg["app.tgz"] = new_app
+OUT.write_bytes(gz(rebuild(outer, pkg)))
+# Keep the working-tree app.tgz in sync with the release. Several tests read
+# s2hwctl/pkg/app.tgz directly; without this they silently guard the old build.
+(W / "pkg" / "app.tgz").write_bytes(new_app)
+print(f"app.tgz md5={md5}  size={len(new_app)}")
+print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")

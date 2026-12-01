@@ -1,0 +1,33 @@
+#!/bin/bash
+# 配置变更后：把新端口写进 settings.conf（应用中心随后会重启应用）
+set -u
+APP_NAME="${TRIM_APPNAME:-wocyber_S2}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APP_NAME}/etc}"
+mkdir -p "$ETC_DIR"
+PORT="${wizard_port:-}"
+PORT_OLD="$(sed -n 's/^PORT=//p' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -n1)"
+[ -z "$PORT" ] && PORT="${PORT_OLD:-18899}"
+
+BOOT_SVC="$(grep -E '^INSTALL_BOOT_SERVICE=' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -1 | cut -d= -f2-)"
+[ -z "$BOOT_SVC" ] && BOOT_SVC=true
+# LOCK_DRIVERS 是外部卡片的开关，改端口时原样带回，别把它擦掉
+LOCK_DRIVERS_OLD="$(sed -n 's/^LOCK_DRIVERS=//p' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -n1)"
+TOKEN_OLD="$(sed -n 's/^ACCESS_TOKEN=//p' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -n1)"
+TOKEN="${wizard_token:-$TOKEN_OLD}"
+[ "${wizard_clear_token:-false}" = "true" ] && TOKEN=""
+case "$TOKEN" in
+    *[!A-Za-z0-9_-]*) echo "访问口令字符不合法" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1 ;;
+esac
+if [ -n "$TOKEN" ] && { [ "${#TOKEN}" -lt 6 ] || [ "${#TOKEN}" -gt 64 ]; }; then
+    echo "访问口令长度必须为 6-64 位" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1
+fi
+{
+    echo "# S2 硬件控制台 运行时配置（由 install_callback / config_callback 写入）"
+    echo "PORT=${PORT}"
+    echo "INSTALL_BOOT_SERVICE=${BOOT_SVC}"
+    echo "ACCESS_TOKEN=${TOKEN}"
+    echo "# LOCK_DRIVERS=1 表示给风扇驱动文件挂 immutable 加锁（默认关；由外部卡片开关启用）"
+    [ -n "$LOCK_DRIVERS_OLD" ] && echo "LOCK_DRIVERS=${LOCK_DRIVERS_OLD}"
+} > "${ETC_DIR}/settings.conf"
+chmod 600 "${ETC_DIR}/settings.conf"
+exit 0
