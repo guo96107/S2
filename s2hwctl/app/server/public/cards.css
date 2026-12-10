@@ -23,7 +23,7 @@
 .s2c-tab.standby:hover{opacity:1;color:var(--brand)}
 .s2c-tab.standby i{border-color:var(--txt-3)}
 .s2c-lk{
-  display:inline-flex;align-items:center;margin-left:7px;padding:1px 7px;border-radius:5px;
+  display:inline-flex;align-items:center;margin-left:7px;padding:1px 7px;border-radius:6px;
   font:700 10px/1.6 var(--mono);letter-spacing:.04em;color:#0b6b3a;background:#3ddc84;border:0;
   cursor:default;user-select:none;white-space:nowrap;
 }

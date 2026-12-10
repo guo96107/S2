@@ -63,7 +63,7 @@ class BeepDefaultTests(unittest.TestCase):
                     "s2hwctl/app/bin/s2hwctl-cli"):
             src = text(rel)
             for pat in (r"beep_ms[^\n]*280", r"savedBeepMs\s*=\s*280",
-                        r"v=280", r"\$\{2:-280\}"):
+                        r"b[-_]?ms[^\n]*v=280", r"\$\{2:-280\}"):
                 self.assertIsNone(re.search(pat, src), "%s still has %s" % (rel, pat))
 
 

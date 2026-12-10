@@ -23,6 +23,8 @@ s2hwctl/_mojibake_backup_*/
 *.fpk
 *.bak
 *.tmp
+output/
+Temp/
 
 # ---- 工具/编辑器 ----
 .workbuddy-ai/
@@ -31,3 +33,9 @@ s2hwctl/_mojibake_backup_*/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- 凭据（严禁提交）----
+.secrets.local
+*.secrets.local
+.env
+.env.*

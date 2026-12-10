@@ -75,6 +75,13 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
    提示时长按文字长度自适应，错误停留更久；点击提示可立即关闭。
    ============================================================ */
 var _toastTimer = 0, _busyTimer = 0;
+/* 0.0.7.44：提示排队。原来后一条会直接把前一条顶掉 —— 连点两次保存、或一次批量操作
+   连着抛两条不同错误时，前一条根本来不及看。改成最多 3 条的队列顺序播：
+   ① 错误优先留在队列里（队列满时先丢最早的非错误条目）；
+   ② 「正在…」与它的结果仍然是原地替换，不走队列，否则过渡提示会滞后；
+   ③ 队列积压超过 2 条时把当前这条的剩余时间压到 1.1s，尽快把积压播完。 */
+var TOAST_MAX_Q = 3;
+var _tq = [], _tShowing = null;
 var TOAST_ICON = {
   ok: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
   err: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg>',
@@ -97,7 +104,35 @@ function _toastPaint(kind, html) {
   if (!t) return null;
   t.innerHTML = html;
   t.className = 'toast show ' + kind;
+  /* 失败要打断读屏当前播报（assertive），成功/提醒排队播报（polite）——
+     否则「保存失败」可能被读屏吞在后面。 */
+  t.setAttribute('aria-live', kind === 'err' ? 'assertive' : 'polite');
   return t;
+}
+function _toastDur(kind, text) {
+  return kind === 'err' ? Math.min(7000, 3500 + text.length * 45)
+                        : Math.min(4200, 1700 + text.length * 40);
+}
+function _toastHide() {
+  const t = $('#toast');
+  if (t) t.className = 'toast';
+  _tShowing = null;
+  if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = 0; }
+}
+function _toastShow(kind, text) {
+  const t = _toastPaint(kind, TOAST_ICON[kind] + '<span class="toast-txt"></span>');
+  if (!t) return;
+  t.querySelector('.toast-txt').textContent = text;
+  _tShowing = { kind: kind, text: text };
+  if (_toastTimer) clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(_toastNext, _toastDur(kind, text));
+}
+/* 当前这条收尾后接着播下一条，而不是被后一条顶掉 */
+function _toastNext() {
+  _toastTimer = 0;
+  _toastHide();
+  const nx = _tq.shift();
+  if (nx) _toastShow(nx.kind, nx.text);
 }
 function toast(msg, ok) {
   if (_busyTimer) { clearTimeout(_busyTimer); _busyTimer = 0; }
@@ -105,18 +140,25 @@ function toast(msg, ok) {
   const text = tidyMsg(msg, ok === false ? false : true);
   if (!text) return;
   /* 同一句引导已经显示时，不重复覆盖成错误提示。 */
-  const cur = $('#toast');
-  if (kind === 'err' && cur && cur.classList.contains('show') && cur.classList.contains('info')) {
-    const ct = cur.querySelector('.toast-txt');
-    if (ct && ct.textContent === text) return;
+  if (kind === 'err' && _tShowing && _tShowing.kind === 'info' && _tShowing.text === text) return;
+  /* 「正在…」的结果原地替换，过渡提示不该被排到后面去 */
+  if (!_tShowing || _tShowing.kind === 'busy') { _toastShow(kind, text); return; }
+  /* 同一条已经在播或已在队列里，不重复堆叠 */
+  if (_tShowing.kind === kind && _tShowing.text === text) return;
+  for (let i = 0; i < _tq.length; i++) {
+    if (_tq[i].kind === kind && _tq[i].text === text) return;
   }
-  const t = _toastPaint(kind, TOAST_ICON[kind] + '<span class="toast-txt"></span>');
-  if (!t) return;
-  t.querySelector('.toast-txt').textContent = text;
-  if (_toastTimer) clearTimeout(_toastTimer);
-  const dur = kind === 'err' ? Math.min(7000, 3500 + text.length * 45)
-                             : Math.min(4200, 1700 + text.length * 40);
-  _toastTimer = setTimeout(() => { t.className = 'toast'; _toastTimer = 0; }, dur);
+  if (_tq.length >= TOAST_MAX_Q) {
+    let drop = -1;
+    for (let i = 0; i < _tq.length; i++) if (_tq[i].kind !== 'err') { drop = i; break; }
+    _tq.splice(drop < 0 ? 0 : drop, 1);
+  }
+  _tq.push({ kind: kind, text: text });
+  /* 积压了就加速消化当前这条，别让用户等一串 4 秒 */
+  if (_tq.length > 1 && _toastTimer) {
+    clearTimeout(_toastTimer);
+    _toastTimer = setTimeout(_toastNext, 1100);
+  }
 }
 function toastBusy(msg) {
   if (_busyTimer) clearTimeout(_busyTimer);
@@ -126,18 +168,80 @@ function toastBusy(msg) {
     const t = _toastPaint('busy', TOAST_ICON.busy + '<span class="toast-txt"></span>');
     if (!t) return;
     t.querySelector('.toast-txt').textContent = text;
+    _tShowing = { kind: 'busy', text: text };
     if (_toastTimer) clearTimeout(_toastTimer);
     /* 兜底：后端长时间无响应时 20s 后收起，不让过渡提示常驻 */
-    _toastTimer = setTimeout(() => { t.className = 'toast'; _toastTimer = 0; }, 20000);
+    _toastTimer = setTimeout(_toastNext, 20000);
   }, 220);
 }
 document.addEventListener('click', function (e) {
   const t = e.target && e.target.closest && e.target.closest('#toast');
-  if (t && t.classList.contains('show')) {
-    if (_toastTimer) clearTimeout(_toastTimer);
-    t.className = 'toast';
-  }
+  if (t && t.classList.contains('show')) _toastNext();
 });
+
+/* ============================================================
+   0.0.7.44 应用内确认对话框
+   ------------------------------------------------------------
+   原来 10 处 confirm() 是原生弹窗：在嵌入式浏览器里顶着「127.0.0.1:18899 显示」的
+   标题，字体、圆角、配色全和应用无关，而且不可定制按钮文案、不可键盘操作。
+   这里用同一套 modal 语言重做，Promise 化以便 `if (!(await askConfirm(...))) return;`
+   写法不打断原有流程；危险操作焦点默认落在「取消」，回车不会误删。
+   ============================================================ */
+var _askState = null;
+var ASK_ICON = {
+  warn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 2.6 17.2A1.9 1.9 0 0 0 4.3 20h15.4a1.9 1.9 0 0 0 1.7-2.8L13.7 3.9a1.9 1.9 0 0 0-3.4 0Z"/><path d="M12 8.6v5.2M12 17v.1"/></svg>',
+  ask: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg>'
+};
+function askConfirm(body, opts) {
+  const el = $('#ask');
+  /* 兜底：结构缺失（旧包/裁剪版）时退回原生，功能不丢 */
+  if (!el) return Promise.resolve(window.confirm(body));
+  if (_askState) _askState.close(false);   /* 只允许一个，前一个按取消收尾，Promise 不会悬空 */
+  const o = opts || {};
+  const danger = !!o.danger;
+  const title = o.title || (danger ? '确认删除' : '确认操作');
+  const okBtn = $('#ask-ok'), cancelBtn = $('#ask-cancel'), ic = $('#ask-ic');
+  $('#ask-title').textContent = title;
+  $('#ask-body').textContent = String(body == null ? '' : body);
+  okBtn.textContent = o.ok || '确定';
+  cancelBtn.textContent = o.cancel || '取消';
+  okBtn.className = 'btn ' + (danger ? 'danger-solid' : 'primary');
+  ic.className = 'ask-ic' + (danger ? ' danger' : '');
+  ic.innerHTML = danger ? ASK_ICON.warn : ASK_ICON.ask;
+
+  return new Promise(function (resolve) {
+    const prev = document.activeElement;
+    function close(val) {
+      if (_askState === null) return;
+      _askState = null;
+      el.classList.remove('open');
+      el.setAttribute('aria-hidden', 'true');
+      document.removeEventListener('keydown', onKey, true);
+      okBtn.onclick = cancelBtn.onclick = el.onclick = null;
+      /* 焦点还给触发它的按钮，键盘用户不丢位置 */
+      if (prev && prev.focus && prev.isConnected) { try { prev.focus(); } catch (e) {} }
+      resolve(val);
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return; }
+      /* 焦点圈在两颗按钮之间，不跑到背后的页面里去 */
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        (document.activeElement === okBtn ? cancelBtn : okBtn).focus();
+      }
+    }
+    _askState = { close: close };
+    okBtn.onclick = function () { close(true); };
+    cancelBtn.onclick = function () { close(false); };
+    el.onclick = function (e) { if (e.target === el) close(false); };
+    document.addEventListener('keydown', onKey, true);
+    el.classList.add('open');
+    el.setAttribute('aria-hidden', 'false');
+    /* 危险操作默认停在「取消」：误按回车不会删东西 */
+    setTimeout(function () { try { (danger ? cancelBtn : okBtn).focus(); } catch (e) {} }, 30);
+  });
+}
 
 /* ---- 控件级反馈：fb-busy / fb-ok / fb-err ---- */
 var FB_ACTOR_SEL = 'button, [role="button"], input[type="checkbox"], select, input[type="time"], input[type="file"], .trash-item, .cmdk-list li';
@@ -288,9 +392,9 @@ async function hw(op, params, quiet) {
   const r = await api('/api/hw', { op, params }, );
   if (!quiet) {
     if (r && r.ok) toast(hwOkMsg(op, params, r), true);
-    else toast((r && r.msg) || '操作失败', false);
+    else toast((r && r.msg) || '操作失败，请重试', false);
   }
-  return r || { ok: false, msg: '操作失败' };
+  return r || { ok: false, msg: '操作失败，请重试' };
 }
 
 /* ---------- 同心环嵌套仪表盘 ---------- */
@@ -317,6 +421,13 @@ function gNum(v) { var n = parseFloat(v); return isFinite(n) ? n : null; }
 function gHas(v) { return v !== null && v !== undefined && !(typeof v === 'number' && isNaN(v)); }
 function gClamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function gLv(v, w, c) { if (!gHas(v)) return ''; if (!gHas(w) || !gHas(c)) return 'ok'; return v >= c ? 'crit' : v >= w ? 'warn' : 'ok'; }
+/* 档位判定：与「风扇温控」卡同一口径 —— <60 绿 / 60–89 橙 / >=90 红。
+   0.0.7.42：去掉 zeroNa（0% 落 na 变灰）—— 风扇停在 0% 时整块表盘连指针、
+   外圈都灰掉，看着像没数据；0% 是一个正常读数，按「正常档」画满即可。 */
+function gLevel(v, g) {
+  if (!gHas(v)) return 'na';
+  return gLv(v, g.warn, g.crit) || 'ok';
+}
 function gEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
 function gPt(a, r) { a = a * Math.PI / 180; return [GZ.C + r * Math.cos(a), GZ.CY - r * Math.sin(a)]; }
 function gAng(x, max) { return GZ.A0 - GZ.SW * gClamp(x / max, 0, 1); }
@@ -328,24 +439,58 @@ function gLine(a, r0, r1, cls) {
   var p = gPt(a, r0), q = gPt(a, r1);
   return '<line class="' + cls + '" x1="' + p[0].toFixed(2) + '" y1="' + p[1].toFixed(2) + '" x2="' + q[0].toFixed(2) + '" y2="' + q[1].toFixed(2) + '"/>';
 }
+/* 主弧分段（2026-12-06，0.0.7.36）：按阈值把整条弧切成「绿 / 橙 / 红」三段。
+   段是固定的（阈值来自配置），每段用 pathLength=100 的 dasharray 表示自己
+   点亮了多少 —— 读数增长时依次点亮，颜色不随档位变化。
+   弧负责「量程语义」，当前档位由指针 + 数字 + 外圈细带高亮一起表达。 */
+function gSegs(g, max) {
+  var w = gHas(g.warn) ? gClamp(g.warn, 0, max) : null;
+  var c = gHas(g.crit) ? gClamp(g.crit, 0, max) : null;
+  if (w === null || c === null || !(w < max)) return [[0, max]];
+  var out = [];
+  if (w > 0) out.push([0, w]);
+  if (c > w) out.push([w, c]);
+  if (c < max) out.push([c, max]);
+  return out;
+}
 /* g: {id, label, sub, max, warn, crit, unit, v} */
 function gaugeHtml(g) {
   var max = g.max || 100, step = (max % 20 === 0 && max / 20 <= 6) ? 20 : max / 5, R = GZ.R;
-  var t = '', lab = '', x;
+  var t = '', lab = '', x, i;
   for (x = 0; x <= max + 1e-6; x += step / 5) {
     var a = gAng(x, max), major = Math.abs(x / step - Math.round(x / step)) < 1e-6;
     t += gLine(a, R - 7, R + 7, major ? 'cut cut-m' : 'cut');
     if (major) { var p = gPt(a, R - 22); lab += '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] + 3.5).toFixed(1) + '" text-anchor="middle">' + Math.round(x) + '</text>'; }
   }
-  var zone = (gHas(g.warn) && gHas(g.crit) && g.warn < max)
-    ? '<path class="zw" d="' + gArc(g.warn, Math.min(g.crit, max), max, R + 10) + '"/>' + (g.crit < max ? '<path class="zc" d="' + gArc(g.crit, max, max, R + 10) + '"/>' : '') : '';
+  var segs = gSegs(g, max), arcs = '';
+  for (i = 0; i < segs.length; i++) {
+    /* 首帧兜底：还没画过数据时三段都是 0 长虚线，圆帽会把它们画成两颗
+       圆点（warn / crit 位置），所以初始就用行内样式压成 butt ——
+       CSS 里的 .gauge .arc{stroke-linecap:round} 会盖掉同名的表现属性，
+       只有行内样式优先级更高。见 gPaint 里的说明。 */
+    arcs += '<path class="arc arc-z' + (i + 1) + '" pathLength="100" style="stroke-linecap:butt" stroke-dasharray="0 100" d="'
+      + gArc(segs[i][0], segs[i][1], max, R) + '"/>';
+  }
+  /* 外圈分档色带（2026-12-06，0.0.7.36）：整圈按阈值切成绿 / 橙 / 红三段。
+     之前只画了 warn→crit（橙）和 crit→max（红），0→warn 一段是空的，
+     看上去像「正常区间没有标识」。三段都画满，档位语义一眼可读：
+       绿 = 正常，橙 = 偏高（风扇已明显加速），红 = 过热（接近降频）。
+     段是静态的：阈值来自配置，不随读数变化，所以只在生成时画一次；
+     当前档位的高亮由 .gauge.ok/.warn/.crit 的 class 交给 CSS 做，不写 DOM。 */
+  var zone = '';
+  if (gHas(g.warn) && gHas(g.crit) && g.warn < max) {
+    var w = gClamp(g.warn, 0, max), c = gClamp(g.crit, 0, max);
+    if (w > 0) zone += '<path class="zg" d="' + gArc(0, w, max, R + 10) + '"/>';
+    if (c > w) zone += '<path class="zw" d="' + gArc(w, c, max, R + 10) + '"/>';
+    if (c < max) zone += '<path class="zc" d="' + gArc(c, max, max, R + 10) + '"/>';
+  }
   var a0 = GZ.A0, tip = gPt(a0, R - 9), b1 = gPt(a0 + 90, 4.6), b2 = gPt(a0 - 90, 4.6), tail = gPt(a0 + 180, 11);
   var f2 = function (v) { return v.toFixed(2); };
   var nd = 'M' + tip.map(f2).join(' ') + 'L' + b1.map(f2).join(' ') + 'L' + tail.map(f2).join(' ') + 'L' + b2.map(f2).join(' ') + 'Z';
   return '<div class="gauge na" id="' + g.id + '" data-max="' + max + '" tabindex="-1">' +
     '<svg viewBox="0 0 160 116" role="img" aria-label="' + gEsc(g.label) + '">' +
     '<path class="trk" d="' + gArc(0, max, max, R) + '"/>' +
-    '<path class="arc" pathLength="100" stroke-dasharray="0 100" d="' + gArc(0, max, max, R) + '"/>' +
+    arcs +
     t + zone + lab +
     '<g class="ndl"><path class="needle" d="' + nd + '"/></g>' +
     '<circle class="hub" cx="' + GZ.C + '" cy="' + GZ.CY + '" r="5.4"/>' +
@@ -353,19 +498,55 @@ function gaugeHtml(g) {
     '<div class="lb"><b>' + gEsc(g.label) + '</b><span class="mv" aria-hidden="true">—' + gEsc(g.unit || '') + '</span><small>' + gEsc(g.sub || '') + '</small></div></div>';
 }
 function gFmt(v, unit) { return !gHas(v) ? '—' : ((unit === '%' && v < 10) ? v.toFixed(1) : String(Math.round(v))); }
+/* 档位迟滞（2026-12-06）：温度在阈值上下抖 1℃ 时，颜色不能跟着来回闪。
+   只做「回落方向」的缓冲 —— 已经在高档、跌回阈值上方 HYST 以内仍留在高档；
+   往上跨档是即时的（真热了必须立刻变红）。HYST 取满量程 1%（100℃ 表即 1℃）。 */
+function gLevelH(el, v, g) {
+  var lv = gLevel(v, g);
+  var prev = el.__lvlH;
+  if (prev && gHas(v) && gHas(g.warn) && gHas(g.crit)) {
+    var h = Math.max(0.5, (g.max || 100) * 0.01);
+    if (prev === 'crit' && lv === 'warn' && v > g.crit - h) lv = 'crit';
+    else if (prev === 'warn' && lv === 'ok' && v > g.warn - h) lv = 'warn';
+  }
+  el.__lvlH = lv;
+  return lv;
+}
 function gPaint(el, shown, v, g) {
-  var max = g.max || 100, lvl = gHas(v) ? (gLv(v, g.warn, g.crit) || 'ok') : 'na';
+  var max = g.max || 100, lvl = gLevelH(el, v, g);
   if (el.__lvl !== lvl) { el.__lvl = lvl; el.className = 'gauge ' + lvl + (el.__boot ? ' booting' : ''); }
   var f = gHas(shown) ? gClamp(shown / max, 0, 1) : 0;
   el.__ndl.style.transform = 'rotate(' + (f * GZ.SW).toFixed(2) + 'deg)';
-  el.__arc.style.strokeDasharray = (f * 100).toFixed(2) + ' 100';
+  /* 分段点亮：每段只画到「当前值在本段内的比例」。
+     shown 是动画中间值，boot 时从满量程扫下来，三段依次亮起再回落到目标值。
+     0.0.7.40：未点亮的段必须把线帽改成 butt。原来统一 round，而
+     stroke-dasharray="0 100" 的「零长度线段」在圆帽下仍会渲染成一个
+     直径 = 线宽（9）的圆点 —— 橙段起点（warn）和红段起点（crit）因此
+     各留下一颗圆点，读数再低也亮着，看着像两个告警灯。
+     零长度 + butt 什么都不画；一旦点亮再换回 round，弧头仍是圆的。 */
+  var segs = gSegs(g, max), i, d, cap;
+  for (i = 0; i < el.__arcs.length; i++) {
+    var s = segs[i], arc = el.__arcs[i], p = 0;
+    if (s && s[1] > s[0]) p = gClamp((f * max - s[0]) / (s[1] - s[0]), 0, 1);
+    d = p > 0 ? (p * 100).toFixed(2) + ' 100' : '0 100';
+    cap = p > 0 ? 'round' : 'butt';
+    if (arc.__d !== d) { arc.__d = d; arc.style.strokeDasharray = d; }
+    if (arc.__cap !== cap) { arc.__cap = cap; arc.style.strokeLinecap = cap; }
+  }
   var txt = gFmt(gHas(shown) ? shown : null, g.unit);
   var h = txt === '—' ? '—' : txt + '<tspan class="gu" dx="2">' + gEsc(g.unit) + '</tspan>';
   if (el.__txt !== h) { el.__txt = h; el.__gv.innerHTML = h; }
   // v1.4.88 M2：手机横向条里的数值镜像（SVG 缩到 46px 后内部读数太小，正文旁另给一份）
   if (el.__mv) { var plain = txt === '—' ? '—' : txt + (g.unit || ''); if (el.__mv.textContent !== plain) el.__mv.textContent = plain; }
 }
-function gBind(el) { el.__ndl = el.querySelector('.ndl'); el.__arc = el.querySelector('.arc'); el.__gv = el.querySelector('.gv'); el.__sub = el.querySelector('.lb small'); el.__mv = el.querySelector('.lb .mv'); }
+function gBind(el) {
+  el.__ndl = el.querySelector('.ndl');
+  el.__arcs = [].slice.call(el.querySelectorAll('.arc'));
+  el.__arc = el.__arcs[0] || null;
+  el.__gv = el.querySelector('.gv');
+  el.__sub = el.querySelector('.lb small');
+  el.__mv = el.querySelector('.lb .mv');
+}
 var gaugeBootN = 0;
 function gaugeSet(g) {
   var el = document.getElementById(g.id);
@@ -377,8 +558,8 @@ function gaugeSet(g) {
   if (el.__bootN !== gaugeBootN) { el.__bootN = gaugeBootN; gBoot(el); return; }
   if (el.__boot) return;
   var sameV = el.__paintedV === g.v || (Number.isNaN(el.__paintedV) && Number.isNaN(g.v));
-  if (sameV && el.__paintedLvl === (gHas(g.v) ? (gLv(g.v, g.warn, g.crit) || 'ok') : 'na')) return;
-  el.__paintedV = g.v; el.__paintedLvl = gHas(g.v) ? (gLv(g.v, g.warn, g.crit) || 'ok') : 'na';
+  if (sameV && el.__paintedLvl === gLevel(g.v, g)) return;
+  el.__paintedV = g.v; el.__paintedLvl = gLevel(g.v, g);
   gPaint(el, g.v, g.v, g);
 }
 function gBoot(el) {
@@ -387,7 +568,9 @@ function gBoot(el) {
   var t0 = Date.now(), up = 750, down = 850, run = ++gBoot.n;
   el.__run = run;
   var ease = function (x) { return 1 - Math.pow(1 - x, 3); };
-  function done() { if (el.__run !== run || !el.__boot) return; el.__boot = false; el.classList.remove('booting'); el.__lvl = null; gPaint(el, el.__g.v, el.__g.v, el.__g); }
+  /* 收尾时清掉迟滞状态：boot 动画从满量程扫下来，沿途会把 __lvlH 带到 crit，
+     不清掉的话真实读数若落在阈值下方 1℃ 内会被「回落缓冲」卡在上一档。 */
+  function done() { if (el.__run !== run || !el.__boot) return; el.__boot = false; el.classList.remove('booting'); el.__lvl = null; el.__lvlH = null; gPaint(el, el.__g.v, el.__g.v, el.__g); }
   function frame() {
     if (el.__run !== run || !el.__boot) return;
     var g = el.__g, max = g.max || 100, dt = Date.now() - t0, pos;
@@ -403,11 +586,93 @@ function gBoot(el) {
 var gbarEl = document.getElementById('gbar');
 if (gbarEl) {
   gbarEl.innerHTML = [
-    { id: 'g-cpu', label: '处理器温度', max: 120, warn: 70, crit: 85, unit: '℃' },
+    /* 量程 100℃（0.0.7.37 按用户要求从 120 改回 100）：RK3568 的过热 trip
+       最高在 85℃ 一带，120 的量程有 35℃ 是永远走不到的空白，
+       指针长期挤在左侧 2/3；改 100 后绿橙红三段占比 70/15/15，读数更好分辨。 */
+    { id: 'g-cpu', label: 'CPU 温度', max: 100, warn: 70, crit: 85, unit: '℃' },
     { id: 'g-hdd', label: '硬盘温度', max: 80, warn: 50, crit: 60, unit: '℃' },
-    { id: 'g-fan', label: '风扇转速', max: 100, unit: '%' },
+    { id: 'g-fan', label: '风扇转速', max: 100, warn: 60, crit: 90, unit: '%' },
+    /* 0.0.7.35：CPU 占用紧挨在内存占用之前，两块都是「占用率」语义，
+       放在同一侧便于横向比较；温度与转速仍在左侧 */
+    { id: 'g-cpuu', label: 'CPU 占用', max: 100, warn: 85, crit: 95, unit: '%' },
     { id: 'g-mem', label: '内存占用', max: 100, warn: 80, crit: 92, unit: '%' },
-  ].map(gaugeHtml).join('');
+  ].map(gaugeHtml).join('') + ioTileHtml('net') + ioTileHtml('disk');
+}
+/* ---------- 网络吞吐 / 磁盘读写方形读数（0.0.7.35） ----------
+   仪表适合读「比例」，吞吐是绝对速率，指针只会贴着零位抖 —— 所以这两块
+   照参考图做成方形读数：大数字 + 收/发（读/写）两行 + 底部一行补充说明。
+   DOM 一次生成，之后只改文本，避免每 2 秒重排。 */
+function ioTileHtml(kind) {
+  var net = kind === 'net';
+  var down = '<svg class="io-ar" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M2.6 7.4 6 10.8l3.4-3.4"/></svg>';
+  var up = '<svg class="io-ar" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10.5v-9M2.6 4.6 6 1.2l3.4 3.4"/></svg>';
+  return '<div class="io-tile" id="io-' + kind + '">'
+    + '<div class="io-hd">' + (net ? '网络吞吐' : '磁盘读写') + '</div>'
+    + '<div class="io-v"><b data-k="v">—</b><span class="io-u" data-k="u"></span></div>'
+    + '<div class="io-rows">'
+    + '<div class="io-row"><span class="io-k">' + (net ? down + '接收' : down + '读') + '</span><span class="io-n" data-k="a">—</span></div>'
+    + '<div class="io-row"><span class="io-k">' + (net ? up + '发送' : up + '写') + '</span><span class="io-n" data-k="b">—</span></div>'
+    + '</div>'
+    + '<div class="io-ft" data-k="ft">—</div>'
+    + '</div>';
+}
+/* 速率拆成「数字 + 单位」两段：数字要放大，单位得小一号。
+   1024 进制；≥10 保留一位小数（107.6 KB/s / 11.8 KB/s），<10 保留两位
+   （9.76 KB/s）—— 与参考图的有效位数一致，整数时去掉尾巴的 .0。 */
+function rateParts(bps) {
+  if (bps === null || bps === undefined) return null;
+  var v = Number(bps);
+  if (!isFinite(v) || v < 0) return null;
+  if (v < 1) return ['0', 'B/s'];
+  var units = ['B/s', 'KB/s', 'MB/s', 'GB/s'], i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  var s = v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+  return [s, units[i]];
+}
+function rateText(bps) {
+  var p = rateParts(bps);
+  return p ? p[0] + ' ' + p[1] : '—';
+}
+function netFoot(n) {
+  if (!n) return '—';
+  var out = [];
+  if (n.iface) {
+    var name = /^wl/.test(n.iface) ? '无线' : (/^(?:en|eth)/.test(n.iface) ? '以太网' : n.iface);
+    out.push(name);
+  }
+  var sp = gNum(n.speed);
+  if (sp) out.push(sp >= 1000 ? (sp % 1000 ? (sp / 1000).toFixed(1) : sp / 1000) + ' Gb/s' : sp + ' Mb/s');
+  return out.length ? out.join(' · ') : '—';
+}
+function diskFoot(k) {
+  if (!k) return '—';
+  var n = gNum(k.disks) || 0;
+  if (!n) return '无磁盘';
+  return n + ' 块磁盘 · 最忙 ' + (k.busy == null ? '—' : k.busy + '%');
+}
+function paintIoTile(el, total, a, b, foot) {
+  if (!el) return;
+  var main = rateParts(total);
+  var vEl = el.querySelector('[data-k="v"]');
+  var uEl = el.querySelector('[data-k="u"]');
+  var vt = main ? main[0] : '—';
+  var ut = main ? main[1] : '';
+  if (vEl && vEl.textContent !== vt) vEl.textContent = vt;
+  if (uEl && uEl.textContent !== ut) uEl.textContent = ut;
+  var pairs = [['a', a], ['b', b], ['ft', foot]];
+  for (var i = 0; i < pairs.length; i++) {
+    var n = el.querySelector('[data-k="' + pairs[i][0] + '"]');
+    if (n && n.textContent !== pairs[i][1]) n.textContent = pairs[i][1];
+  }
+}
+function applyIoTiles(d) {
+  if (!gbarEl || !d) return;
+  var net = d.net_io || null, disk = d.disk_io || null;
+  paintIoTile(document.getElementById('io-net'), net && net.total,
+    rateText(net && net.rx), rateText(net && net.tx), netFoot(net));
+  paintIoTile(document.getElementById('io-disk'), disk && disk.total,
+    rateText(disk && disk.read), rateText(disk && disk.write), diskFoot(disk));
 }
 function fanSrcText(d) {
   var src = d.duty_source;
@@ -418,14 +683,23 @@ function fanSrcText(d) {
 }
 function applyGauges(d) {
   if (!gbarEl || !d) return;
-  var cpu = gNum(d.cpu_temp), hdd = gNum(d.hdd_max_temp), fan = gNum(d.fan_level), mem = gNum(d.mem_pct);
+  var cpu = gNum(d.cpu_temp), hdd = gNum(d.hdd_max_temp),
+      fan = gNum(d.fan_duty != null ? d.fan_duty : d.fan_level), mem = gNum(d.mem_pct);
   if (hdd !== null && hdd <= 0) hdd = null;
   var nd = diskCount(d.disks);
-  gaugeSet({ id: 'g-cpu', label: '处理器温度', max: 120, warn: 70, crit: 85, unit: '℃', v: cpu, sub: cpu === null ? '' : '实时温度' });
+  gaugeSet({ id: 'g-cpu', label: 'CPU 温度', max: 100, warn: 70, crit: 85, unit: '℃', v: cpu, sub: cpu === null ? '' : '实时温度' });
   gaugeSet({ id: 'g-hdd', label: '硬盘温度', max: 80, warn: 50, crit: 60, unit: '℃', v: hdd, sub: nd > 0 ? (nd + ' 块盘') : '' });
-  gaugeSet({ id: 'g-fan', label: '风扇转速', max: 100, unit: '%', v: fan, sub: fanSrcText(d) });
+  gaugeSet({ id: 'g-fan', label: '风扇转速', max: 100, warn: 60, crit: 90, unit: '%', v: fan, sub: fanSrcText(d) });
   var memSub = (d.mem_used != null && d.mem_total != null) ? (d.mem_used + ' / ' + d.mem_total + ' GB') : '';
   gaugeSet({ id: 'g-mem', label: '内存占用', max: 100, warn: 80, crit: 92, unit: '%', v: mem, sub: memSub });
+  /* CPU 占用：数值来自 cpu.usage（与系统信息卡同源），副标题给频率与核心数 */
+  var cpuUse = gNum(d.cpu && d.cpu.usage);
+  var cpuBits = [];
+  if (d.cpu && gNum(d.cpu.cur_mhz)) cpuBits.push(hwFreq(d.cpu.cur_mhz) + 'Hz');
+  if (d.cpu && gNum(d.cpu.cores)) cpuBits.push(d.cpu.cores + ' 核');
+  gaugeSet({ id: 'g-cpuu', label: 'CPU 占用', max: 100, warn: 85, crit: 95, unit: '%',
+    v: cpuUse, sub: cpuBits.join(' · ') });
+  applyIoTiles(d);
 }
 function replayGaugeBoot() {
   gaugeBootN++;
@@ -575,8 +849,8 @@ function drawChart(force) {
 
   // v1.4.89 现代审美：柔和渐变填充（面积从曲线色淡出、警戒带自顶部淡入），替代生硬的纯色块
   var gdefs = '<defs>' +
-    '<linearGradient id="gAreaCpu" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".18"/><stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/></linearGradient>' +
-    '<linearGradient id="gAreaHdd" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--teal)" stop-opacity=".16"/><stop offset="100%" stop-color="var(--teal)" stop-opacity="0"/></linearGradient>' +
+    '<linearGradient id="gAreaCpu" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--d-cpu)" stop-opacity=".18"/><stop offset="100%" stop-color="var(--d-cpu)" stop-opacity="0"/></linearGradient>' +
+    '<linearGradient id="gAreaHdd" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--d-hdd)" stop-opacity=".16"/><stop offset="100%" stop-color="var(--d-hdd)" stop-opacity="0"/></linearGradient>' +
     '<linearGradient id="gWarnBand" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--crit)" stop-opacity=".14"/><stop offset="100%" stop-color="var(--crit)" stop-opacity=".02"/></linearGradient>' +
     '</defs>';
   var out = gdefs;
@@ -610,7 +884,7 @@ function drawChart(force) {
   /* 0.0.5.1：只保留一条硬盘警戒线（50° 主警戒），移除 60° 线，自适应视野保持不变。
      CPU 70/85 暖色 + 硬盘 50 teal 冷色，保留 stroke-dasharray="4 4" 与「N° 警戒」文案供历史断言兼容。 */
   [[70, 'var(--warn)', 'CPU', '4 4'], [85, 'var(--crit)', 'CPU', '4 4'],
-   [50, 'var(--teal)', '硬盘', '6 3']].forEach(function (pair) {
+   [50, 'var(--d-hdd)', '硬盘', '6 3']].forEach(function (pair) {
     var v = pair[0], c = pair[1], who = pair[2] || 'CPU', dash = pair[3] || '4 4';
     if (v < min || v > max) return;
     out += '<line x1="' + PAD.l + '" x2="' + (W - PAD.r) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) +
@@ -618,7 +892,7 @@ function drawChart(force) {
     out += '<text class="axis" x="' + (PAD.l + 4) + '" y="' + (y(v) - 5).toFixed(1) + '" text-anchor="start" fill="' + c + '">' + who + ' ' + v + '° 警戒</text>';
   });
   var seriesOut = '';
-  [['cpu', 'var(--accent)', y, true], ['hdd', 'var(--teal)', y, true], ['fan', 'var(--violet)', yDuty, false]].forEach(function (spec) {
+  [['cpu', 'var(--d-cpu)', y, true], ['hdd', 'var(--d-hdd)', y, true], ['fan', 'var(--d-fan)', yDuty, false]].forEach(function (spec) {
     var key = spec[0], color = spec[1], yf = spec[2], filled = spec[3];
     // 只画时间窗内的点：历史点时间戳若按旧采样间隔铺开，老点 t < winStart 会落到
     // 左边界外（画到 Y 轴刻度区）。这里按 t 过滤，窗口外的点一律不参与连线。
@@ -651,7 +925,7 @@ function drawChart(force) {
   var last = TREND[TREND.length - 1];
   var cur = function (k) { return chartHas(last[k]) ? last[k] : '未知'; };
   chartSvg.setAttribute('aria-label',
-    '近 ' + windowSpanText(pollSec) + '趋势。处理器当前 ' + cur('cpu') + ' 摄氏度，硬盘当前 ' + cur('hdd') +
+    '近 ' + windowSpanText(pollSec) + '趋势。CPU 当前 ' + cur('cpu') + ' 摄氏度，硬盘当前 ' + cur('hdd') +
     ' 摄氏度，风扇转速 ' + cur('fan') + '%；左轴 ' + min + ' 到 ' + max + ' 摄氏度（自适应范围，70 度预警、85 度临界），' +
     '右侧为风扇转速百分比轴，0 到 100%。' + (sparse ? '当前采样点较少，趋势仅供参考。' : ''));
   var sub = document.getElementById('chart-sub');
@@ -758,9 +1032,9 @@ function chartRows(best) {
   var d = new Date(best.t);
   var p2 = function (n) { return String(n).padStart(2, '0'); };
   return '<div class="t">' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '</div>' +
-    '<div class="r"><i style="background:var(--accent)"></i>处理器<b>' + chartAt(best.cpu, '°C') + '</b></div>' +
-    '<div class="r"><i style="background:var(--teal)"></i>硬盘<b>' + chartAt(best.hdd, '°C') + '</b></div>' +
-    '<div class="r"><i style="background:var(--violet)"></i>转速<b>' + chartAt(best.fan, '%') + '</b></div>';
+    '<div class="r"><i style="background:var(--d-cpu)"></i>CPU<b>' + chartAt(best.cpu, '°C') + '</b></div>' +
+    '<div class="r"><i style="background:var(--d-hdd)"></i>硬盘<b>' + chartAt(best.hdd, '°C') + '</b></div>' +
+    '<div class="r"><i style="background:var(--d-fan)"></i>转速<b>' + chartAt(best.fan, '%') + '</b></div>';
 }
 function chartReadoutOff() {
   var el = document.getElementById('chart-readout');
@@ -777,9 +1051,9 @@ function chartShowReadout(best) {
   var p2 = function (n) { return String(n).padStart(2, '0'); };
   el.innerHTML =
     '<span class="k">' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '</span>' +
-    '<span><i style="background:var(--accent)"></i>处理器 <b>' + chartAt(best.cpu, '°C') + '</b></span>' +
-    '<span><i style="background:var(--teal)"></i>硬盘 <b>' + chartAt(best.hdd, '°C') + '</b></span>' +
-    '<span><i style="background:var(--violet)"></i>转速 <b>' + chartAt(best.fan, '%') + '</b></span>';
+    '<span><i style="background:var(--d-cpu)"></i>CPU <b>' + chartAt(best.cpu, '°C') + '</b></span>' +
+    '<span><i style="background:var(--d-hdd)"></i>硬盘 <b>' + chartAt(best.hdd, '°C') + '</b></span>' +
+    '<span><i style="background:var(--d-fan)"></i>转速 <b>' + chartAt(best.fan, '%') + '</b></span>';
   el.classList.add('on');
   if (chartReadoutTimer) clearTimeout(chartReadoutTimer);
   chartReadoutTimer = setTimeout(chartReadoutOff, 3000);
@@ -829,7 +1103,7 @@ function chartTip(clientX, clientY, touchMode) {
     if (geo.min === undefined || geo.max === undefined) return null;
     return PAD.t + geo.ih * (1 - (v - geo.min) / (geo.max - geo.min));
   };
-  var dots = [['cpu', best.cpu, 'var(--accent)'], ['hdd', best.hdd, 'var(--teal)'], ['fan', best.fan, 'var(--violet)']];
+  var dots = [['cpu', best.cpu, 'var(--d-cpu)'], ['hdd', best.hdd, 'var(--d-hdd)'], ['fan', best.fan, 'var(--d-fan)']];
   cross.innerHTML = dots.map(function (d) {
     var yy = d[0] === 'fan' ? null : geoY(d[1]);   // fan 用转速轴，另算
     if (d[0] === 'fan' && chartHas(d[1])) {
@@ -890,16 +1164,19 @@ function setBulb(id, mode) {
   if (el) el.className = 'bulb ' + (mode || '');
 }
 
-/* 硬盘数量：s2hw-daemon 写入的 disks 是每盘温度快照，形如 "sda=33 sdb=41"，
-   老版本也可能是纯数字。两种都要能正确得出盘数（原来直接 parseInt 会得到 NaN，
-   导致「无硬盘 → 灯全灭」误判）。 */
+/* 硬盘数量：S2 只有槽1= sda、槽2= sdb 两个盘位。
+   s2hw-daemon 写入的 disks 形如 "sda=33 sdb=41"，老版本也可能是纯数字。
+   两种口径都只认前两个槽位；sdc/sdd 等额外条目一律不计数，并硬上限 2。
+   （原来按任意 "xxx=数字" 条目计数，旧快照里出现 sdc/sdd 就会误报「3 块」。） */
 function diskCount(v) {
   if (typeof v === "string") {
-    const m = v.match(/[A-Za-z0-9_]+=-?[0-9]+/g);
-    if (m && m.length) return m.length;
-    return parseInt(v, 10) || 0;
+    let n = 0;
+    if (/\bsda=-?\d+/.test(v)) n++;
+    if (/\bsdb=-?\d+/.test(v)) n++;
+    if (n) return Math.min(2, n);
+    return Math.min(2, parseInt(v, 10) || 0);
   }
-  return parseInt(v, 10) || 0;
+  return Math.min(2, parseInt(v, 10) || 0);
 }
 
 /* ---------- 实时数据渲染（仅温度/趋势/服务/灯泡，不碰任何配置表单） ---------- */
@@ -924,7 +1201,7 @@ function renderLive(d) {
   pushTrend(d);
   const chart = $('#chart-svg');
   if (chart) chart.setAttribute('aria-label',
-    '温度与转速趋势：处理器 ' + d.cpu_temp + '℃，硬盘 ' + d.hdd_max_temp + '℃，风扇 ' + d.fan_level + '%');
+    '温度与转速趋势：CPU ' + d.cpu_temp + '℃，硬盘 ' + d.hdd_max_temp + '℃，风扇 ' + d.fan_level + '%');
 
   /* 顶部权限标记显示控制台服务身份。 */
   $('#b-uid').textContent = d.root ? '管理员模式' : '普通模式';
@@ -991,7 +1268,7 @@ function renderLive(d) {
   /* auto / breathe 与 restore 是同一行为，统一按 restore 画（不再有第二个「自动」档） */
   const dovr = (dovr0 === 'breathe' || dovr0 === 'auto') ? 'restore' : dovr0;
   const nDisk = diskCount(d.disks);
-  const sataNow = String(d.sata_state || '').trim().split(/\s+/).filter(Boolean);
+  const sataNow = String(d.sata_state || '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
   /* 示意灯的颜色只跟「实测」走（守护在 auto / restore 档每拍只读 brightness 上报）：
      on=亮→绿 / off=灭→黑 / empty=空槽→黑 / error=掉盘或链路故障→红 / orange=休眠橙。
      原生档下绿不绿由系统实际灯决定，不再按配置猜（旧版一律灰，跟真实状态对不上）。 */
@@ -1167,6 +1444,12 @@ function updateSchCountdown() {
   target.setHours(hh, mm, 0, 0);
   if (target <= now) target.setDate(target.getDate() + 1);
   var mins = Math.floor((target - now) / 60000);
+  /* 不足 1 分钟时 Math.floor 会得到 0，原来直接拼成「0分」——
+     看起来像倒计时坏了。这里改成明确的「不足1分」，仍沿用「X分」的数字口径。 */
+  if (mins < 1) {
+    hint.textContent = '不足1分';
+    return;
+  }
   var h = Math.floor(mins / 60), m = mins % 60;
   hint.textContent = h > 0 ? (h + '小时' + (m > 0 ? m + '分' : '')) : (m + '分');
 }
@@ -1330,20 +1613,9 @@ function updateServices(services) {
   applySvcSum();
 }
 
-/* 脚本副信息：大小 + 修改时间，来自后端真实 size/mtime；无数据显示简短占位。 */
-function fmtScriptMeta(s) {
-  var bits = [];
-  if (s.size != null && s.size !== undefined) {
-    var n = Number(s.size) || 0;
-    bits.push(n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB');
-  }
-  if (s.mtime) {
-    var d = new Date(s.mtime * 1000);
-    var pad = function (v) { return String(v).padStart(2, '0'); };
-    bits.push((d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes()));
-  }
-  return bits.join(' · ');
-}
+/* 0.0.7.31：删除脚本项下方的副信息（大小 · 修改时间）—— 该信息对
+   「执行/查看/删除」这些实际动作没有决策价值，却在每个脚本项下面多占
+   一行，把脚本列表拉长一倍。列表改为单行，一屏能看到的脚本数翻倍。 */
 
 function scriptActions(row, s, key) {
   /* 行内操作按钮：查看 / 删除 / 运行（按设计图顺序）。复用右键菜单同一套动作，避免逻辑分叉。
@@ -1364,7 +1636,7 @@ function scriptActions(row, s, key) {
   };
   mk('act-view', '查看', s.builtin ? '只读查看内置脚本' : isRun ? '只读查看安装包' : '查看并编辑脚本',
      () => editScript(s, !!s.builtin || isRun));
-  const dl = mk('act-del', '删除', s.builtin ? '内置脚本不可删除（随包自带）' : '删除此脚本',
+  const dl = mk('act-del', '删除', s.builtin ? '内置脚本不可删除（随包自带）' : '移入回收站，可还原',
                 () => delScript(s));
   if (s.builtin) { dl.disabled = true; dl.classList.add('is-disabled'); }
   if (!row.classList.contains('pend')) {
@@ -1401,16 +1673,12 @@ function renderScripts(list) {
       kind.className = 'si-kind';
       top.appendChild(b);
       top.appendChild(kind);
-      const meta = document.createElement('div');
-      meta.className = 'si-meta';
       row.appendChild(top);
-      row.appendChild(meta);
       box.appendChild(row);
     }
     row.dataset.name = s.name;
     const b = row.querySelector('button');
     const kind = row.querySelector('.si-kind');
-    const meta = row.querySelector('.si-meta');
     b.dataset.key = key;
     b.dataset.name = s.name;
     if (isCard) {
@@ -1436,7 +1704,9 @@ function renderScripts(list) {
       b.onclick = () => restoreModule(s);
       b.oncontextmenu = (e) => { e.preventDefault(); showPendingMenu(e, s); };
     } else {
-      const icon = s.builtin ? 'gear' : /\.run$/i.test(s.name) ? 'module' : 'file';
+      /* 0.0.7.43：sh/run 图标与回收站统一 —— .sh 是文档，.run 是立方体。
+         内置脚本的「只读」由右侧「脚本」徽标和禁用的删除按钮表达，不再靠 gear 区分。 */
+      const icon = /\.run$/i.test(s.name) ? 'package' : 'file';
       setIconText(b, icon, s.name + (s.newer ? ' ↑' : ''));
       b.className = s.builtin ? 'bi' : (s.newer ? 'up' : '');
       if (kind) kind.textContent = /\.run$/i.test(s.name) ? '安装包' : '脚本';
@@ -1452,11 +1722,6 @@ function renderScripts(list) {
           : '外置脚本：左键执行 · 右键查看/编辑/删除') + vtxt;
       b.onclick = () => runScript(s.name);
       b.oncontextmenu = (e) => { e.preventDefault(); showScriptMenu(e, s); };
-    }
-    if (meta) {
-      var sub = fmtScriptMeta(s);
-      meta.textContent = sub;
-      meta.hidden = !sub;
     }
     scriptActions(row, s, key);
   });
@@ -1475,7 +1740,8 @@ async function installCard(s) {
 }
 
 async function discardCard(s) {
-  if (!confirm('丢弃「' + (s.title || s.name) + '」？\n这份会永久删掉，要装回只能重新导入安装包。')) return;
+  if (!(await askConfirm('丢弃「' + (s.title || s.name) + '」？\n这份会永久删掉，要装回只能重新导入安装包。',
+      { title: '丢弃这张卡片', ok: '丢弃', danger: true }))) return;
   toastBusy('正在丢弃卡片…');
   const r = await api('/api/cards/discard', { id: s.name }, );
   toast((r && r.msg) || '丢弃完成', !!(r && r.ok));
@@ -1497,7 +1763,8 @@ async function restoreModule(s) {
 }
 
 async function discardPendingModule(s) {
-  if (!confirm('丢弃「' + (s.title || s.name) + '」？\n这份会永久删掉，要装回只能重新导入安装包。')) return;
+  if (!(await askConfirm('丢弃「' + (s.title || s.name) + '」？\n这份会永久删掉，要装回只能重新导入安装包。',
+      { title: '丢弃这个模块', ok: '丢弃', danger: true }))) return;
   toastBusy('正在丢弃模块…');
   const r = await api('/api/modules/discard', { name: s.name, kind: s.kind }, );
   toast((r && r.msg) || '丢弃完成', !!(r && r.ok));
@@ -1548,35 +1815,83 @@ function renderTrash(items) {
   if (hd) {
     hd.classList.toggle('empty', !trashItems.length);
     hd.title = trashItems.length
-      ? '回收站（' + trashItems.length + ' 项）：装完自动从清单收走的安装包与模块整体，可还原、可删除'
+      ? '回收站（' + trashItems.length + ' 项）：删掉的脚本 / 安装包在这里，可还原或彻底删除'
       : '回收站是空的';
+  }
+  /* 背面标题右侧的计数：只在回收站那一面时更新 */
+  const meta = $('#scripts-back-meta');
+  const tb = $('#trash-body');
+  if (meta && tb && !tb.hidden) {
+    meta.textContent = trashItems.length ? trashItems.length + ' 项' : '空';
   }
   const list = $('#trash-list');
   if (!list) return;
   list.innerHTML = '';
+  /* 0.0.7.43：空状态说清楚「这里会出现什么」，
+     同时把底部两个批量按钮禁用 —— 空回收站里点「全部还原」只会弹一句
+     「回收站是空的」，不如一开始就不给点。 */
+  ['#trash-rest-all', '#trash-del-all'].forEach((sel) => {
+    const b = $(sel);
+    if (b) b.disabled = !trashItems.length;
+  });
   if (!trashItems.length) {
-    const p = document.createElement('p');
-    p.className = 'hint';
-    p.textContent = '回收站为空，装完的安装包会自动收进来。';
-    list.appendChild(p);
+    const empty = document.createElement('div');
+    empty.className = 'trash-empty';
+    empty.textContent = '回收站是空的。删掉的脚本和安装包会先放到这里，随时可以还原。';
+    list.appendChild(empty);
     return;
   }
   trashItems.forEach((t) => {
+    const isScript = t.kind === 'script';
+    const isSh = isScript && /\.sh$/i.test(t.title || t.name);
+    const row = document.createElement('div');
+    row.className = 'trash-row';
+    /* 左列：图标 + 名称 + 来源标记，右列：行内操作，保证多行按钮垂直对齐 */
+    const main = document.createElement('div');
+    main.className = 'trash-main';
     const b = document.createElement('button');
     b.className = 'trash-item';
-    setIconText(b, t.kind === 'patchmod' ? 'module' : 'package', (t.title || t.name)
+    setIconText(b, isSh ? 'file' : t.kind === 'patchmod' ? 'module' : 'package', (t.title || t.name)
                     + (t.version ? ' v' + t.version : ''));
-    b.title = (t.kind === 'patchmod' ? '模块整体（已从模块区收走）' : '安装包（装完已从清单收走）')
-              + '：左键还原 · 右键可还原 / 删除';
+    b.title = (isScript
+        ? (isSh ? '手动删除的脚本' : '手动删除的安装包')
+        : (t.kind === 'patchmod' ? '模块整体（已从模块区收走）' : '安装包（装完已从清单收走）'));
     b.onclick = () => restoreTrash(t);
     b.oncontextmenu = (e) => { e.preventDefault(); showTrashMenu(e, t); };
-    list.appendChild(b);
+    main.appendChild(b);
+    /* 装完自动收走的条目带绿勾；用户主动删掉的不带，两者一眼可分 */
+    if (!isScript) {
+      const ck = document.createElement('span');
+      ck.className = 'trash-check';
+      ck.textContent = '✓';
+      ck.title = '已安装过';
+      main.appendChild(ck);
+    }
+    row.appendChild(main);
+    const acts = document.createElement('div');
+    acts.className = 'trash-row-acts';
+    const rb = document.createElement('button');
+    rb.type = 'button';
+    rb.className = 'trash-act';
+    rb.textContent = '还原';
+    rb.title = isScript ? '还原到脚本区' : '还原到清单 / 模块区';
+    rb.onclick = (e) => { e.stopPropagation(); restoreTrash(t); };
+    acts.appendChild(rb);
+    const db = document.createElement('button');
+    db.type = 'button';
+    db.className = 'trash-act danger';
+    db.textContent = '删除';
+    db.title = '从回收站彻底删除，不可恢复';
+    db.onclick = (e) => { e.stopPropagation(); discardTrash(t); };
+    acts.appendChild(db);
+    row.appendChild(acts);
+    list.appendChild(row);
   });
 }
 
 async function restoreTrash(t) {
-  toastBusy('正在还原安装包…');
-  const r = await api('/api/installed/restore', { name: t.name }, );
+  toastBusy('正在还原…');
+  const r = await api('/api/installed/restore', { name: t.name, kind: t.kind || '' }, );
   toast((r && r.msg) || '还原完成', !!(r && r.ok));
   if (r && r.ok) {
     if (r.items) renderTrash(r.items);
@@ -1586,9 +1901,10 @@ async function restoreTrash(t) {
 }
 
 async function discardTrash(t) {
-  if (!confirm('彻底删除「' + (t.title || t.name) + '」？\n回收站里这份会永久删掉；已经装好的不受影响。')) return;
+  if (!(await askConfirm('彻底删除「' + (t.title || t.name) + '」？\n回收站里这份会永久删掉；已经装好的不受影响。',
+      { title: '彻底删除', ok: '彻底删除', danger: true }))) return;
   toastBusy('正在删除…');
-  const r = await api('/api/installed/discard', { name: t.name }, );
+  const r = await api('/api/installed/discard', { name: t.name, kind: t.kind || '' }, );
   toast((r && r.msg) || '删除完成', !!(r && r.ok));
   if (r && r.ok) {
     if (r.items) renderTrash(r.items);
@@ -1599,11 +1915,15 @@ async function discardTrash(t) {
 async function trashAll(kind) {
   const label = kind === 'restore' ? '全部还原' : '全部清空';
   if (!trashItems.length) return toast('回收站是空的，没有可' + (kind === 'restore' ? '还原' : '清空') + '的内容', 'info');
+  /* 0.0.7.43：原来「清空」要连点两次确认（第二次还是「再确认一次：真的…」）。
+     连着两个一模一样的对话框只会训练用户无脑点确定，反而更危险；
+     合成一次，把数量、后果、不可恢复三件事一次说清。 */
   const warn = kind === 'restore'
-    ? '把回收站里 ' + trashItems.length + ' 项全部还原？\n会回到清单里，需要时自己再运行。'
-    : '清空回收站？里面 ' + trashItems.length + ' 项将永久删除，已装好的不受影响。';
-  if (!confirm(warn)) return;
-  if (kind !== 'restore' && !confirm('再确认一次：真的把这 ' + trashItems.length + ' 项删掉？')) return;
+    ? '把回收站里 ' + trashItems.length + ' 项全部还原？\n安装包回到清单，脚本回到原目录，需要时自己再运行。'
+    : '清空回收站？里面 ' + trashItems.length + ' 项将被永久删除，无法恢复。\n已装好的不受影响，只是从回收站消失。';
+  if (!(await askConfirm(warn, kind === 'restore'
+      ? { title: '全部还原', ok: '全部还原' }
+      : { title: '清空回收站', ok: '清空', danger: true }))) return;
   toastBusy('正在' + label + '…');
   const r = await api('/api/installed/' + kind + '_all', {}, );
   toast((r && r.msg) || (label + '完成'), !!(r && r.ok));
@@ -1615,7 +1935,8 @@ async function trashAll(kind) {
 function showTrashMenu(e, t) {
   ctxMenu.innerHTML = '';
   const back = document.createElement('button');
-  setIconText(back, 'restore', t.kind === 'patchmod' ? '还原并重新启用' : '还原到清单');
+  setIconText(back, 'restore', t.kind === 'script' ? '还原到脚本区'
+              : t.kind === 'patchmod' ? '还原并重新启用' : '还原到清单');
   back.onclick = () => { hideMenu(); restoreTrash(t); };
   ctxMenu.appendChild(back);
   const del = document.createElement('button');
@@ -1624,8 +1945,11 @@ function showTrashMenu(e, t) {
   del.onclick = () => { hideMenu(); discardTrash(t); };
   ctxMenu.appendChild(del);
   const vis = document.createElement('div');
+  const src = t.kind === 'script'
+    ? (/\.sh$/i.test(t.title || t.name) ? '手动删除的脚本' : '手动删除的安装包')
+    : (t.kind === 'patchmod' ? '模块整体' : '装完收走的安装包');
   vis.className = 'ctx-info';
-  vis.textContent = (t.kind === 'patchmod' ? '回收站 · 模块整体 · ' : '回收站 · 安装包 · ')
+  vis.textContent = '回收站 · ' + src + ' · '
                     + (t.title || t.name) + (t.version ? ' · v' + t.version : '');
   ctxMenu.appendChild(vis);
   ctxMenu.style.display = 'block';
@@ -1634,17 +1958,57 @@ function showTrashMenu(e, t) {
   ctxMenu.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - r.height - 8)) + 'px';
 }
 
+/* ---------- 脚本卡翻面：正面清单 / 背面回收站·提权确认卡 ----------
+   和风扇卡的「自定义」同一个交互：卡片原地翻面换内容，卡片高度不变。
+   背面只有一个面，回收站和提权确认卡同一时间只显示一个。 */
+function flipScripts(back, mode) {
+  const card = $('#card-scripts');
+  if (!card) return;
+  const front = card.querySelector('.flip-front');
+  const backface = $('#scripts-backface');
+  const body = $('#trash-body');
+  const rc = $('#run-confirm');
+  const isTrash = mode !== 'confirm';
+  if (back) {
+    if (body) body.hidden = !isTrash;
+    if (rc) {
+      rc.hidden = isTrash;
+      rc.setAttribute('aria-hidden', isTrash ? 'true' : 'false');
+    }
+    const t = $('#scripts-back-title');
+    if (t) t.textContent = isTrash ? '回收站' : '提权确认';
+    const meta = $('#scripts-back-meta');
+    if (meta) {
+      /* 提权确认面不再在标题行重复「输入 yes 后以 root 运行」——
+         那句话已经写在确认卡底部，重复一遍只会让标题行更挤。 */
+      meta.textContent = isTrash
+        ? (trashItems.length ? trashItems.length + ' 项' : '空')
+        : '';
+    }
+    card.classList.add('is-back');
+    if (backface) { backface.setAttribute('aria-hidden', 'false'); backface.inert = false; }
+    if (front) front.inert = true;
+    if (isTrash) loadTrash();
+  } else {
+    card.classList.remove('is-back');
+    if (backface) { backface.setAttribute('aria-hidden', 'true'); backface.inert = true; }
+    if (front) front.inert = false;
+    if (rc) { rc.hidden = true; rc.setAttribute('aria-hidden', 'true'); }
+  }
+  const hd = $('#trash-hd');
+  if (hd) hd.setAttribute('aria-pressed', back && isTrash ? 'true' : 'false');
+}
+
 function bindTrash() {
   const hd = $('#trash-hd');
   const body = $('#trash-body');
   if (!hd || !body) return;
-  hd.onclick = () => {
-    const open = body.hidden;
-    body.hidden = !open;
-    hd.setAttribute('aria-expanded', open ? 'true' : 'false');
-    hd.classList.toggle('open', open);
-    if (open) loadTrash();
-  };
+  /* 背面初始不可交互，避免翻回正面后还能点到看不见的按钮 */
+  const backface = $('#scripts-backface');
+  if (backface) backface.inert = true;
+  hd.onclick = () => flipScripts(true, 'trash');
+  const bk = $('#scripts-back-btn');
+  if (bk) bk.onclick = () => flipScripts(false);
   const ra = $('#trash-rest-all');
   if (ra) ra.onclick = () => trashAll('restore');
   const da = $('#trash-del-all');
@@ -1673,7 +2037,7 @@ function showScriptMenu(e, s) {
       ctxMenu.appendChild(ed);
     }
     const del = document.createElement('button');
-    setIconText(del, 'trash', '删除');
+    setIconText(del, 'trash', '移入回收站');
     del.className = 'danger';
     del.onclick = () => { hideMenu(); delScript(s); };
     ctxMenu.appendChild(del);
@@ -1701,10 +2065,11 @@ window.addEventListener('blur', hideMenu);
 /* ---------- 脚本编辑弹窗 ---------- */
 var editPrevFocus = null;
 var editOriginalContent = null;
-function closeEdit(force) {
+async function closeEdit(force) {
   var edit = $('#edit'), ta = $('#edit-ta');
   if (!force && edit && edit.classList.contains('open') && ta && !ta.readOnly && ta.value !== editOriginalContent) {
-    if (!confirm('脚本有未保存的改动。放弃改动并关闭吗？')) return false;
+    if (!(await askConfirm('脚本有未保存的改动。放弃改动并关闭吗？',
+        { title: '放弃改动', ok: '放弃改动', danger: true }))) return false;
   }
   if (edit) { edit.classList.remove('open'); edit.setAttribute('aria-hidden', 'true'); }
   // v1.4.91：关闭后把焦点还给打开弹窗的按钮，键盘用户不丢位置
@@ -1759,15 +2124,14 @@ async function editScript(s, readonly) {
   if (focusEl && focusEl.focus) focusEl.focus();
 }
 async function delScript(s) {
-  const isRun = /\.run$/i.test(s.name);
-  const warn = isRun
-    ? '删除「' + s.name + '」？\n这份文件会被永久删掉，不进回收站；已经装好的不受影响。要重装就重新拖一次。'
-    : '确认删除「' + s.name + '」？\n删了就找不回来。';
-  if (!confirm(warn)) return;
-  toastBusy('正在删除脚本…');
+  /* 删除只需进回收站，可还原、可彻底删除，不再弹确认打断操作。 */
+  toastBusy('正在移入回收站…');
   const r = await api('/api/script/delete', { name: s.name }, );
-  toast(r.msg || '删除完成', r.ok);
-  if (r.ok && r.scripts) renderScripts(r.scripts);
+  toast(r.msg || '已移入回收站', r.ok);
+  if (r && r.ok) {
+    if (r.scripts) renderScripts(r.scripts);
+    if (r.items) renderTrash(r.items); else loadTrash();
+  }
 }
 
 /* ---------- 补丁模块渲染（数据驱动，注册即出现） ---------- */
@@ -1814,7 +2178,7 @@ function renderPatches(list, warnings, heal) {
       '<pre class="pc-text">' + (stateOn ? '系统已装（install.state 存在）' : '系统未装（无 install.state）') + '</pre>' +
       '</details>' +
       '<div class="pc-ops">' +
-      '<button type="button" data-act="heal_del" title="删除安装包与这条记录，不动系统已装状态">删除记录</button>' +
+      '<button type="button" data-act="heal_del" title="安装包移入回收站，这条记录随之隐藏，不动系统已装状态">删除记录</button>' +
       '<span class="pc-svc">安装包：' + heal.name + '</span>' +
       '</div>';
     box.appendChild(hc);
@@ -1847,18 +2211,17 @@ function renderPatches(list, warnings, heal) {
   box.querySelectorAll('button[data-act]').forEach((b) => {
     if (b.disabled) return;
     b.onclick = async () => {
-      /* 0.0.7.0：删除自愈包记录 = 删安装包本体，记录随之消失；
-         不碰 install.state / DTB / fnEnv（各走各的体系）。复用脚本删除的真删口径。 */
+      /* 0.0.7.42：删除自愈包记录 = 把安装包移入回收站，记录随之隐藏；
+         不碰 install.state / DTB / fnEnv（各走各的体系）。与脚本窗口同一口径。 */
       if (b.dataset.act === 'heal_del') {
         const nm = (heal && heal.name) || 'S2自愈包-1.1.17-r10.run';
-        if (!confirm('删除「' + nm + '」安装包和这条记录？\n'
-                     + '只删安装包文件，已装到系统的自愈状态不动（要卸载请用脚本窗口运行该包的 --uninstall）。')) return;
         const _o = b.textContent;
-        b.disabled = true; b.classList.add('is-busy'); b.textContent = '删除中…';
-        toastBusy('正在删除安装包…');
+        b.disabled = true; b.classList.add('is-busy'); b.textContent = '移入中…';
+        toastBusy('正在移入回收站…');
         try {
           const r = await api('/api/script/delete', { name: nm }, );
-          toast(r.msg || (r.ok ? '已删除记录' : '删除失败'), r.ok);
+          toast(r.msg || (r.ok ? '已移入回收站' : '移入失败'), r.ok);
+          if (r && r.items) renderTrash(r.items); else loadTrash();
         } finally {
           b.textContent = _o; b.classList.remove('is-busy'); b.disabled = false;
         }
@@ -1866,9 +2229,10 @@ function renderPatches(list, warnings, heal) {
         return;
       }
       if (b.dataset.act === 'remove_module' &&
-          !confirm('确认移除「' + (b.dataset.title || b.dataset.id) + '」？\n'
+          !(await askConfirm('确认移除「' + (b.dataset.title || b.dataset.id) + '」？\n'
                    + '会先把系统恢复成装之前的样子，安装包移到待安装区（不删除），随时可以装回。\n'
-                   + '彻底删除请在脚本窗口右键「丢弃」。')) return;
+                   + '彻底删除请在脚本窗口右键「丢弃」。',
+                   { title: '移除模块', ok: '移除' }))) return;
       /* 0.0.6.9：模块操作要走 <script> 的 enable/disable 序列，后端耗时较长。
          点击瞬间先锁定按钮并给出「处理中…」，不等 await 才反馈。 */
       const _orig = b.textContent;
@@ -1948,10 +2312,21 @@ function updateModuleRows(patches) {
 /* ---------- ANSI 流式渲染（跨 chunk 保留颜色状态；先转义防注入） ----------
  * 与一次性 ansi2html 的区别：pty 输出会被拆成多次 chunk，一次 SGR 转义序列
  * 可能正好落在 chunk 边界上（如 "\x1b[3" + "1m"），必须用 _ansiPending 缓存。 */
-const ANSI_FG = {30:'#5c6370',31:'#e06c75',32:'#98c379',33:'#e5c07b',34:'#61afef',35:'#c678dd',36:'#56b6c2',37:'#d0d0d0',
+/* ANSI 色板按主题选：浅色主题用用户指定的日志色板（窗口 #EAF0F7 / 正文 #263C54 /
+   信息 #087EAD / 成功 #15966B / 错误 #D64B60）；深色主题仍用原色板。
+   主题切换在下次 ansiReset() / 运行脚本时生效。 */
+const ANSI_DARK_FG = {30:'#5c6370',31:'#e06c75',32:'#98c379',33:'#e5c07b',34:'#61afef',35:'#c678dd',36:'#56b6c2',37:'#d0d0d0',
             90:'#7f848e',91:'#ff5c5c',92:'#7ee787',93:'#ffab70',94:'#79c0ff',95:'#d2a8ff',96:'#56d4dd',97:'#ffffff'};
-const ANSI_BG = {40:'#3b4048',41:'#7f1d1d',42:'#1f4d2a',43:'#6d4d1a',44:'#1e3a5f',45:'#5a2e5a',46:'#1f4d4d',47:'#4d4d4d',
+const ANSI_DARK_BG = {40:'#3b4048',41:'#7f1d1d',42:'#1f4d2a',43:'#6d4d1a',44:'#1e3a5f',45:'#5a2e5a',46:'#1f4d4d',47:'#4d4d4d',
             100:'#3b4048',101:'#7f1d1d',102:'#1f4d2a',103:'#6d4d1a',104:'#1e3a5f',105:'#5a2e5a',106:'#1f4d4d',107:'#4d4d4d'};
+const ANSI_LIGHT_FG = {30:'#637A94',31:'#D64B60',32:'#15966B',33:'#a66800',34:'#087EAD',35:'#7c3aed',36:'#087EAD',37:'#263C54',
+            90:'#637A94',91:'#D64B60',92:'#15966B',93:'#a66800',94:'#087EAD',95:'#7c3aed',96:'#087EAD',97:'#263C54'};
+const ANSI_LIGHT_BG = {40:'#DCE5EF',41:'#FBE6EA',42:'#E6F5EF',43:'#FFF7E6',44:'#E6F1F7',45:'#F3EEFE',46:'#E6F1F7',47:'#FFFFFF',
+            100:'#DCE5EF',101:'#FBE6EA',102:'#E6F5EF',103:'#FFF7E6',104:'#E6F1F7',105:'#F3EEFE',106:'#E6F1F7',107:'#FFFFFF'};
+function ansiPalette() {
+  const dark = document.documentElement && document.documentElement.dataset.theme === 'dark';
+  return dark ? { fg: ANSI_DARK_FG, bg: ANSI_DARK_BG } : { fg: ANSI_LIGHT_FG, bg: ANSI_LIGHT_BG };
+}
 let _ansiFg = null, _ansiBg = null, _ansiBold = false, _ansiSpanOpen = false, _ansiPending = '';
 
 function ansiReset() {
@@ -1960,6 +2335,7 @@ function ansiReset() {
 
 /* 处理一段来自 pty 的文本，返回可追加到 logbox innerHTML 的 HTML 片段 */
 function ansiAppend(text) {
+  const pal = ansiPalette(), FG = pal.fg, BG = pal.bg;
   text = _ansiPending + String(text);
   _ansiPending = '';
   /* pty 输出的 \r\n 归一化为 \n，孤立 \r 去掉（CSS pre-wrap 会把 \r 渲染成奇怪符号） */
@@ -1987,8 +2363,8 @@ function ansiAppend(text) {
         if (codes.includes(1)) _ansiBold = true;
         if (codes.includes(22)) _ansiBold = false;
         for (const c of codes) {
-          if (ANSI_FG[c] !== undefined) _ansiFg = ANSI_FG[c];
-          if (ANSI_BG[c] !== undefined) _ansiBg = ANSI_BG[c];
+          if (FG[c] !== undefined) _ansiFg = FG[c];
+          if (BG[c] !== undefined) _ansiBg = BG[c];
           if (c === 39) _ansiFg = null;
           if (c === 49) _ansiBg = null;
         }
@@ -2042,18 +2418,28 @@ function termSetRunning(on) {
   if (on) ti.focus();
 }
 
-/* ---------- 未知脚本动手前确认 ----------
+/* ---------- 提权确认卡（run confirm）----------
+   点「运行」后嵌在脚本卡里展开的一条确认，不是遮罩弹窗。
    自家安装包（含卡片/模块/升级包）和只读脚本不问；只有外面拿来的脚本会改系统或
-   夹带二进制东西时，才把清单摆出来，让用户亲手敲 yes。服务端同样会拦，前端绕不过去。 */
-function openRunConfirm(name, risk) {
+   夹带二进制东西时，才把清单摆出来，让用户亲手敲 yes，确认后以 root 运行。
+   服务端同样会拦，前端绕不过去。 */
+function openRunConfirm(name, risk, opts) {
   const box = $('#run-confirm');
   if (!box) return false;              /* 没这个框就不把人卡死，交给服务端判 */
+  opts = opts || {};
   const lv = (risk && risk.level) || 1;
   const items = (risk && risk.items) || [];
-  $('#rc-title').textContent = '「' + name + '」会改动系统';
+  /* 0.0.7.41：标题只说一次「会改动系统」，脚本名单独一行（等宽字体），
+     不再出现「「x.sh」会改动系统 + 会改系统」这种同一行重复两遍的写法。
+     级别徽标只在「危险」档出现，正常档由警示条本身表达。 */
+  $('#rc-title').textContent = name;
   const tag = $('#rc-lv');
-  tag.textContent = lv >= 2 ? '危险' : '会改系统';
-  tag.className = 'rc-lv' + (lv >= 2 ? ' danger' : '');
+  const danger = lv >= 2;
+  tag.textContent = danger ? '危险' : '';
+  tag.hidden = !danger;
+  tag.className = 'rc-lv' + (danger ? ' danger' : '');
+  /* 0.0.7.42：确认弹窗即提权确认 —— 输入 yes 后脚本一律以 root 跑，
+     不再单独设勾选框（上一版的勾选步骤已被用户要求去掉）。 */
   const ul = $('#rc-list');
   ul.innerHTML = '';
   const src = items.length ? items : ['会写入或删改系统文件'];
@@ -2062,13 +2448,29 @@ function openRunConfirm(name, risk) {
     li.textContent = t;
     ul.appendChild(li);
   });
+  const cnt = $('#rc-n');
+  if (cnt) cnt.textContent = src.length + ' 项';
   var prevFocus = document.activeElement;
   const inp = $('#rc-input');
   inp.value = '';
-  box.hidden = false;
-  box.setAttribute('aria-hidden', 'false');
+  /* 0.0.7.44：确认卡不再在下方撑高卡片，而是和回收站一样翻到背面显示。 */
+  flipScripts(true, 'confirm');
   inp.focus();
+  /* 继续运行 / 取消都走同一套收尾 —— 翻回正面，焦点回到原按钮。 */
+  function closeConfirm() {
+    flipScripts(false);
+    inp.classList.remove('fb-nudge');
+    if (prevFocus && prevFocus.isConnected) prevFocus.focus();
+  }
   const go = $('#rc-go');
+  /* 没输入够就禁用主按钮：先给「为什么不能点」的视觉答案，
+     而不是点下去再弹 toast 说「要先输入 yes」。 */
+  function syncGo() {
+    const ok = inp.value.trim().toLowerCase() === 'yes';
+    if (go.disabled === ok) go.disabled = !ok;
+  }
+  inp.oninput = syncGo;
+  syncGo();
   go.onclick = () => {
     if (inp.value.trim().toLowerCase() !== 'yes') {
       toast('要先在框里输入 yes 才能继续', false);
@@ -2076,54 +2478,56 @@ function openRunConfirm(name, risk) {
       inp.focus();
       return;
     }
-    box.hidden = true;
-    box.setAttribute('aria-hidden', 'true');
-    runScript(name, true);
+    closeConfirm();
+    runScript(name, true, { root: true });
   };
   inp.onkeydown = (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); go.click(); }
+    if (e.key === 'Enter') { e.preventDefault(); if (!go.disabled) go.click(); }
   };
   $('#rc-cancel').onclick = () => {
-    box.hidden = true;
-    box.setAttribute('aria-hidden', 'true');
-    if (prevFocus && prevFocus.isConnected) prevFocus.focus();
+    closeConfirm();
     toast('已取消运行 ' + name, 'info');
   };
   return true;
 }
 
 let scriptStarting = '';   // 0.0.7.7：启动请求在途时也算"占用"，防止两个脚本同时被拉起
-async function runScript(name, confirmed) {
-  /* 0.0.7.7：已有脚本在跑/正在启动时不再静默顶掉，先提示 */
+async function runScript(name, confirmed, opts) {
+  /* 0.0.7.7：已有脚本在跑/正在启动时不再静默顶掉，先提示。
+     0.0.7.43：这条是「当前不能做」而不是「做失败了」，用橙色提醒；
+     红色留给真正的失败，否则用户会以为脚本出错了。 */
   if (curJob || scriptStarting) {
-    toast(scriptStarting && !curJob ? '「' + scriptStarting + '」正在启动，请稍等'
-                                    : '已有脚本在运行，先等它结束或点「■ 终止」', false);
+    toast(scriptStarting && !curJob
+      ? '「' + scriptStarting + '」正在启动，稍等'
+      : '已有脚本在运行，等它结束或点「■ 终止」', 'info');
     return;
   }
   scriptStarting = name;
-  try { await runScriptInner(name, confirmed); }
+  try { await runScriptInner(name, confirmed, opts); }
   finally { scriptStarting = ''; }
 }
-async function runScriptInner(name, confirmed) {
+async function runScriptInner(name, confirmed, opts) {
+  opts = opts || {};
   toastBusy('正在启动 ' + name + '…');
   /* 先看这个脚本会动什么：自家安装包、只读脚本直接跑；
      未知脚本有写操作/二进制，先亮清单要用户敲 yes（confirmed 才是敲过的）。 */
   if (!confirmed) {
     let risk = null;
     try { risk = await api('/api/script/analyze', { name }); } catch (e) { risk = null; }
-    if (risk && risk.ok && risk.need_yes && openRunConfirm(name, risk)) {
-      toast('请先确认改动清单', 'info');
-      return;
-    }
+    /* 0.0.7.43：不再额外 toast「请先确认改动清单」——
+       确认卡已经翻到眼前、输入框已聚焦、卡里写着「输入 yes 后继续」，
+       再来一条提示只是重复噪音。 */
+    if (risk && risk.ok && risk.need_yes && openRunConfirm(name, risk)) return;
   }
-  /* 脚本风险确认由改动清单处理；控制台网页访问口令是操作准入。 */
-  const r = await api('/api/script/start', { name, confirm: confirmed ? 'yes' : '' });
+  /* 脚本风险确认由改动清单处理；控制台网页访问口令是操作准入。
+     0.0.7.42：只有用户在确认弹窗里勾选了 root 且敲了 yes，才传 root=yes 给服务端；
+     服务端仍要求 confirm=yes 二者同时成立才会覆盖 sudo=1。 */
+  const r = await api('/api/script/start', {
+    name, confirm: confirmed ? 'yes' : '', root: opts.root ? 'yes' : ''
+  });
   if (!r.ok) {
-    if (r.code === 'need_confirm' && openRunConfirm(name, r.risk)) {
-      toast('请先确认改动清单', 'info');
-      return;
-    }
-    return toast(r.msg || '启动失败', false);
+    if (r.code === 'need_confirm' && openRunConfirm(name, r.risk, opts)) return;
+    return toast(r.msg || '启动失败，请重试', false);
   }
   curJob = r.job;
   ansiReset();
@@ -2233,7 +2637,7 @@ function bind() {
     } else {
       $('#b-enable').checked = !want;        /* 失败：开关退回原位，界面不撒谎 */
       syncSwitch($('#b-enable'));
-      toast((r && r.msg) || '保存失败', false);
+      toast((r && r.msg) || '保存失败，请重试', false);
     }
     unlockConfig();
     refreshFull();
@@ -2353,7 +2757,7 @@ function bind() {
       save_only: (!fromSwitch && !on) ? 1 : 0,
     }, !fromSwitch);
     /* 改时间是静默的：失败时仍要让用户知道，否则会以为已保存 */
-    if (!fromSwitch && r && !r.ok) toast(r.msg || '保存失败', false);
+    if (!fromSwitch && r && !r.ok) toast(r.msg || '保存失败，请重试', false);
     unlockConfig();
     refreshFull();
   }
@@ -2387,8 +2791,9 @@ function bind() {
       return;
     }
     const same = String(p) === curPort();
-    if (!confirm(same ? '重启控制台应用？\n页面会短暂断开，约 5 秒后自动恢复。'
-                      : '把访问端口改成 ' + p + ' 并重启应用？\n页面会自动跳到新地址。')) return;
+    if (!(await askConfirm(same ? '重启控制台应用？\n页面会短暂断开，约 5 秒后自动恢复。'
+                                : '把访问端口改成 ' + p + ' 并重启应用？\n页面会自动跳到新地址。',
+        { title: same ? '重启应用' : '修改访问端口', ok: same ? '重启' : '修改并重启' }))) return;
     toastBusy(same ? '正在重启应用…' : '正在切换访问端口…');
     const r = await api('/api/restart', { port: p }, );
     if (!r || !r.ok) {
@@ -2464,7 +2869,7 @@ function bind() {
     toastBusy('正在保存脚本…');
     const r = await api('/api/script/save', { name, content });
     
-    toast(r.ok ? '已保存 ' + name : (r.msg || '保存失败'), r.ok);
+    toast(r.ok ? '已保存 ' + name : (r.msg || '保存失败，请重试'), r.ok);
     if (r.ok) { closeEdit(true); if (r.scripts) renderScripts(r.scripts); refreshFull(); }
   };
   $('#edit').addEventListener('click', (e) => { if (e.target === $('#edit')) closeEdit(); });
@@ -2494,7 +2899,9 @@ function bind() {
   const tk = $('#term-kill');
   if (tk) tk.onclick = async () => {
     if (!curJob) return;
-    if (!confirm('强制结束当前脚本？')) return;
+    /* 0.0.7.43：补一句后果 —— 只说「强制结束？」用户不知道会丢什么 */
+    if (!(await askConfirm('强制结束当前脚本？\n脚本会立刻停止，正在输出的日志可能停在半路。',
+        { title: '强制结束脚本', ok: '强制结束', danger: true }))) return;
     toastBusy('正在终止脚本…');
     /* 0.0.7.7：按服务端真实结果提示。旧版不管成没成功都说"已终止"，
        而外来脚本的 kill 在服务端一直失败（NameError），脚本其实还在跑。 */
@@ -2539,7 +2946,7 @@ async function upload(file, force) {
   const fi = $('#file'); if (fi) fi.value = '';   /* 同一个文件再选一次也能触发 */
   // 拖入时服务端先比版本：不是更新的版本就先问一句，用户认了才带 force=1 重传
   if (!r.ok && r.code === 'ver_not_newer') {
-    if (!confirm(r.msg)) { toast('已取消上传', 'info'); return; }
+    if (!(await askConfirm(r.msg, { title: '版本不是更新', ok: '仍然上传' }))) { toast('已取消上传', 'info'); return; }
     return upload(file, true);
   }
   toast(r.msg || (r.ok ? '上传完成' : '上传失败'), r.ok);
@@ -2594,48 +3001,238 @@ function infoRows(d) {
      upTxt 变量保留仅为 0.0.4.6 历史断言兼容（fmtUptime 同源口径），不再进入展示列表。 */
   var net = d.net_link || {};
   var kern = String(d.kernel || d.release || '—');
-  var kernShort = kern === '—' ? kern : kern.split('.').slice(0, 3).join('.');
-  var hddT = (d.hdd_max_temp === 0 || d.hdd_max_temp) ? d.hdd_max_temp + ' ℃' : '—';
-  var hddP = d.hdd_pwr === 'active' ? '活动' : (d.hdd_pwr === 'standby' ? '休眠' : (d.hdd_pwr || '—'));
-  var sata = String(d.sata_state || '').trim().split(/\s+/).filter(Boolean);
-  var sataTxt = sata.length ? sata.map(function (v, i) {
-    return '槽' + (i + 1) + (v === 'none' || v === 'empty' ? '空' : (v === 'work' ? '工作' : v));
-  }).join(' · ') : '—';
+  /* 0.0.7.30：只留主版本号（"6.1.0-fnos" → "6.1.0"）。发行版后缀在 7 列宽的
+     格子里会把值挤到省略号，而 -fnos 这类后缀对判断内核版本没有增量信息。 */
+  var kernShort = kern === '—' ? kern : (kern.match(/^\d+\.\d+(?:\.\d+)?/) || [kern])[0];
+  /* 后端 hdd_pwr 可能是 active/idle/standby/sleeping/unknown；只认这批枚举，
+     其余一律显示「—」，不再把英文原值漏到界面上。 */
+  /* 0.0.7.28 后续调整：硬盘行本身承载电源状态 —— 休眠时显示「休眠」，
+     否则显示块数；不再单独占一个「电源」格子。 */
+  var hddSleep = d.hdd_pwr === 'standby' || d.hdd_pwr === 'sleeping';
   return [
-    /* 0.0.4.7：删除运行时长（顶栏已有），主机名置顶作强调块。
-       共 11 项：主机名单占一行 + 其余 10 项双列 5 行，布局整齐。 */
-    ['主机名', d.hostname || '—'],
+    /* 0.0.4.7：删除运行时长（顶栏已有），首项通栏作强调块。
+       0.0.7.28：删除「CPU 温度」「硬盘温度」——顶部四仪表盘已有同源读数，
+       同屏重复显示占掉两个格子；温度改在 CPU 行的指标行里就近展示。
+       0.0.7.30：按设计稿调整 —— 首项由「主机名」改为「主机型号」（硬件出厂
+       标识，不随用户改名而变），硬盘只留块数不再罗列槽位，
+       去掉「风扇」（风扇卡里已有完整读数），新增「端口」。
+       0.0.7.28 后续调整：「电源」行整体删除；休眠状态并入硬盘行显示。
+       0.0.7.31：新增「系统版本」（发行版版本号，如 fnOS 的 "0.9.2"），
+       与「内核」并排 —— 两者同属版本信息，放一起便于对照（内核升级与
+       系统升级是两件事，分开显示才能分辨问题出在哪一层）。
+       0.0.7.31：新增「启动时间」，放在最后并做通栏页脚 —— 它是时间点，
+       与上面 8 项「当前状态」性质不同；通栏也放得下完整日期，双列会截断。
+       0.0.7.31 二次调整：首块重做为「设备标识区」——「主机型号」改叫
+       「设备型号」，并新增「设备名称」（hostname）。型号是硬件出厂标识，
+       名称是用户/系统给设备起的名字，两者不再用一个字段互相兜底。
+       0.0.7.28 后续调整：设备名称与设备型号恢复为上下两行，各自独立一行；
+       两者样式一致、无边框填色、无多余符号。 */
+    ['设备名称', d.hostname || '—', '设备'],
+    ['设备型号', d.host_model || '—'],
+    /* 0.0.7.38：用户要求把 CPU 型号与内存容量补回卡片。这两项是「硬件规格」，
+       与「设备」（整机出厂标识）、「系统与内核」（软件版本）性质都不同，
+       单独成组才不会被当成又一条灰字。字段全部来自 /api/state 现有载荷，
+       不新增后端接口。 */
+    ['CPU 型号', cpuModelName(d.cpu && d.cpu.model), '硬件规格'],
+    ['内存大小', memSizeText(d)],
+    ['系统版本', d.sys_version || '—', '系统与内核'],
+    /* 0.0.7.28 后续：标签按用户要求写全 —— 「内核」→「内核版本」、「架构」→「系统架构」，
+       避免「架构」被误读成 CPU 架构（ARM64 / x86_64 都可能，含义模糊）。 */
+    ['内核版本', kernShort],
     /* 0.0.2.8 架构只用后端真机采集值；不再拿 navigator.platform 兜底
        （那是浏览器/客户端平台，真机上会误报成浏览器所在系统而非设备架构） */
-    ['架构', d.arch || '—'],
-    ['固件 / 内核', kernShort],
+    ['系统架构', d.arch || '—'],
     ['运行身份', d.root ? 'root' : (d.uid != null ? 'uid ' + d.uid : '普通权限')],
-    ['网络', net.up === true ? '已连接' : (net.up === false ? '未连接' : '—')],
-    ['处理器温度', (d.cpu_temp === 0 || d.cpu_temp) ? d.cpu_temp + ' ℃' : '—'],
-    ['硬盘温度', hddT],
-    ['硬盘电源', hddP],
-    ['已识别硬盘', diskCount(d.disks) + ' 块 · ' + sataTxt],
-    ['风扇', (d.fan_mode || d.fan_level || '—') + (d.fan_source ? ' · ' + d.fan_source : '')],
-    ['访问端口', d.port || '—'],
+    ['网络', net.up === true ? '已连接' : (net.up === false ? '未连接' : '—'), '运行状态'],
+    ['硬盘', hddSleep ? '休眠' : diskCount(d.disks) + ' 块'],
+    ['端口', d.port || '—'],
+    ['启动时间', d.boot_time || '—'],
   ];
 }
-/* 0.0.2.8 系统信息卡：首次全量构建，后续 2 秒轮询只更新 .v 文本，
-   避免 innerHTML 重建导致的文本选中中断与闪动。 */
+/* 卡片窄，频率用 1.8G / 800M 这种短写法；GHz 保留一位小数 */
+function hwFreq(mhz) {
+  if (mhz == null || !isFinite(mhz) || mhz <= 0) return '—';
+  return mhz >= 1000 ? (mhz / 1000).toFixed(1) + 'G' : Math.round(mhz) + 'M';
+}
+/* CPU 型号（0.0.7.38）：x86 的 "Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz"
+   在 15 列宽的卡片里会挤满整行。商标符和 "CPU @ xGHz" 是冗余噪音
+   （频率已由顶部「CPU 占用」仪表的副标题承担），这里清掉；
+   ARM 的 "RK3588" / "Mali-G610 MP4" 不含这些片段，原样保留。 */
+function cpuModelName(model) {
+  var n = String(model == null ? '' : model).trim();
+  n = n.replace(/\((?:R|TM|C)\)/gi, ' ')
+       .replace(/\s*CPU\s*@[^,]*$/i, ' ')
+       .replace(/\s+/g, ' ')
+       .trim();
+  return n || '—';
+}
+/* 内存大小（0.0.7.38）：只给总容量。占用率在顶部「内存占用」仪表盘已有，
+   卡内再写一遍会与仪表盘读数打架，所以这里只回答「多大」。 */
+function memSizeText(d) {
+  var t = parseFloat(d && d.mem_total);
+  return (isFinite(t) && t > 0) ? t.toFixed(1) + ' GB' : '—';
+}
+/* 首次构建走 innerHTML，后端字符串（尤其 hostname 用户可自行设置）必须转义，
+   否则形如 <b>...</b> 的设备名会被当成标签执行。轮询刷新走 textContent，安全。 */
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+    return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+  });
+}
+
+/* 0.0.7.28 后续：分组分层 + 交互增强。
+   首次全量构建，后续 2 秒轮询只改文本/class/title，避免重建 DOM 打断选中。
+
+   0.0.7.39：整卡改用 6 列基础栅格，跨度和「信息类型」绑定：
+     系统属性（版本/内核/架构/身份）→ span 3，一行两项
+     运行状态（网络/硬盘/端口）    → span 2，一行三项，收成一条状态带
+   身份块、规格行、页脚由 CSS 直接按类名通栏，这里只负责打类名。
+   不再用 nth-child 定位：增删行时跨度会跟着内容走，不会错位。 */
+function infoCellClass(i, rows) {
+  var cls = 'info-cell';
+  var label = rows[i][0];
+  if (i === 0) cls += ' cell-dev-name';
+  if (i === 1) cls += ' cell-dev-model';
+  if (i === rows.length - 1) cls += ' cell-foot';
+  if (label === '系统版本' || label === '内核版本'
+    || label === '系统架构' || label === '运行身份') cls += ' cell-sys';
+  if (label === '网络' || label === '硬盘' || label === '端口') cls += ' cell-status';
+  if (label === '硬盘') cls += ' cell-hdd';
+  /* 0.0.7.38：CPU 型号 / 内存大小是「硬件规格」，与系统版本同属参数类。
+     0.0.7.39 取消它们的独立底色块，只留类名做排版微调（等宽数字）。 */
+  if (label === 'CPU 型号') cls += ' cell-spec cell-spec-cpu';
+  if (label === '内存大小') cls += ' cell-spec cell-spec-mem';
+  return cls;
+}
+function infoValueClass(label, value) {
+  if (label === '网络' && value === '已连接') return ' st-ok';
+  if (label === '网络' && value === '未连接') return ' st-bad';
+  if (label === '硬盘' && value === '休眠') return ' st-idle';
+  if (label === '端口' && value !== '—') return ' st-link';
+  return '';
+}
+function infoFullClass(label, value) {
+  /* 0.0.7.47：设备名称 / 设备型号 / CPU 型号回归纯文字。
+     它们曾经是「可复制值」，带手型光标和悬停描边（用户看着像一个长条输入框），
+     还有「点击可复制」的说明与复制成功 toast。用户要的就是正常显示文字，
+     需要时自行选中复制即可，不再给交互暗示。 */
+  return 'v' + infoValueClass(label, value);
+}
+function infoWantsTitle(label) {
+  /* 这三项是短标识，完整显示时不需要悬停气泡；其余长文本保留 title 便于查看。 */
+  return label !== '设备名称' && label !== '设备型号' && label !== 'CPU 型号';
+}
+function bindInfoActions(box) {
+  if (box.dataset.bound) return;
+  box.dataset.bound = '1';
+  box.addEventListener('click', function (e) {
+    var p = e.target.closest ? e.target.closest('.v.st-link') : null;
+    if (p) {
+      var t = document.getElementById('card-port');
+      if (t) t.scrollIntoView({block: 'center', behavior: 'smooth'});
+    }
+  });
+}
+
+/* 硬盘行：两个小图标表示最多两块盘；有盘绿色、空位灰色。
+   休眠语义仍由 infoRows() 的「休眠」文本承载，这里只在图标后补一个小标记。
+
+   0.0.7.31：图标改成拟物风格——金属机身（上亮下暗的渐变 + 内描边）、
+   顶盖中央的主轴电机圆盘（径向高光 + 主轴圈 + 轴心）、下沿前脸的分缝与
+   指示灯（带柔光），以及一层极淡的落影。尺寸 17×12 → 22×15.5。
+
+   渐变 id 按状态固定（hdd-on / hdd-off），不用自增序号：renderInfo 是靠
+   innerHTML 字符串比较来判断要不要重绘的，id 每次变化会让比较永远为真，
+   每 2 秒轮询都白白重排一次。同状态的两个图标共用一个渐变定义，颜色完全
+   相同，重复 id 不会串色；「有盘/无盘」两个状态 id 不同，所以不会互相覆盖。 */
+var HDD_ICON_HTML = {};
+function hddIcon(on) {
+  var key = on ? 'on' : 'off';
+  if (HDD_ICON_HTML[key]) return HDD_ICON_HTML[key];
+  var uid = 'hdd-' + key;
+  var html = '<svg class="hdd-ico' + (on ? '' : ' off') + '" viewBox="0 0 22 15.5" aria-hidden="true">'
+    + '<defs>'
+    + '<linearGradient id="' + uid + '-b" x1="0" y1="0" x2=".2" y2="1">'
+    + '<stop offset="0" class="g0"></stop>'
+    + '<stop offset=".45" class="g1"></stop>'
+    + '<stop offset="1" class="g2"></stop>'
+    + '</linearGradient>'
+    + '<radialGradient id="' + uid + '-d" cx=".36" cy=".3" r=".85">'
+    + '<stop offset="0" class="d0"></stop>'
+    + '<stop offset=".6" class="d1"></stop>'
+    + '<stop offset="1" class="d2"></stop>'
+    + '</radialGradient>'
+    + '</defs>'
+    + '<rect class="shadow" x="1.2" y="1.8" width="19.6" height="13" rx="2.2"></rect>'
+    + '<rect class="shell" x=".7" y=".7" width="20.6" height="13.6" rx="2.3" fill="url(#' + uid + '-b)"></rect>'
+    + '<rect class="rim" x=".7" y=".7" width="20.6" height="13.6" rx="2.3"></rect>'
+    + '<circle class="dome" cx="9" cy="6.4" r="4.8" fill="url(#' + uid + '-d)"></circle>'
+    + '<circle class="hub" cx="9" cy="6.4" r="2.05"></circle>'
+    + '<circle class="pin" cx="9" cy="6.4" r=".8"></circle>'
+    + '<path class="shine" d="M1.7 1.5h5"></path>'
+    + '<path class="bezel" d="M1 11.3h20"></path>'
+    + '<circle class="glow" cx="17.9" cy="12.5" r="1.95"></circle>'
+    + '<circle class="led" cx="17.9" cy="12.5" r="1.05"></circle>'
+    + '</svg>';
+  HDD_ICON_HTML[key] = html;
+  return html;
+}
+function hddValueHtml(d) {
+  var n = Math.max(0, Math.min(2, diskCount(d.disks) || 0));
+  var sleeping = d.hdd_pwr === 'standby' || d.hdd_pwr === 'sleeping';
+  return hddIcon(n > 0) + hddIcon(n > 1)
+    + (sleeping ? '<span class="hdd-sleep">休眠</span>' : '');
+}
+
 function renderInfo(d) {
+  if (!d) return;
   var box = document.getElementById('info-grid');
-  if (!box || !d) return;
+  if (!box) return;
   var rows = infoRows(d);
+  bindInfoActions(box);
   var cells = box.querySelectorAll('.info-cell');
   if (cells.length === rows.length) {
     for (var i = 0; i < rows.length; i++) {
-      var v = cells[i].querySelector('.v');
+      var label = rows[i][0];
       var val = rows[i][1] || '—';
-      if (v && v.textContent !== String(val)) v.textContent = val;
+      cells[i].className = infoCellClass(i, rows);
+      var vals = cells[i].querySelectorAll('.v');
+      /* 四元组兼容：[k1,v1,k2,v2] 时遍历全部值；当前每行一项。 */
+      for (var j = 0; j < vals.length; j++) {
+        var v = vals[j];
+        var text = rows[i][1 + j * 2] || '—';
+        var cls = infoFullClass(label, text) + (label === '硬盘' ? ' hdd-value' : '');
+        if (v.className !== cls) v.className = cls;
+        if (infoWantsTitle(label)) {
+          if (v.title !== String(text)) v.setAttribute('title', String(text));
+        } else if (v.hasAttribute('title')) {
+          v.removeAttribute('title');
+        }
+        if (label === '硬盘') {
+          var hddHtml = hddValueHtml(d);
+          if (v.innerHTML !== hddHtml) v.innerHTML = hddHtml;
+        } else if (v.textContent !== String(text)) {
+          v.textContent = text;
+        }
+      }
     }
     return;
   }
-  box.innerHTML = rows.map(function (r) {
-    return '<div class="info-cell"><span class="k">' + r[0] + '</span><span class="v">' + (r[1] || '—') + '</span></div>';
+  box.innerHTML = rows.map(function (r, i) {
+    var label = r[0];
+    var value = r[1] || '—';
+    /* 0.0.7.39：分组标题统一用 .info-group，不再给「系统与内核」单独挂专用类 ——
+       那个类只是为了补偿规格卡的下边距，规格卡取消后四个分组标题的
+       上下间距应当完全一致。 */
+    var groupCls = r[2] ? 'info-group' : '';
+    var group = r[2] ? '<div class="' + groupCls + '"><span>' + escHtml(r[2]) + '</span><i></i></div>' : '';
+    var cls = infoFullClass(label, value) + (label === '硬盘' ? ' hdd-value' : '');
+    var inner = label === '硬盘' ? hddValueHtml(d) : escHtml(value);
+    return group + '<div class="' + infoCellClass(i, rows) + '" data-label="' + escHtml(label) + '">'
+      + '<span class="k">' + escHtml(label) + '</span>'
+      + '<span class="' + cls + '"'
+      + (infoWantsTitle(label) ? ' title="' + escHtml(value) + '"' : '') + '>' + inner + '</span>'
+      + '</div>';
   }).join('');
 }
 
@@ -2651,7 +3248,7 @@ async function refreshFull() {
       renderPatches(r.data.patches || [], r.data.patch_warnings || [], r.data.heal_record);
       updateModuleRows(r.data.patches || []);
       renderInfo(r.data);
-    } else toast(r.msg || '读取状态失败', false);
+    } else toast(r.msg || '读取状态失败，请重试', false);
   } catch (e) {
     if (window.console) console.warn('[refreshFull]', e);
     if (location.protocol === 'file:' && !window.__demoRendered) {
@@ -2720,7 +3317,11 @@ const S2Live = (function () {
 const DEMO_DATA = {
   cpu_temp: 56, hdd_max_temp: 43, fan_level: 45, fan_mode: 'auto', disks: 'sda=43',
   duty_source: 'curve', mem_pct: 47, mem_used: 7.6, mem_total: 16.2, uptime: 93600,
-  kernel: '6.1.0-fnos', arch: 'x86_64',
+  kernel: '6.1.0-fnos', arch: 'x86_64', sys_version: 'fnOS 0.9.2', boot_time: '2026-12-02 08:12',
+  /* 0.0.7.28 演示数据：本地 file:// 打开时用，取值与上面 arch 保持同一平台。
+     0.0.7.30 去掉 gpu（该块已按设计稿移除），补 host_model。 */
+  cpu: { model: 'Intel N100', cores: 4, cur_mhz: 1700, max_mhz: 3400, usage: 12, load: 0.42 },
+  host_model: 'Wocyber S2',
   root: true, port: 18899, hostname: 'fnOS-S2',
   services: {
     's2hw-daemon': 'active', 's2-power-schedule': 'inactive',
@@ -2945,7 +3546,7 @@ function fanSourceText(d, cpu, hdd) {
     }
     return '未达起转温度';
   }
-  var by = cpuD >= hddD ? '处理器' : '硬盘';
+  var by = cpuD >= hddD ? 'CPU' : '硬盘';
   var tv = cpuD >= hddD ? cpu : hdd;
   return by + ' ' + Math.round(tv) + '℃ 触发';
 }
@@ -3021,7 +3622,7 @@ function readCurveInputs() {
     if (a.d4 < a.d3 || a.d4 > 100) bad.push(label + ' 全速点转速必须 ≥ 第三点且 ≤ 100%');
   }
   chk('硬盘', next.hdd, 30, 55);
-  chk('处理器', next.cpu, 40, 80);
+  chk('CPU', next.cpu, 40, 80);
   return { curve: next, err: bad[0] || '' };
 }
 
@@ -3092,7 +3693,7 @@ function initFanControls() {
     else {
       /* 失败：档位和曲线都退回，界面不显示一个设备并没在跑的档位 */
       fanCurve = prevCurve; renderCurveInputs(); setFanProfile(prevProfile);
-      toast(r.msg || '切换失败', false);
+      toast(r.msg || '切换失败，请重试', false);
     }
   });
 
@@ -3191,7 +3792,7 @@ function initFanControls() {
     toastBusy('正在保存风扇曲线…');
     var res = await hw('set_fan', { tempProfile: fanProfile, hdd: fanCurve.hdd, cpu: fanCurve.cpu }, true);
     if (res.ok) { curveDirty = false; markCurveDirty(); toast('风扇曲线已保存并生效', true); flipFan(false); }
-    else toast(res.msg || '保存失败', false);
+    else toast(res.msg || '保存失败，请重试', false);
   });
 
   setFanProfile(fanProfile);
@@ -3330,8 +3931,8 @@ function currentAttentionItems() {
   var cpu = parseTemp(d.cpu_temp), hdd = parseTemp(d.hdd_max_temp);
   if (sensorUnavailable) items.push('设备连接：传感器数据不可用或已过期');
   else {
-    if (lastSensorOkAt && cpu === null) items.push('处理器温度数据不可用');
-    else if (cpu >= 70) items.push('处理器温度 ' + cpu + '℃（≥70℃）');
+    if (lastSensorOkAt && cpu === null) items.push('CPU 温度数据不可用');
+    else if (cpu >= 70) items.push('CPU 温度 ' + cpu + '℃（≥70℃）');
     if (lastSensorOkAt && hdd === null) items.push('硬盘温度数据不可用');
     else if (hdd >= 50) items.push('硬盘温度 ' + hdd + '℃（≥50℃）');
   }
@@ -3426,7 +4027,7 @@ var CMDS = [
   /* 0.0.7.7：不再在请求发出前就宣布"已关灯"；结果提示由 set_led_override 的真实返回给出 */
   { k:'关灯', ic:'eye', sub:'电源灯', run:function(){ cmdSetLed('off'); } },
   { k:'开灯/恢复系统灯', ic:'restore', sub:'电源灯', run:function(){ cmdSetLed('restore'); } },
-  { k:'风扇全速5秒', ic:'bolt', sub:'风扇', run:function(){ var b=$('#fan-fulltest'); if(b) b.click(); else toast('请到温控卡', false); } },
+  { k:'风扇全速5秒', ic:'bolt', sub:'风扇', run:function(){ var b=$('#fan-fulltest'); if(b) b.click(); else toast('风扇卡不在当前视图，先切到「硬件控制」再试', 'info'); } },
   { k:'查看执行日志', ic:'view', sub:'日志', run:function(){ setOvwMode('ops'); var t=$('#card-term'); if(t) t.scrollIntoView({block:'center',behavior:(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)?'auto':'smooth'}); } },
   { k:'切到脚本修复', ic:'file', sub:'脚本', run:function(){ setOvwMode('ops'); var t=$('#card-scripts'); if(t) t.scrollIntoView({block:'center',behavior:(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)?'auto':'smooth'}); } },
   { k:'试听提示音', ic:'sound', sub:'蜂鸣器', run:function(){ setOvwMode('ops'); var b=$('#b-test'); if(b) b.click(); } },
@@ -3538,11 +4139,12 @@ function renderHistory() {
   }).join('');
 }
 /* 清空执行历史：本地记录，确认后清 localStorage 并重绘，不动实时终端。 */
-function clearHistory() {
+async function clearHistory() {
   var h = [];
   try { h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch (e) {}
   if (!h.length) return toast('执行历史已经是空的', 'info');
-  if (!confirm('清空全部执行历史？共 ' + h.length + ' 条，删除后无法恢复。')) return;
+  if (!(await askConfirm('清空全部执行历史？共 ' + h.length + ' 条，删除后无法恢复。',
+      { title: '清空执行历史', ok: '清空', danger: true }))) return;
   try { localStorage.removeItem(HIST_KEY); } catch (e) {}
   renderHistory();
   toast('历史已清空', true);
@@ -3804,7 +4406,8 @@ scheduleSensorRefresh();
   }
 
   app.addEventListener('touchstart', onTouchStart, false);
-  app.addEventListener('touchmove', onTouchMove, false);
+  /* passive:true —— 本段不拦截默认滚动，让浏览器尽早开始滚，避免触摸延迟 */
+  app.addEventListener('touchmove', onTouchMove, { passive: true });
   app.addEventListener('touchend', onTouchEnd, false);
   app.addEventListener('touchcancel', finishSwipe, false);
 
@@ -3833,7 +4436,12 @@ scheduleSensorRefresh();
   var targets = ['card-term', 'card-patches'].map(function (id) { return document.getElementById(id); });
   if (!source || targets.some(function (e) { return !e; })) return;
   var apply = function () {
-    var mq = window.matchMedia && window.matchMedia('(max-width:620px)');
+    // 0.0.7.44：回收站与提权确认卡改成翻面显示，卡片高度不再随开合变化，
+    // 这里不需要再为「只加高脚本卡」让位，三卡始终按脚本卡高度等高。
+    // 0.0.7.40：三卡等高只对桌面 60 列布局（≥1101）有意义。
+    // 平板档（621–1100）是 auto-fit 两列，三卡会落到不同行；
+    // 继续锁高会让 #card-patches 固定 538px，与同排 #card-info 底边差 90px+。
+    var mq = window.matchMedia && window.matchMedia('(max-width:1100px)');
     if (mq && mq.matches) {
       targets.forEach(function (e) { e.style.height = ''; });
       return;
@@ -3878,4 +4486,44 @@ scheduleSensorRefresh();
       }, { passive: false });
     });
   });
+})();
+
+/* ================= 0.0.7.42 概览网格布局守卫 =================
+   现象：概览页卡片偶发塌成几十像素宽的竖条，并出现横向滚动条。
+   根因：外部来源（DevTools 的 Grid 编辑器、布局/调试类浏览器扩展、手动改 Styles）
+   把 grid-template-columns / column-gap 等写进了 .grid 的 element.style。
+   内联样式优先级高于样式表，样式表里写 !important 也挡不住「内联 + important」；
+   而 repeat(60,minmax(0,1fr)) 配 16px 列间距时，59×16=944px 会吃掉全部可用宽度，
+   每列被算成 0px，卡片随之塌陷。
+   这里在启动时清一次，并在 style 被改动时持续清理，让页面自愈 ——
+   列定义与间距只由样式表（含三档响应式断点）决定。
+   注意：卡片自身的 grid-column / grid-row 内联定位是正常业务标记（HTML 自带），不清。 */
+(function guardOverviewGrid() {
+  var grid = document.querySelector('.view[data-view="overview"]>.grid');
+  if (!grid) return;
+  var PROPS = [
+    'grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-template',
+    'grid-auto-columns', 'grid-auto-rows', 'grid-auto-flow',
+    'column-gap', 'row-gap', 'gap', 'grid-column-gap', 'grid-row-gap'
+  ];
+  function clean() {
+    var st = grid.style;
+    for (var i = 0; i < PROPS.length; i++) {
+      if (st.getPropertyValue(PROPS[i])) st.removeProperty(PROPS[i]);
+    }
+  }
+  clean();
+  if (window.MutationObserver) {
+    try {
+      new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          if (muts[i].attributeName === 'style') { clean(); return; }
+        }
+      }).observe(grid, { attributes: true, attributeFilter: ['style'] });
+    } catch (e) { /* 老 WebView 降级：至少启动时清过一次 */ }
+  }
+  // 断点切换、从后台恢复、打印前后等时机再兜一次
+  window.addEventListener('resize', clean);
+  document.addEventListener('visibilitychange', clean);
+  window.addEventListener('beforeprint', clean);
 })();

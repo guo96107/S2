@@ -46,13 +46,15 @@ body .pill.okp{color:#137A45}
 body .pill.warnp{color:#875600}
 [data-theme="dark"] body .pill.okp{color:var(--ok)}
 [data-theme="dark"] body .pill.warnp{color:var(--warn-t)}
-[data-theme="dark"] .state{color:#7FB0FF}
+/* 0.0.7.32：原来写死 #7FB0FF（另一种蓝），与强调色 #7c87e8 不是同一支；
+   改用强调色的高亮档，深色下由 --a-accent-hi 统一供给。 */
+[data-theme="dark"] .state{color:var(--a-accent-hi,var(--accent))}
 
 /* ---- 隐藏兼容层：旧 JS 仍写这些 id，页面里不显示 ---- */
 .compat,.anchor{position:absolute!important;width:0!important;height:0!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important}
 
 /* ---- 标题徽标 / 状态标签 ---- */
-.hd-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+/* 0.0.7.28 后续：卡头装饰蓝点 .hd-dot 已按用户要求整体移除，相关规则一并清掉。 */
 .hd-tag{font-size:11px;color:var(--ok);padding:3px 9px;border-radius:999px;white-space:nowrap;border:1px solid var(--ok);background:var(--ok-soft);font-weight:600}
 .hd-tag::before{content:"●";font-size:8px;margin-right:5px;vertical-align:1px}
 .hd-tag.alert{color:var(--crit);border-color:var(--crit);background:var(--crit-soft)}
@@ -165,7 +167,7 @@ label.sw-row input[type=checkbox]:checked::after{transform:translateX(17px)}
 .ti-prompt.pr-none{color:var(--faint)}.ti-prompt.pr-user{color:var(--ok)}.ti-prompt.pr-root{color:var(--crit);font-weight:700}
 #term-input{flex:1;min-width:0;background:transparent;border:0;outline:0;font:12px/1.7 var(--f-mono);color:var(--fg)}
 #term-input::placeholder{color:var(--faint)}#term-input:disabled{opacity:.4}
-.tkill{background:transparent!important;border:1px solid var(--line-2)!important;color:var(--muted)!important;padding:3px 9px;font-size:10px;cursor:pointer;border-radius:5px}
+.tkill{background:transparent!important;border:1px solid var(--line-2)!important;color:var(--muted)!important;padding:3px 9px;font-size:10px;cursor:pointer;border-radius:6px}
 .tkill:hover:not(:disabled){color:var(--crit)!important;border-color:var(--crit)!important}
 
 /* ---- 运行前确认条 ---- */
@@ -200,7 +202,7 @@ label.sw-row input[type=checkbox]:checked::after{transform:translateX(17px)}
 .patch-card{padding:13px 15px;border:1px solid var(--line);border-radius:8px;background:var(--card-2)}
 .patch-card.off{opacity:.8}
 .pc-hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pc-code{font:700 11px/1 var(--f-mono);letter-spacing:.5px;padding:4px 7px;border:1px solid var(--accent);color:var(--accent);border-radius:5px;background:var(--accent-soft)}
+.pc-code{font:700 11px/1 var(--f-mono);letter-spacing:.5px;padding:4px 7px;border:1px solid var(--accent);color:var(--accent);border-radius:6px;background:var(--accent-soft)}
 .pc-title{font-size:13.5px;font-weight:600;color:var(--fg)}
 .pc-state{margin-left:auto;font-size:11px;padding:4px 9px;border-radius:999px;white-space:nowrap;font-weight:600}
 .pc-state.on{color:var(--ok);border:1px solid var(--ok);background:var(--ok-soft)}
@@ -323,15 +325,49 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
 
 /* ===== v1.4.44 概览页 60 列网格（兼容 1/4=15 / 1/5=12 / 1/3=20 / 2/3=40 / 全宽=60） ===== */
 /* 60列若用 12px column-gap 会吃掉 59×12=708px，故列间距归零，改由卡片左右 margin 制造间距 */
-.view[data-view="overview"]>.grid{grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:16px}
+/* 0.0.7.42：列定义与间距带 !important。外部（DevTools 的 Grid 编辑器、布局类扩展、
+   手动改 Styles）往 .grid 写的内联 grid-template-columns / column-gap 优先级高于样式表，
+   一旦变成「60 列 + 16px 间距」，59×16=944px 会吃掉全部可用宽度，每列算成 0px，
+   卡片塌成几十像素的竖条并出现横向滚动条。手机档与平板档各自用同特异性 + !important 覆盖。 */
+.view[data-view="overview"]>.grid{grid-template-columns:repeat(60,minmax(0,1fr))!important;column-gap:0!important;row-gap:16px!important}
 .view[data-view="overview"]>.grid>.card,
 .view[data-view="overview"]>.grid>.gbar{margin:0 6px}   /* 相邻卡片间距=6+6=12px */
 /* 行2（服务状态/趋势/风扇）与行3（五张小卡）现状等高由 stretch 完成，保持内部沉底 */
 
 /* 响应式降级：窄屏 inline grid 定位会压垮60列，改为堆叠 */
-@media(max-width:1100px){
+@media(max-width:620px){
   .view[data-view="overview"]>.grid>.card,
   .view[data-view="overview"]>.grid>.gbar{grid-column:1 / -1!important;grid-row:auto!important;margin:0 0 12px!important}
+  /* 0.0.7.31：单列堆叠时按桌面视觉顺序排列，「系统信息」落到最下端。
+     DOM 中 #card-info 排在「脚本窗口/执行日志/自定义模块」之前（桌面端靠
+     grid-row:4 与列号定位，DOM 顺序不参与视觉），一旦改成自动流，
+     它就会夹在中间。这里用 order 把它排到最后一格，与桌面右下角一致。
+     三张脚本类卡在手机端已隐藏，info 本就是最后一张，无副作用。 */
+  .view[data-view="overview"]>.grid>#card-info{order:3}
+}
+
+/* ===== 0.0.7.32 平板档（621–1100） =====
+   原来这一段直接套用手机的「单列 + 12px 外边距」，卡片被拉到 765–969px 宽，
+   820 宽实测整页 5190px 高，是桌面版的 3.4 倍。改用 auto-fit：
+   740 → 2 列（354）、820 → 2 列（382）、1024 → 3 列（323），卡片宽度回到
+   和桌面 1/4 卡（374）同一个量级。趋势图 / 执行日志 / 服务状态 / 仪表行
+   需要横向空间，强制通栏。 */
+@media(min-width:621px) and (max-width:1100px){
+  .view[data-view="overview"]>.grid{
+    /* 0.0.7.42：!important 防止运行时注入的内联 grid-template-columns / column-gap
+       （如 DevTools 的 Grid 编辑器、布局类扩展、手动改 Styles）覆盖平板档。
+       内联普通样式 + 60 列 + 16px 列间距会让每列算成 0px，卡片塌成竖条并出现横向滚动。 */
+    grid-template-columns:repeat(auto-fit,minmax(300px,1fr))!important;
+    column-gap:16px!important;row-gap:16px!important;
+  }
+  .view[data-view="overview"]>.grid>.card,
+  .view[data-view="overview"]>.grid>.gbar{
+    grid-column:auto!important;grid-row:auto!important;margin:0!important;
+  }
+  .view[data-view="overview"]>.grid>#gbar,
+  .view[data-view="overview"]>.grid>#card-trend,
+  .view[data-view="overview"]>.grid>#card-term{grid-column:1 / -1!important}
+  .view[data-view="overview"]>.grid>#card-info{order:3}
 }
 
 /* ===== v1.4.46 风扇全速测试按钮 ===== */
@@ -533,7 +569,7 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
 #s-services span.off{background:color-mix(in srgb,var(--crit) 8%,var(--card))!important;
   border-color:color-mix(in srgb,var(--crit) 35%,var(--line))!important}
 .svc-enable{margin-left:auto;flex:none;border:1px solid var(--crit);color:var(--crit);background:transparent;
-  border-radius:5px;font:600 11px/1.4 var(--f-ui);padding:2px 8px;cursor:pointer}
+  border-radius:6px;font:600 11px/1.4 var(--f-ui);padding:2px 8px;cursor:pointer}
 .svc-enable:hover{background:var(--crit);color:#fff}
 .svc-enable:disabled{opacity:.55;cursor:wait}
 .ovw-help{margin-left:auto}
@@ -588,7 +624,7 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
 
 /* ===== v1.4.88 I3 执行历史 / I4 试听反馈 ===== */
 .term-tabs{display:flex;gap:4px;margin-left:8px}
-.term-tabs button{padding:2px 8px;font-size:11px;border:1px solid var(--line-2);border-radius:5px;
+.term-tabs button{padding:2px 8px;font-size:11px;border:1px solid var(--line-2);border-radius:6px;
   background:transparent;color:var(--muted);cursor:pointer}
 .term-tabs button[aria-pressed="true"]{background:var(--card-2);color:var(--fg);border-color:var(--accent)}
 .term-history{display:none;max-height:190px;overflow:auto;margin:0;padding:0;list-style:none;

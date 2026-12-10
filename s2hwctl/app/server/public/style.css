@@ -12,7 +12,9 @@
   --f-ui:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Segoe UI",system-ui,sans-serif;
   --f-num:"Segoe UI","Roboto","Helvetica Neue",Arial,var(--f-ui);
   --f-mono:"Cascadia Mono","JetBrains Mono","SF Mono",Consolas,"DejaVu Sans Mono",monospace;
-  --term-bg:#0b0e13;--term-fg:#c9d1d6;--term-dim:#7d868c;--term-cmd:#8fb3d9;--term-ok:#7fc9a4;--term-warn:#d3a45c;--term-err:#dd8f99;
+  /* 浅色主题：执行日志按用户给定色板；ANSI 色板同口径（见 app.js ANSI_LIGHT_*）。 */
+  --term-bg:#EAF0F7;--term-fg:#263C54;--term-dim:#637A94;--term-cmd:#087EAD;--term-ok:#15966B;--term-warn:#a66800;--term-err:#D64B60;
+  --term-line:#DCE5EF;
   --r:8px;--dur:.7s;--spin:2.4s;
   color-scheme:light;
 }
@@ -22,7 +24,8 @@
   --accent:#4b8cf5;--accent-2:#2bbf9e;--accent-soft:#4b8cf522;--on-accent:#0b1220;
   --teal:#57b5a6;--violet:#a78bfa;
   --ok:#45c07b;--ok-soft:#45c07b22;--warn:#f0a73a;--warn-t:#f0a73a;--warn-soft:#3a2c1040;--crit:#f06464;--crit-soft:#2b171b;--off:#3a434f;--info:#4b8cf5;
-  --term-bg:#0a0d12;
+  /* 深色主题保留原来的深色终端，不跟随浅色改色。 */
+  --term-bg:#0a0d12;--term-fg:#c9d1d6;--term-dim:#7d868c;--term-cmd:#8fb3d9;--term-ok:#7fc9a4;--term-warn:#d3a45c;--term-err:#dd8f99;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -118,8 +121,8 @@ button:focus:not(:focus-visible),.seg button:focus:not(:focus-visible),.nav-item
   .brand{border-right:0;padding-right:0}
   .topbar .views{display:none}
   .clock{font-size:11.5px}
-  .uptime{font-size:10.5px}
-  .uptime .up-lbl{font-size:10px}
+  .uptime{font-size:11px}
+  .uptime .up-lbl{font-size:11px}
   .icon-btn{width:36px;height:36px}
   /* 顶栏一行要在 360px 宽里放下：原来是 标识+状态文字+运行时长+两颗按钮 ≈ 420px，
      比屏幕宽，手机浏览器就把整页缩小来塞，字变小、弹窗也偏到一边。
@@ -347,7 +350,7 @@ button:focus:not(:focus-visible),.seg button:focus:not(:focus-visible),.nav-item
 .curve{width:100%;border-collapse:collapse;font-size:12.5px}
 .curve th{font-size:11px;font-weight:500;color:var(--faint);padding:4px 3px;text-align:center}
 .curve td{padding:3px;text-align:center}.curve td:first-child{text-align:left;color:var(--muted);white-space:nowrap}
-.curve input{width:100%;max-width:52px;font:13px var(--f-num);text-align:center;padding:5px 2px;border-radius:5px;
+.curve input{width:100%;max-width:52px;font:13px var(--f-num);text-align:center;padding:5px 2px;border-radius:6px;
   background:var(--card-2);border:1px solid var(--line-2);color:var(--fg)}
 .curve input:focus{outline:2px solid var(--accent);outline-offset:0}
 .curve input:disabled{opacity:.5;cursor:not-allowed}
@@ -398,7 +401,7 @@ input[type=range]:focus-visible::-moz-range-thumb{
 @media(hover:hover){.mini-time .t:hover{color:var(--accent)}}
 .mini-time .t:active{color:var(--accent)}
 .mini-time .k{font-size:11px;color:var(--muted);margin-top:2px}
-.mini-time input[type=time]{font:600 16px var(--f-num);border:1px solid var(--accent);border-radius:5px;background:var(--card);color:var(--fg);padding:3px 5px}
+.mini-time input[type=time]{font:600 16px var(--f-num);border:1px solid var(--accent);border-radius:6px;background:var(--card);color:var(--fg);padding:3px 5px}
 .switch{position:relative;display:inline-block;width:40px;height:23px;flex:none}
 .switch input{position:absolute;opacity:0}
 /* 开关本身只有 40×23，手机上不好点：用一层透明伪元素把可点区域四周各放大一圈，外观不变 */
@@ -466,7 +469,7 @@ h3.sec{font-size:12px;font-weight:600;color:var(--muted);margin:0;padding-top:4p
    左右抖。数字列给够最长值的宽度，剩下的空间只给「硬盘」「容量」两列。 */
 table.disk-tbl{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
 /* 中等宽度：数字列合计约 600px，剩给硬盘 / 容量的不够时让表格在 .tbl-wrap 里横滑，不撑宽整页 */
-@media(min-width:621px) and (max-width:900px){table.disk-tbl{width:860px}}
+@media(min-width:621px) and (max-width:900px){table.disk-tbl{width:100%;min-width:860px}}
 .tbl-wrap{max-width:100%}
 table.disk-tbl col.c-slot{width:84px}
 table.disk-tbl col.c-cap{width:26%}
@@ -829,7 +832,7 @@ html.rebooting,html.rebooting body{overflow:hidden}
 .script-review::backdrop{background:#10182785}
 .sr-head{padding:24px 26px 20px;border-bottom:1px solid var(--line)}.sr-eyebrow{display:block;font-size:11px;color:var(--muted);margin-bottom:8px}.sr-head h2{font-size:20px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}.sr-meta{font-size:12px;color:var(--muted);margin-top:8px}
 .sr-body{padding:22px 26px;overflow:auto;max-height:60dvh}.sr-impact{background:var(--card-2);border:1px solid var(--line);border-radius:7px;padding:14px 16px;margin-bottom:18px;font-size:12px;line-height:1.8}.sr-impact.has-risk{background:var(--warn-soft);border-color:var(--warn)}.sr-impact h3{font-size:13px;font-weight:600;margin-bottom:6px}.sr-impact ul{margin:0;padding-left:18px}.sr-impact li+li{margin-top:4px}
-.sr-details{border:1px solid var(--line);border-radius:7px;padding:13px 15px;margin-bottom:22px}.sr-details summary{color:var(--accent);font-size:12px;cursor:pointer;line-height:1.7}.sr-filename{color:var(--muted);font-size:12px;margin:16px 0 10px;overflow-wrap:anywhere}.sr-details pre{font:12px/1.7 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;padding:12px;background:var(--card-2);border:1px solid var(--line);border-radius:5px;margin:10px 0}.sr-diff{margin-top:14px}.sr-hash-label{display:block;font-size:10px;color:var(--muted);margin:16px 0 5px}.sr-hash{display:block;overflow-wrap:anywhere;font:11px/1.7 var(--f-mono);color:var(--muted)}
+.sr-details{border:1px solid var(--line);border-radius:7px;padding:13px 15px;margin-bottom:22px}.sr-details summary{color:var(--accent);font-size:12px;cursor:pointer;line-height:1.7}.sr-filename{color:var(--muted);font-size:12px;margin:16px 0 10px;overflow-wrap:anywhere}.sr-details pre{font:12px/1.7 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;padding:12px;background:var(--card-2);border:1px solid var(--line);border-radius:6px;margin:10px 0}.sr-diff{margin-top:14px}.sr-hash-label{display:block;font-size:10px;color:var(--muted);margin:16px 0 5px}.sr-hash{display:block;overflow-wrap:anywhere;font:11px/1.7 var(--f-mono);color:var(--muted)}
 .sr-options{display:grid;grid-template-columns:1fr 1fr;gap:20px}.sr-field{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:12px;color:var(--muted)}.sr-field input{width:100%;height:40px;background:var(--card);border:1px solid var(--line-2);border-radius:6px;padding:9px 11px;color:var(--fg);font:13px var(--f-ui)}.sr-field small{font-size:11px;line-height:1.6;color:var(--muted)}
 .sr-footer{display:flex;align-items:center;gap:10px;padding:16px 26px;border-top:1px solid var(--line);background:var(--card-2)}.sr-footnote{flex:1;color:var(--muted);font-size:11px}.sr-footer .btn{min-height:40px}
 @media(max-width:620px){.script-review{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.sr-head{padding:20px}.sr-head h2{font-size:18px}.sr-body{padding:18px 20px;max-height:60dvh}.sr-options{grid-template-columns:1fr;gap:16px}.sr-footer{padding:14px 20px;flex-wrap:wrap}.sr-footnote{flex-basis:100%;margin-bottom:3px}.sr-footer .btn{flex:1;min-height:42px}}

@@ -5,9 +5,10 @@
 Credentials are read from environment variables and are never written to the
 report:
 
-    S2_SSH_PASS=... S2_SUDO_PASS=... python s2-uitest/real_privilege_drop_test.py
+    S2_HOST=<device> S2_SSH_USER=<user> S2_SSH_PASS=... S2_SUDO_PASS=... \
+        python s2-uitest/real_privilege_drop_test.py
 
-Optional overrides: S2_HOST, S2_SSH_USER, S2_BASE_URL, S2_OUT.
+Optional overrides: S2_BASE_URL, S2_OUT.
 """
 import json
 import os
@@ -20,8 +21,8 @@ import urllib.request
 
 import paramiko
 
-HOST = os.environ.get("S2_HOST", "192.168.2.37")
-SSH_USER = os.environ.get("S2_SSH_USER", "admin")
+HOST = os.environ.get("S2_HOST", "")
+SSH_USER = os.environ.get("S2_SSH_USER", "")
 SSH_PASS = os.environ.get("S2_SSH_PASS", "")
 SUDO_PASS = os.environ.get("S2_SUDO_PASS", SSH_PASS)
 BASE_URL = os.environ.get("S2_BASE_URL", "http://%s:18899" % HOST)
@@ -142,6 +143,10 @@ def run_script(cookie, name, content):
 
 
 def main():
+    if not HOST:
+        raise SystemExit("请设置 S2_HOST 环境变量")
+    if not SSH_USER:
+        raise SystemExit("请设置 S2_SSH_USER 环境变量")
     if not SSH_PASS:
         raise SystemExit("请设置 S2_SSH_PASS 环境变量")
     secrets = [SSH_PASS, SUDO_PASS]

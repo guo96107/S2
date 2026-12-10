@@ -37,6 +37,15 @@
   --a-shadow-hi:0 2px 4px rgba(23,24,28,.06),0 14px 36px -14px rgba(23,24,28,.2);
   --a-r-card:8px;
   --a-r-ctl:6px;
+  /* 数据色层：趋势图的线 / 面积 / 图例 / tooltip 统一引用这一组，
+     与状态色（--ok/--warn/--crit）分开，避免把「哪条数据」写成「好不好」。
+     0.0.7.32 曾让四块仪表也用这组颜色，但用户反馈后已改回原来的绿色（--ok），
+     仪表按「正常范围」读，趋势图按「数据序列」读。
+     注意这里存的是未解析的 var()，深色主题下会自动跟随 --accent/--teal/--violet。 */
+  --d-cpu:var(--accent);
+  --d-hdd:var(--teal);
+  --d-fan:var(--violet);
+  --d-mem:var(--accent);
 }
 [data-theme="dark"]{
   --accent:#7c87e8;--accent-2:#4cb782;--accent-soft:#5e6ad226;--on-accent:#fff;
@@ -86,8 +95,8 @@ body{letter-spacing:-.006em}
 .seg button[aria-pressed="true"]{font-weight:600}
 
 /* 按钮：Linear 精确感 */
-.btn{font-size:12.5px;border-radius:6px;padding:7px 14px;font-weight:550}
-.btn.sm{border-radius:5px}
+.btn{font-size:12.5px;border-radius:6px;padding:7px 14px;font-weight:500}
+.btn.sm{border-radius:6px}
 .btn.primary{background:var(--a-accent)}
 .btn.primary:hover:not(:disabled){background:var(--a-accent-hi)}
 
@@ -171,7 +180,8 @@ body{letter-spacing:-.006em}
 
 /* ---- 3. 状态点统一为签名细节：在岗绿 / 关注橙 / 停用灰 ---- */
 .bulb{box-shadow:0 0 0 3px color-mix(in srgb,currentColor 10%,transparent)}
-.hd-dot{opacity:.7}
+/* 0.0.7.28 后续：卡头右上角的装饰性蓝点（.hd-dot）按用户要求整体移除。
+   卡片的状态提示由 .card-alert（异常感叹号）承担，删掉圆点不影响信息完整性。 */
 
 /* ---- 4. 趋势图降噪：更淡的网格、更克制的警戒带，图仍是唯一 rich 元素 ---- */
 .chart .gridline{stroke:var(--a-line);opacity:.55;stroke-dasharray:2 5}
@@ -331,6 +341,41 @@ body{letter-spacing:-.006em}
 }
 
 /* ============================================================
+   0.0.7.44 应用内确认对话框（取代原生 confirm）
+   ------------------------------------------------------------
+   原生 confirm 在嵌入式浏览器里顶着「127.0.0.1:18899 显示」的标题，
+   字体/圆角/配色与应用无关。这里沿用同一套 modal 语言：
+   警示图标 + 标题 + 正文（保留换行）+ 右对齐动作条。
+   危险操作用实心红确认键，普通操作走主色。
+   ============================================================ */
+/* 确认框可能从脚本查看器里弹出来（未保存就关闭），必须压在 #edit 之上 */
+#ask{z-index:130}
+#ask .ask-box{width:min(460px,92vw);gap:0;padding:0;border-radius:var(--a-r-card)}
+#ask .ask-hd{
+  display:flex;align-items:center;gap:9px;padding:16px 18px 0}
+#ask .ask-ic{display:inline-flex;flex:none;color:var(--a-accent)}
+#ask .ask-ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#ask .ask-ic.danger{color:var(--a-red)}
+#ask .ask-hd b{
+  font-size:14px;font-weight:600;letter-spacing:-.01em;color:var(--a-text);
+  min-width:0;overflow-wrap:anywhere}
+#ask .ask-body{
+  margin:0;padding:10px 18px 20px;font-size:12.5px;line-height:1.75;
+  color:var(--a-text-2);white-space:pre-line;overflow-wrap:anywhere}
+#ask .ask-acts{
+  display:flex;justify-content:flex-end;gap:8px;
+  padding:12px 18px;border-top:1px solid var(--a-line);background:var(--a-surface-2);
+  border-radius:0 0 var(--a-r-card) var(--a-r-card)}
+#ask .ask-acts .btn{min-width:76px;justify-content:center}
+#ask .ask-acts .btn.danger-solid{
+  background:var(--crit);border-color:transparent;color:#fff;font-weight:600}
+@media(hover:hover){#ask .ask-acts .btn.danger-solid:hover:not(:disabled){filter:brightness(1.07)}}
+@media(max-width:620px){
+  #ask .ask-box{width:94vw}
+  #ask .ask-acts .btn{flex:1 1 0;min-width:0}
+}
+
+/* ============================================================
    v2.9 脚本列表稳定操作列（2026-11-23）
    依据规范 P4「用对齐、栅格、稳定布局表达精密」：每行改成
    名称列(1fr) + 固定操作列(120px) 两列 Grid，「查看/运行/删除」
@@ -483,16 +528,8 @@ body{letter-spacing:-.006em}
   padding:0 5px;
   white-space:nowrap;
 }
-/* 副信息：大小 · 修改时间 */
-.script-list .si-meta{
-  margin:4px 0 0 22px;
-  font:400 10.5px/1.5 var(--a-font-num);
-  color:var(--a-text-3);
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-}
-.script-list .si-meta[hidden]{display:none}
+/* 0.0.7.31：删除副信息行（大小 · 修改时间），脚本列表改为单行。
+   .si-meta 规则随之移除，避免留下无主选择器。 */
 /* 操作区推到右侧，三个独立小按钮 查看/删除/运行 */
 .script-list .si-top .script-acts{
   margin-left:auto;
@@ -515,7 +552,7 @@ body{letter-spacing:-.006em}
   font-weight:500;
   border:1px solid var(--a-line-2)!important;
   border-left:1px solid var(--a-line-2)!important;
-  border-radius:5px!important;
+  border-radius:6px!important;
   background:var(--a-surface)!important;
   color:var(--a-text);
 }
@@ -546,7 +583,6 @@ body{letter-spacing:-.006em}
 @media(max-width:620px){
   .script-list .si-top{flex-wrap:wrap;row-gap:8px}
   .script-list .si-top .script-acts{margin-left:0;width:100%;justify-content:flex-end}
-  .script-list .si-meta{margin-left:0}
 }
 
 /* ============================================================
@@ -573,7 +609,7 @@ body{letter-spacing:-.006em}
   font-size:11px;
   font-weight:500;
   border:1px solid var(--a-line-2);
-  border-radius:5px;
+  border-radius:6px;
   background:var(--a-surface);
   color:var(--a-text-2);
   cursor:pointer;
@@ -781,13 +817,13 @@ body{letter-spacing:-.006em}
 
 /* ============================================================
    0.0.1.0 手机端隐藏系统信息卡 #card-info（2026-11-24）
-   用户截图：手机端「系统信息」卡（带「监控」徽标），要求手机端不显示；
-   桌面端不要有任何修改。仅在 max-width:620px 媒体查询内加隐藏规则，
-   桌面端（>620px）完全不命中、零改动。DOM 元素与断言锚点保留。
+   —— 0.0.7.31 已撤销，改为「概览页排到最后显示」。
+   用户最初要求手机端不显示此卡；后来要求「在手机端概览最后显示系统
+   信息卡片」——即恢复显示，但顺序放到所有概览卡之后，避免它插在灯光
+   小卡中间打断「一眼看状态」的节奏。
+   实现用 order:1（概览页所有卡片默认 order:0，故它必然排最后），
+   不改 DOM、不动 grid-row，桌面端（>620px）完全不命中。
    ============================================================ */
-@media(max-width:620px){
-  #card-info{display:none!important}
-}
 
 /* ============================================================
    0.0.1.1 手机端仪表卡隐藏加固 + 强制刷新 CSS（2026-11-24）
@@ -822,7 +858,10 @@ body{letter-spacing:-.006em}
     display:flex!important;
     position:fixed!important;
     left:0;right:0;bottom:0;z-index:60!important;
+    /* 54px 是按钮区；安全区用 padding 补在下方，content-box 让总高 = 54 + 安全区 */
     height:54px;
+    padding-bottom:env(safe-area-inset-bottom,0px);
+    box-sizing:content-box;
     background:var(--a-surface)!important;
     border-top:1px solid var(--a-line-2);
     box-shadow:0 -2px 12px rgba(0,0,0,.06);
@@ -847,14 +886,19 @@ body{letter-spacing:-.006em}
     color:var(--a-accent)!important;
     font-weight:600;
   }
-  /* 给底部导航栏留出空间 */
-  .content{padding-bottom:64px!important}
+  /* 给底部导航栏留出空间（含 iOS Home Indicator 安全区） */
+  .content{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))!important}
   /* 概览页：隐藏脚本三卡 */
   .app:has(#mp-overview:checked) #card-scripts,
   .app:has(#mp-overview:checked) #card-term,
   .app:has(#mp-overview:checked) #card-patches{display:none!important}
   /* 脚本页：隐藏概览卡，只显示脚本三卡 */
   .app:has(#mp-script:checked) .grid>*:not(#card-scripts):not(#card-term):not(#card-patches){display:none!important}
+  /* 0.0.7.31 概览页：系统信息卡恢复显示，并排到最后。
+     ≤1100px 时所有卡片都是 grid-row:auto、按 DOM 顺序堆叠，此时 order
+     才是唯一生效的排序手段（grid-row 已被 !important 覆盖成 auto）。
+     脚本页不在此列 —— 上面的 :not() 规则已把它排除掉。 */
+  .app:has(#mp-overview:checked) #card-info{order:1!important}
 }
 
 /* ============================================================
@@ -921,7 +965,7 @@ body{letter-spacing:-.006em}
     height:auto!important;padding:0!important;background:none!important;
     font-size:11px!important;font-variant-numeric:tabular-nums;white-space:nowrap
   }
-  .top-meta .uptime .up-lbl{font-size:10px!important}
+  .top-meta .uptime .up-lbl{font-size:11px!important}
 }
 
 /* ============================================================
@@ -1227,6 +1271,8 @@ button:not(:disabled):not(.is-disabled):focus-visible{
   .app.m-page-overview #card-term,
   .app.m-page-overview #card-patches{display:none!important}
   .app.m-page-script .grid>*:not(#card-scripts):not(#card-term):not(#card-patches){display:none!important}
+  /* 0.0.7.31 与 :has() 规则等价的兜底：概览页系统信息卡排最后 */
+  .app.m-page-overview #card-info{order:1!important}
 }
 
 /* ============================================================
@@ -1237,74 +1283,375 @@ button:not(:disabled):not(.is-disabled):focus-visible{
 #b-ms-v.pending-init{visibility:hidden}
 
 /* ============================================================
-   0.0.4.6 系统信息卡优化（2026-11-26）
-   ① 运行时长复用 fmtUptime 按「天/小时/分」显示，并置顶突出。
-   ② 字段由 8 项扩到 12 项（设备/运行状态/访问），桌面双列 6 行。
-   ③ 首项做强调块，其余保持 .info-cell 统一样式，不动 DOM 锚点。
+   系统信息卡「右侧方案」落地（2026-12-02）
+   ① 分组标题也是 .info-grid 子元素，旧的 :nth-child() 会把标题算进去，
+     导致设备行样式错位；这里统一改为 .cell-* class 锚点。
+   ② 设备名称 / 设备型号仍上下两行，标签 76px + 12px gap，值与普通行同一口径。
+   ③ 网络只用文字状态色，不加任何圆点；启动时间保持完整日期文本。
+   ④ 内容区左右各内缩约 2 个字符；内存第二行只留「空闲 XXGB」；
+      指标小字换用界面正文字体，卡头不再显示刷新时间。
    ============================================================ */
-#card-info .info-grid .info-cell:first-child{
-  background:var(--a-surface-2,var(--card-2));
-  border:1px solid var(--a-line-2,var(--line));
-  border-radius:8px;
-  padding:10px 12px;
-  margin-bottom:6px;
-}
-#card-info .info-grid .info-cell:first-child .k{flex:0 0 auto;color:var(--a-text-3,var(--muted));font-size:11px}
-#card-info .info-grid .info-cell:first-child .v{color:var(--a-text,var(--fg));font-size:15px;font-weight:600}
-
-/* ============================================================
-   0.0.4.7 界面精修（2026-11-26）
-   ① 风扇温控卡删除「温控来源/取温通道/硬盘状态」采集行（截图蓝框）——
-      DOM 保留供 0.0.3.3 历史断言，视觉常隐。
-   ② 系统信息卡删除运行时长（顶栏已实时显示），主机名置顶通栏强调，
-      其余 10 项双列规整；未改 DOM 锚点，未动手机端（本卡手机端常隐）。
-   ============================================================ */
-/* ① 风扇卡采集行常隐 */
+/* 风扇卡采集行常隐（0.0.4.7 起视觉隐藏，DOM 保留供历史断言） */
 #ov-fan .fan-collect,
 #ov-fan-collect{display:none!important}
 
-/* ② 系统信息卡：主机名通栏强调块 */
-#card-info .info-grid .info-cell:first-child{
+/* 内容区整体横向内缩：按截图要求左右各收约 2 个字符（24px @12.5px 正文）。
+   窄视口下信息网格本来就是单列，内缩量随之收敛，避免把值挤到省略号。 */
+#card-info .info-grid{padding-inline:24px}
+@media(max-width:1500px){
+  #card-info .info-grid{padding-inline:8px}
+}
+@media(max-width:760px){
+  #card-info .info-grid{padding-inline:12px}
+}
+/* 分组标题：通栏居中，左右各一条细线把标题夹在中间（用户明确要求居中，不靠左）。
+   两侧细线等长（都是 flex:1），所以标题永远落在通栏正中，与卡片宽度无关。
+
+   0.0.7.39：标题「降权」而不是「改位置」—— 居中是你定的，不动；
+   但原来 11px/600/--text-2 已经和正文值（12.5px/600/--text）几乎同重，
+   四个标题读起来像四条并列的小标题，把 12 行的卡切成四张表。
+   现在压到 10.5px/500/--text-3、字距放宽到 .1em：仍居中、仍分段，
+   但退成「刻度」而不是「标题」，视线先落在值上、需要时再看分组。 */
+#card-info .info-grid .info-group{
   grid-column:1 / -1;
-  display:flex;
-  align-items:center;
-  gap:10px;
-  background:var(--a-surface-2,var(--card-2));
-  border:1px solid var(--a-line-2,var(--line));
-  border-radius:10px;
-  padding:11px 13px;
-  margin:0 0 10px;
-}
-#card-info .info-grid .info-cell:first-child .k{
-  flex:0 0 auto;
+  display:flex;align-items:center;justify-content:center;gap:9px;
+  margin:12px 0 3px;
   color:var(--a-text-3,var(--muted));
-  font-size:12px;
-  letter-spacing:.02em;
+  font-size:10.5px;font-weight:500;letter-spacing:.1em;
+  white-space:nowrap;
 }
-#card-info .info-grid .info-cell:first-child .v{
-  flex:1 1 auto;
-  color:var(--a-text,var(--fg));
-  font-size:16px;
-  font-weight:650;
-  letter-spacing:.01em;
-}
-/* 主机名前加一个图形化设备标记，纯装饰不影响文本锚点 */
-#card-info .info-grid .info-cell:first-child .k::before{
+#card-info .info-grid .info-group:first-child{margin-top:2px}
+#card-info .info-grid .info-group span{flex:0 0 auto}
+/* 左右各一条细线，两段都是 flex:1 → 等长，标题自然居中 */
+#card-info .info-grid .info-group::before,
+#card-info .info-grid .info-group i{
   content:"";
-  display:inline-block;
-  width:7px;height:7px;
-  margin-right:7px;
-  border-radius:50%;
-  background:var(--a-accent,var(--accent));
-  vertical-align:1px;
+  flex:1 1 auto;height:1px;
+  background:var(--a-line,var(--line));
 }
-/* 其余单元格：去掉末行悬空的虚线，双列更规整 */
+
+/* 普通信息格：沿用双列网格，min-width:0 防止超长值撑破卡片 */
 #card-info .info-grid .info-cell{
-  border-bottom:1px dashed var(--line);
+  display:flex;
   align-items:baseline;
+  gap:12px;
+  min-width:0;
+  border-bottom:1px dashed var(--a-line,var(--line));
 }
-#card-info .info-grid .info-cell .k{flex:0 0 96px;color:var(--muted);font-size:12px}
-#card-info .info-grid .info-cell .v{font-size:12.5px}
+#card-info .info-grid .info-cell .k{
+  flex:0 0 76px;
+  /* 0.0.7.38：标签再退一档（12px/--muted → 11.5px/--text-3），
+     值同步抬到 12.5px/600 —— 同一行里「哪个是标签、哪个是读数」
+     靠字号/字重/字色三重区分，不再只差一档灰度。 */
+  color:var(--a-text-3,var(--muted));
+  font-size:11.5px;
+  font-weight:400;
+}
+#card-info .info-grid .info-cell .v{
+  flex:1 1 auto;
+  min-width:0;
+  color:var(--fg);
+  font-size:12.5px;
+  font-weight:600;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+/* ============================================================
+   0.0.7.39 栅格：2 列 → 6 列基础栅格（2026-12-06）
+   ------------------------------------------------------------
+   原来固定 2 列，「运行状态」三项（网络 / 硬盘 / 端口）必然排成
+   2 + 1：端口独占一行、右侧空着，卡底出现一块 L 形空洞。
+   改成 6 列基础栅格后，不同分组用不同跨度，一套栅格解决所有分组：
+     身份 / 规格 / 页脚   span 6（通栏）
+     系统属性             span 3（一行两项）
+     运行状态             span 2（一行三项，收成一条状态带）
+   跨度和内容类型绑定，不依赖 nth-child —— 以后增删行不会错位。
+   ≤1500px（卡宽约 300px）时整卡退回单列，所有子项强制通栏。
+   ============================================================ */
+#card-info .info-grid{grid-template-columns:repeat(6,minmax(0,1fr));column-gap:12px}
+#card-info .info-grid .info-cell{gap:8px;padding:7px 2px}
+#card-info .info-grid .info-cell .k{flex:0 0 60px}
+@media(max-width:1500px){
+  #card-info .info-grid{grid-template-columns:1fr}
+  #card-info .info-grid .info-cell .k{flex:0 0 84px}
+}
+
+/* ============================================================
+   0.0.7.39 系统信息卡重排（2026-12-06，第二次重做）
+   ------------------------------------------------------------
+   0.0.7.38 把 CPU 型号 / 内存大小补回后，卡里同时存在三种容器语言：
+   淡底圆角块（身份）、又一块淡底圆角块（规格）、描边方框（页脚），
+   外加虚线行。12 行信息被切成 4 段、套了 3 种边框，读起来像四张表
+   叠在一起，而且「设备名称」和「CPU 型号」的字号只差 0.5px，
+   主值并没有真正浮出来。
+
+   这次收敛成「一个焦点 + 一层表格 + 一条状态带」：
+
+     ① 身份块 设备名称（15px，标签在上）+ 设备型号（12.5px 次级）
+              —— 全卡唯一带底色的块，也是唯一的主语
+     ② 属性表 CPU / 内存 / 系统 / 内核 / 架构 / 身份
+              —— 全部虚线行，无底色、无边框
+     ③ 状态带 网络 / 硬盘 / 端口 —— 一行三项，小标签在上、读数在下
+     ④ 页脚   启动时间 —— 一条实线收尾，不再是描边方框
+
+   字号四档：15（设备名）> 12.5（读数）> 11.5（行标签）> 10.5（分组刻度）。
+   四档各司其职，不再靠「都是 600 粗体」硬撑层级。
+   ============================================================ */
+/* ① 身份块：设备名称 + 设备型号，两行「标签左、值右」。
+   0.0.7.40（2026-12-07）：取消淡灰底（用户要求「去掉红框里的灰色」）。
+   那张底原本想给「身份」一个焦点，但它是全卡唯一的色块 —— 读起来像
+   「设备名称」这一行被选中 / 高亮，而不是层级更高；而且带底色时为了
+   留白必须左右各缩进 12px，标签列比下面 10 行右移了 10px，全卡出现
+   两条标签竖线。去掉底色后左右内缩回到 2px，与属性表共用同一条标签线。
+   层级改由字号承担：设备名称 15px、型号 12.5px/500、其余读数 12.5px/600。
+   每行仍保留虚线底边，与属性表同一套「行」的语言。 */
+#card-info .info-grid .cell-dev-name,
+#card-info .info-grid .cell-dev-model{
+  grid-column:1 / -1;
+  min-height:0;
+  padding:0 2px;
+  background:none;
+  border:0;
+  border-bottom:1px dashed var(--a-line,var(--line));
+  border-radius:0;
+}
+#card-info .info-grid .cell-dev-name{
+  margin:2px 0 0;
+  padding-top:9px;
+  padding-bottom:9px;
+}
+/* 标签列宽沿用 .info-cell 的 60px（不写 flex:none）：
+   0.0.7.40 之前这里按内容宽度自适应，「设备名称」四个字只有 46px，
+   它的值比下面所有行左移 14px —— 去掉底色后这条错位就很显眼了。 */
+#card-info .info-grid .cell-dev-name .k{
+  font-size:11.5px;
+  letter-spacing:normal;
+  color:var(--a-text-3,var(--muted));
+}
+#card-info .info-grid .cell-dev-name .v{
+  max-width:100%;
+  font-size:15px;
+  font-weight:600;
+  line-height:1.25;
+  letter-spacing:-.01em;
+}
+#card-info .info-grid .cell-dev-model{
+  margin:0;
+  padding-top:5px;
+  padding-bottom:11px;
+}
+#card-info .info-grid .cell-dev-model .k{letter-spacing:normal}
+/* 设备型号是次级信息：比读数再轻一档，不与主值抢注意力 */
+#card-info .info-grid .cell-dev-model .v{
+  font-size:12.5px;
+  font-weight:500;
+  color:var(--a-text-2,var(--fg));
+  font-variant-numeric:tabular-nums;
+}
+#card-info .info-grid .cell-dev-name .k::before,
+#card-info .info-grid .cell-dev-model .k::before{content:none}
+
+/* ② 规格行：CPU 型号 / 内存大小。
+   0.0.7.38 给它们单独做了第二张淡底卡 —— 结果是「身份卡」和「规格卡」
+   两块同色块上下相撞，谁也不是焦点。这次取消底色，退回普通属性行：
+   它们是「参数」，和系统版本 / 内核是同一类信息，不该比系统信息更抢眼。
+   标签列与其它行同为 60px（原来单独设 76px），全卡标签左缘对齐成一条线。 */
+#card-info .info-grid .cell-spec{
+  grid-column:1 / -1;
+  border-bottom:1px dashed var(--a-line,var(--line));
+}
+#card-info .info-grid .cell-spec .k{letter-spacing:normal}
+#card-info .info-grid .cell-spec .v{
+  font-family:var(--a-font,var(--f-ui));
+  font-size:12.5px;
+  font-weight:600;
+  font-variant-numeric:tabular-nums;
+}
+/* 系统属性（版本 / 内核 / 架构 / 身份）：6 栅格里各占 3 格 —— 一行两项。
+   4 行正好排成 2×2，与上面「一项一行」的规格行形成密度差，
+   也让这组短值不再各自占掉一整行。 */
+#card-info .info-grid .cell-sys{grid-column:span 3}
+
+/* ③ 状态带：网络 / 硬盘 / 端口。
+   原来这三项挤在 2 列里：网络 + 硬盘占一行、端口独占一行且右侧空着，
+   卡底留下一块 L 形空洞。现在三项各 span 2（6 栅格里一行三项），
+   并且改成「小标签在上、读数在下」的竖排小块 —— 与上面「标签左、值右」
+   的属性行在版式上直接区分开：属性是「查参数」，状态是「扫一眼」。
+
+   状态值不再做填充胶囊：三枚不同颜色的胶囊（绿 / 灰 / 蓝）挤在卡底，
+   比它们承载的信息更响。改成只用文字色表达状态（0.0.7.28 起的口径：
+   不插圆点），端口保留可点击的强调色 —— 三种状态各自安静，
+   真正的「锚点」由这条状态带的版式提供，不再靠色块。 */
+#card-info .info-grid .cell-status{
+  grid-column:span 2;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:3px;
+  padding:8px 0 9px;
+  /* 三块都不画底部分隔线：一条带被 12px 列间距切成三段虚线，
+     看起来像「画坏了的表格」。整条带的下边界交给页脚那条实线。 */
+  border-bottom:0;
+}
+#card-info .info-grid .cell-status .k{
+  flex:none;
+  font-size:11.5px;
+  letter-spacing:normal;
+  color:var(--a-text-3,var(--muted));
+}
+#card-info .info-grid .cell-status .v{
+  flex:none;
+  width:auto;
+  font-size:12.5px;
+  font-weight:600;
+}
+/* 单列（≤1500px，卡宽约 300px）时状态带退回「标签左 / 值右」的普通行：
+   三块竖排各占一行会凭空多出两行高度，而单列本来就够长了。
+   注意这条必须放在 .cell-status 基础规则之后 —— 媒体查询不提升特异性，
+   写在前面的同权重规则会被后面的基础规则覆盖。 */
+@media(max-width:1500px){
+  #card-info .info-grid .cell-status{
+    flex-direction:row;
+    align-items:baseline;
+    gap:8px;
+    padding:8px 2px;
+    border-bottom:1px dashed var(--a-line,var(--line));
+  }
+  #card-info .info-grid .cell-status .k{flex:0 0 84px}
+}
+#card-info .info-grid .v.st-ok{color:var(--ok)}
+#card-info .info-grid .v.st-bad{color:var(--crit)}
+#card-info .info-grid .v.st-idle{color:var(--muted)}
+#card-info .info-grid .v.st-ok::before,
+#card-info .info-grid .v.st-bad::before{content:none}
+
+/* 0.0.7.47：设备名称 / 型号 / CPU 型号不再做成「可复制值」。
+   原先悬停会浮出一圈描边、光标变手型，看起来像一个长条输入框；
+   用户要的只是普通文字（需要时自行选中即可），所以整套交互样式移除。 */
+/* 端口：可点击跳到「访问端口」卡。用强调色 + 悬停下划线表达可交互，
+   不再填充底色 —— 它在状态带里只是三个读数之一，不该比另外两个更重。 */
+#card-info .info-grid .v.st-link{
+  color:var(--a-accent,var(--accent));
+  cursor:pointer;
+  text-decoration:none;
+}
+#card-info .info-grid .v.st-link:hover{
+  text-decoration:underline;
+  text-underline-offset:3px;
+  text-decoration-thickness:1px;
+}
+
+/* 硬盘：两个拟物小硬盘表示最多两块盘，有盘绿色、空位灰色。
+   0.0.7.31：17×12 的扁平胶囊 → 22×15.5 的拟物机身。体积感全靠分层：
+   shadow 落影 / shell 渐变机身 / rim 内描边 / dome 主轴电机圆盘 /
+   bezel 前脸分缝 / glow+led 指示灯。颜色统一由 --hdd-base 派生，
+   「无盘」只换这一个变量，其余渐变自动跟着变灰。 */
+#card-info .info-grid .v.hdd-value{
+  display:inline-flex;align-items:center;gap:6px;
+  overflow:visible;
+}
+#card-info .hdd-ico{
+  display:block;flex:0 0 auto;
+  width:22px;height:15.5px;
+  overflow:visible;
+  --hdd-base:var(--ok);
+}
+/* 空位不要用 --a-line-2：那是半透明描边色，做渐变会让整个机身透出卡片底色，
+   浅色主题发灰、深色主题直接糊成黑块。改成「文字第三级 + 卡片底色」的不透明混色，
+   两个主题各自得到一块看得清的浅灰 / 深灰机身。 */
+#card-info .hdd-ico.off{--hdd-base:color-mix(in srgb,var(--a-text-3) 45%,var(--a-surface))}
+/* 深色主题下 --a-text-3 本身就压得很低，再和近黑的卡片底色混会糊成一块黑，
+   单独抬到 --a-text-2 与 --a-surface-2 之间，空位才看得出是个「槽位」。 */
+[data-theme="dark"] #card-info .hdd-ico.off{
+  --hdd-base:color-mix(in srgb,var(--a-text-2) 45%,var(--a-surface-2))
+}
+
+#card-info .hdd-ico .shadow{fill:#000;opacity:.18}
+#card-info .hdd-ico.off .shadow{opacity:.1}
+
+#card-info .hdd-ico .g0{stop-color:color-mix(in srgb,var(--hdd-base) 70%,#fff)}
+#card-info .hdd-ico .g1{stop-color:var(--hdd-base)}
+#card-info .hdd-ico .g2{stop-color:color-mix(in srgb,var(--hdd-base) 74%,#000)}
+
+#card-info .hdd-ico .rim{
+  fill:none;
+  stroke:color-mix(in srgb,var(--hdd-base) 55%,#000);
+  stroke-opacity:.45;stroke-width:.6;
+}
+#card-info .hdd-ico.off .rim{stroke-opacity:.32}
+
+/* 主轴电机：径向高光做出微微凸起的金属盘面 */
+#card-info .hdd-ico .d0{stop-color:#fff;stop-opacity:.5}
+#card-info .hdd-ico .d1{stop-color:#fff;stop-opacity:.1}
+#card-info .hdd-ico .d2{stop-color:#000;stop-opacity:.16}
+#card-info .hdd-ico.off .d0{stop-opacity:.34}
+#card-info .hdd-ico.off .d1{stop-opacity:.07}
+
+#card-info .hdd-ico .hub{
+  fill:none;stroke:#fff;stroke-opacity:.45;stroke-width:.5;
+}
+#card-info .hdd-ico .pin{fill:#fff;opacity:.8}
+
+/* 顶盖左上角的一道高光，说明光源在上方 */
+#card-info .hdd-ico .shine{
+  fill:none;stroke:#fff;stroke-opacity:.55;
+  stroke-width:.85;stroke-linecap:round;
+}
+#card-info .hdd-ico.off .shine{stroke-opacity:.4}
+
+/* 前脸分缝 + 指示灯 */
+#card-info .hdd-ico .bezel{stroke:#000;stroke-opacity:.22;stroke-width:.6}
+#card-info .hdd-ico.off .bezel{stroke-opacity:.14}
+#card-info .hdd-ico .glow{fill:#fff;opacity:.18}
+#card-info .hdd-ico.off .glow{opacity:.07}
+#card-info .hdd-ico .led{fill:#fff;opacity:.95}
+#card-info .hdd-ico.off .led{fill:var(--a-text-3,var(--muted));opacity:.5}
+
+#card-info .hdd-sleep{
+  flex:0 0 auto;
+  color:var(--muted);
+  font:400 10.5px/1 var(--a-font,var(--f-ui));
+  margin-left:1px;
+}
+
+/* 启动时间页脚：完整日期，独立成行，与「当前状态」区分区。
+   0.0.7.39：去掉 1px 描边 + 底色的方框 —— 那是卡内第三种容器语言，
+   和身份块的淡底、属性行的虚线摆在一起像贴了个便签。
+   改成「一条实线 + 通栏行」：线以上是「现在是什么状态」，线以下是
+   「什么时候起来的」，用线型（实线 vs 虚线）区分语义，比加边框更轻。 */
+#card-info .info-grid .cell-foot{
+  grid-column:1 / -1;
+  margin-top:10px;
+  padding:9px 2px 0;
+  border-top:1px solid var(--a-line,var(--line));
+  border-bottom:0;
+}
+#card-info .info-grid .cell-foot .k{
+  /* 不再单独设 flex-basis：与属性行共用 60px / 84px（随断点），
+     这样「启动时间」标签的左缘和上面所有标签对齐成一条竖线 */
+  color:var(--a-text-3,var(--muted));
+  font-size:11.5px;
+}
+#card-info .info-grid .cell-foot .v{
+  /* 时间点是「记录」，不是「读数」：比属性值轻一档（600 → 500），
+     开 tabular-nums 让秒/分不会因字形宽度不同而左右微跳。 */
+  color:var(--fg);
+  font-family:var(--a-font,var(--f-ui));
+  font-size:12.5px;font-weight:500;line-height:1.4;
+  font-variant-numeric:tabular-nums;
+  letter-spacing:normal;
+}
+
+/* 单列档：所有子项强制通栏。
+   必须放在本段最后 —— `.cell-sys{grid-column:span 3}` 这类规则与
+   `.info-cell` 同为 (0,1,3) 特异性，靠「后出现」才能盖住它们；
+   早于它们写（或写成 `>*`，泛选择器不加特异性）都会被 span 顶掉，
+   1 个显式列 + span 3 会生成隐式列，窄卡里直接裂成三列。 */
+@media(max-width:1500px){
+  #card-info .info-grid .info-cell,
+  #card-info .info-grid .info-group{grid-column:1 / -1}
+}
+
 
 /* ============================================================
    0.0.4.8 温度趋势横线加深（2026-11-26）
@@ -1514,9 +1861,15 @@ button.is-busy{
 .toast.show{opacity:1!important;transform:translateX(-50%) translateY(0)!important;pointer-events:auto!important;cursor:pointer}
 .toast .toast-txt{min-width:0;overflow-wrap:anywhere}
 .toast svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+/* 0.0.7.42 提示条按语义取色（用户：按设计规范换颜色，红/绿/橙）：
+     ok   = 绿（成功）
+     err  = 红（失败）
+     info = 橙（提醒 / 未执行，例如「已取消运行」）
+   之前 info 用 --fg（近黑），和「成功/失败」不是一套语言，也不传达任何语义。
+   橙色底一律配深色字：--warn 在暗色主题里是亮橙 (#e5b567)，白字对比不足。 */
 .toast.ok{background:var(--ok,#1f9d55)!important;color:#fff!important}
 .toast.err{background:var(--crit,#d43d3d)!important;color:#fff!important}
-.toast.info{background:var(--fg,#1d1d1f)!important;color:var(--bg,#fff)!important}
+.toast.info{background:var(--warn,#c98a1e)!important;color:#1a1a1f!important}
 .toast.busy{background:var(--card,#fff)!important;color:var(--fg,#1d1d1f)!important;border:1px solid var(--line-2,#d0d0d5)}
 .toast-spin{flex:none;width:15px;height:15px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;
   opacity:.75;animation:fbSpin .7s linear infinite}
@@ -1571,7 +1924,7 @@ label.fb-ok,label.fb-err{box-shadow:none!important}
    ============================================================ */
 @media(max-width:620px){
   #card-term,#card-patches{min-height:60vh!important;max-height:60vh!important}
-  #card-buzzer .big .ms-label{font-size:10.5px!important}
+  #card-buzzer .big .ms-label{font-size:11px!important}
 }
 
 /* ============================================================
@@ -1608,3 +1961,331 @@ label.fb-ok,label.fb-err{box-shadow:none!important}
     to{transform:translate3d(0,0,0);opacity:1}
   }
 }
+
+/* ============================================================
+   0.0.7.32 触控目标：按输入方式判断，不按屏幕宽度
+   ------------------------------------------------------------
+   原来只有 max-width:620px 才把按钮抬到 36px，于是 1024 的平板拿到
+   28px（手指点不中），1024 的笔记本反而被当成触摸设备。
+   pointer:coarse 直接问浏览器「主输入是不是手指」，一台设备一个答案，
+   与窗口拖多宽无关。桌面鼠标不命中，视觉零改动。
+   ============================================================ */
+@media(pointer:coarse){
+  .btn,.seg button,.term-tabs button,.ov-acts .btn,.btns .btn{min-height:36px}
+  /* .btn.sm 在 style.css 里写死了 height:28px（特异性 0,2,0），
+     光给 .btn 加 min-height 压不住它，必须点名 */
+  .btn.sm{height:36px;min-height:36px}
+  .icon-btn{width:36px;height:36px}
+  .hist-clear,.tkill{min-height:32px}
+}
+
+/* ============================================================
+   0.0.7.32 说明行统一
+   ------------------------------------------------------------
+   原来只有 7 张卡有「说明」，另外 5 张没有，同排卡片收尾不齐；
+   其中「定时开关机」卡底还空了 60px（内容不撑开，留白全堆在下面）。
+   现在 12 张卡都有说明行，且作为卡片直接子元素时一律沉底，
+   让同一行卡片的最后一行内容落在同一条基线上。
+   ============================================================ */
+.card>.help-fold{margin-top:auto}
+
+/* 0.0.7.33 风扇仪表跟随「风扇温控」卡同一档位：停转灰 / <60 绿 / 60–89 橙 / >=90 红。
+   .na 时弧线用与风扇卡叶轮相同的 --faint，而不是其它仪表缺数时的 --off；
+   只作用于这一块表，避免改动其它仪表缺数据时的既有表现。 */
+#g-fan.na .arc{stroke:var(--faint)}
+
+/* ============================================================
+   0.0.7.34 说明按钮只保留圆圈问号
+   ------------------------------------------------------------
+   用户截图要求：?(圆圈) 保留，「说明」文字和后面的 ▾ 全部去掉。
+   summary 里的文字节点留在 DOM / 无障碍树里（字号 0 仍可被朗读），
+   只是视觉上不可见；点击展开与展开后的提示文案都不变。
+   本层最后加载，统一覆盖 .help-fold / .run-note / 自定义模块 details。
+   ============================================================ */
+.help-fold>summary,
+#card-term .run-note>summary,
+#card-patches>details>summary{
+  font-size:0!important;
+  line-height:1!important;
+  gap:0!important;
+  color:var(--faint)!important;
+}
+.help-fold>summary::before,
+#card-term .run-note>summary::before,
+#card-patches>details>summary::before{
+  content:"?"!important;
+  font-size:10px!important;
+  font-weight:600!important;
+  line-height:1!important;
+  width:14px!important;
+  height:14px!important;
+  border:1px solid var(--faint)!important;
+  border-radius:50%!important;
+  color:var(--faint)!important;
+}
+.help-fold>summary::after,
+#card-term .run-note>summary::after,
+#card-patches>details>summary::after{
+  content:none!important;
+  display:none!important;
+}
+
+/* 0.0.7.35 用户确认：核心目标是「从视觉上减少存在感」。
+   默认把圆圈问号压到近乎隐藏；鼠标移入 / 键盘聚焦时才恢复清晰。
+   触屏没有 hover，单独给 0.4 的保底可见度，点按时恢复，避免入口完全找不到。 */
+.help-fold>summary::before,
+#card-term .run-note>summary::before,
+#card-patches>details>summary::before{
+  opacity:.28!important;
+  transition:opacity .15s ease!important;
+}
+@media(hover:hover){
+  .help-fold>summary:hover::before,
+  #card-term .run-note>summary:hover::before,
+  #card-patches>details>summary:hover::before{opacity:1!important}
+}
+.help-fold>summary:focus-visible::before,
+#card-term .run-note>summary:focus-visible::before,
+#card-patches>details>summary:focus-visible::before{opacity:1!important}
+@media(hover:none){
+  .help-fold>summary::before,
+  #card-term .run-note>summary::before,
+  #card-patches>details>summary::before{opacity:.4!important}
+  .help-fold>summary:active::before,
+  #card-term .run-note>summary:active::before,
+  #card-patches>details>summary:active::before{opacity:1!important}
+}
+
+/* 0.0.7.37 用户指定日志色板：卡片/页面接触面保持 #FFFFFF，
+   窗口 #EAF0F7，边框 #DCE5EF。深色主题不命中本块。 */
+:root:not([data-theme="dark"]) #card-term{background:#FFFFFF!important}
+:root:not([data-theme="dark"]) #card-term .term,
+:root:not([data-theme="dark"]) #card-term .term-bar,
+:root:not([data-theme="dark"]) #card-term .term-input-line,
+:root:not([data-theme="dark"]) #card-term .term-history li{border-color:var(--term-line)!important}
+:root:not([data-theme="dark"]) #card-term .logbox{
+  background:var(--term-bg)!important;
+  color:var(--term-fg)!important;
+}
+
+/* 0.0.7.38 用户要求页头「S2硬件控制台」文字改黑色。
+   只作用于浅色主题；深色主题仍用强调色，保证深色背景上可读。 */
+:root:not([data-theme="dark"]) .brand-name em{color:#000!important}
+
+/* 0.0.7.39 手机端卡片间距收紧，桌面端不变。
+   桌面 1600：grid row-gap 16 + 卡片 margin-bottom 0 = 16px；
+   手机 390 ：grid row-gap 16 + 卡片 margin-bottom 12 = 28px，长页面显得松散。
+   本块仅在 max-width:620px 内改为 row-gap 12 + margin-bottom 4 = 16px，
+   与桌面观感一致；平板档（621–1100）与桌面（≥1101）完全不命中。 */
+@media(max-width:620px){
+  .view[data-view="overview"]>.grid{row-gap:12px!important}
+  .view[data-view="overview"]>.grid>.card,
+  .view[data-view="overview"]>.grid>.gbar{margin:0 0 4px!important}
+}
+
+/* 0.0.7.40 窄桌面（1101–1399）文字截断修复 + 触屏按钮高度补齐。
+   1) 风扇锚点「60 / 65 / 72 / 80℃」在 1fr 列只有约 66px，原来 ellipsis 吃掉后半段；
+      改为允许换行，信息完整（1280+ 宽度足够时不折行，视觉不变）。
+   2) 蜂鸣器两个开关并排时标签只有 45–63px，原来 nowrap+ellipsis 变成「开关机…」；
+      改为允许两行。
+   3) 试听/应用/应用/保存并重启四个按钮在 wocyber-compat.css 用
+      `.card .btns>.btn#id` 高特异性写死 28px，压过了 pointer:coarse 的 36px；
+      这里用同特异性 + 后加载补回 36px。 */
+@media(min-width:1101px) and (max-width:1399px){
+  .fan-row .a{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.3}
+  .card:has(#b-ms) .sw-inline .sw-row>span{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.25}
+}
+@media(pointer:coarse){
+  .card .btns>.btn#b-test,
+  .card .btns>.btn#b-save,
+  .card .btns>.btn.primary#sch-apply,
+  .card .btns>.btn.primary#port-save{height:36px!important;min-height:36px!important}
+}
+/* 320px 极窄屏：顶栏（品牌 + 模式 + 状态 + 时长 + 主题）总宽 338px，
+   会把布局视口撑到 338 并整页缩放 5%。收紧间距与左右内边距即可回到 320。 */
+@media(max-width:340px){
+  .topbar-inner{gap:5px!important;padding-left:10px!important;padding-right:10px!important}
+}
+/* 0.0.7.43 回收站：按线性设计规范重排 —— 整行铺满、两列对齐、弱警示 */
+/* 回收站列表按行排：wocyber-compat 里还留着 flex-wrap:wrap，
+   列方向下会让超出的条目换到第二列，必须显式 nowrap 才是单列滚动。 */
+.trash-list{display:flex;flex-direction:column;flex-wrap:nowrap;gap:0;min-height:0}
+.trash-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;flex:none;
+  width:100%;padding:5px 6px;border:0;border-bottom:1px solid var(--line);
+  border-radius:0;background:transparent;transition:background .12s}
+.trash-row:last-child{border-bottom:0}
+.trash-row:hover{background:var(--a-surface-2)}
+.trash-main{display:flex;align-items:center;gap:5px;min-width:0}
+.trash-main .trash-item{display:block;min-width:0;padding:2px 4px;border:0;background:transparent;
+  color:var(--a-text);font-size:12px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trash-main .trash-item .ui-ic{color:var(--a-text-2)}
+.trash-check{flex:none;color:var(--ok);font-size:11px;font-weight:700;line-height:1}
+.trash-row-acts{display:flex;align-items:center;gap:6px;flex:none}
+.trash-act{padding:3px 8px;font-size:11.5px;line-height:16px;border:1px solid transparent;
+  border-radius:var(--a-r-ctl);background:transparent;color:var(--a-text-2);cursor:pointer;white-space:nowrap}
+.trash-act:hover{color:var(--accent);border-color:var(--a-line-2);background:var(--a-surface)}
+.trash-act.danger:hover{color:var(--crit);border-color:color-mix(in srgb,var(--crit) 35%,transparent);background:var(--crit-soft)}
+.trash-acts{justify-content:flex-end!important;margin:10px 0 0!important;padding-top:8px;border-top:1px solid var(--line)}
+/* 空状态：一句解释代替一片空白（0.0.7.43）。
+   margin:auto 让它在列表区里垂直居中 —— 贴在顶部会显得上重下空。 */
+.trash-empty{margin:auto;padding:16px 12px;color:var(--a-text-2,var(--muted));
+  font-size:12px;line-height:1.6;text-align:center}
+.trash-acts .btn.danger{color:var(--a-text-2);border-color:var(--a-line-2)}
+.trash-acts .btn.danger:hover{color:var(--crit);border-color:var(--crit)}
+/* 触屏 / 窄屏：行内按钮放大到可点范围，行高随之放宽 */
+@media(pointer:coarse),(max-width:620px){
+  .trash-row{padding:7px 4px}
+  .trash-act{min-height:32px;padding:6px 10px;font-size:12px}
+  .trash-main .trash-item{font-size:12.5px}
+  .trash-acts{margin-top:12px!important}
+}
+/* 脚本卡翻面（0.0.7.44）：正面脚本清单，背面回收站 / 提权确认卡。
+   与风扇卡「自定义」同一套交互 —— 原地翻面，卡片高度不变。
+   背面绝对定位，不参与高度计算；内容超出时在面内滚动。 */
+#card-scripts .flip-inner{position:relative;flex:1 1 auto;min-height:0;
+  display:flex;flex-direction:column;
+  transform-style:preserve-3d;transition:transform .42s cubic-bezier(.65,0,.35,1)}
+#card-scripts.is-back .flip-inner{transform:rotateY(180deg)}
+#card-scripts .flip-face{display:flex;flex-direction:column;gap:12px;min-height:0;
+  backface-visibility:hidden;-webkit-backface-visibility:hidden}
+#card-scripts .flip-front{flex:1 1 auto;min-height:0}
+#card-scripts .flip-back{position:absolute;inset:0;transform:rotateY(180deg);
+  gap:8px;overflow:hidden}
+#card-scripts .flip-back .back-hd{display:flex;align-items:center;gap:8px;flex:none;
+  padding-bottom:8px;border-bottom:1px solid var(--line);min-height:32px}
+#card-scripts .flip-back .back-hd b{flex:none;font-size:13px;font-weight:600;color:var(--a-text)}
+#card-scripts .flip-back .back-meta{margin-left:auto;min-width:0;flex:0 1 auto;
+  font-size:11.5px;color:var(--a-text-2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 0.0.7.40：返回按钮从标题左侧挪到标题行右端。
+   原来它顶在最左，标题被挤在按钮右边，一行里「按钮 + 标题」几乎贴在一起，
+   视觉上像按钮占了标题的位置；翻面面板的标题本应独占左侧，
+   退出动作放到右端（与下面「全部还原 / 全部清空」同一条右侧动作线）。 */
+#card-scripts .back-btn{display:inline-flex;align-items:center;gap:2px;flex:none;
+  margin-left:2px;
+  height:26px;padding:0 8px 0 5px;font-size:12px;line-height:1;cursor:pointer;
+  border:1px solid var(--a-line-2);border-radius:var(--a-r-ctl);
+  background:var(--a-surface);color:var(--a-text-2)}
+#card-scripts .back-btn:hover{color:var(--a-accent);border-color:var(--a-accent)}
+/* 背面内的回收站：去掉原来卡片下方的框与边距，改成占满整面 */
+#card-scripts .flip-back .trash-body{margin:0;padding:0;border:0;border-radius:0;
+  background:transparent;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+#card-scripts .flip-back .trash-body[hidden]{display:none}
+#card-scripts .flip-back .trash-list{flex:1 1 auto;min-height:0;overflow:auto}
+#card-scripts .flip-back .trash-acts{flex:none}
+/* 提权确认卡同样占满背面：整面就是确认卡，不再套一层边框。
+   0.0.7.41：去掉 .rc-actions 的 margin-top:auto —— 那一行把动作条顶到卡片
+   最底，内容只有半屏时中间空出一大块，输入框和按钮孤零零地贴在两端。
+   现在由 .rc-sec（风险清单面板）flex 撑满，动作条紧跟其后。 */
+#card-scripts .flip-back #run-confirm{flex:1 1 auto;min-height:0;overflow:hidden;margin:0;
+  padding:0;border:0;background:transparent;
+  display:flex;flex-direction:column;gap:10px}
+#card-scripts .flip-back #run-confirm[hidden]{display:none}
+/* 触屏档：返回按钮放大到可点范围 */
+@media(pointer:coarse),(max-width:620px){
+  #card-scripts .back-btn{height:32px;padding:0 10px 0 7px;font-size:12.5px}
+}
+
+/* ============================================================
+   0.0.7.35 顶部仪表条：处理器占用 + 网络吞吐 / 磁盘读写（2026-12-06）
+   用户给了参考图：一排小仪表，其中「处理器占用」排在「内存占用」之前，
+   内存之后接两块方形读数（网络吞吐 / 磁盘读写）。
+   仪表只适合读比例，吞吐是绝对速率，指针会一直贴着零位抖 —— 所以
+   后两块不做仪表，按参考图做成「大数字 + 收/发两行 + 底部说明」的方形块。
+   列数从 4 改 7：5 个仪表 + 2 个方形（方形略窄，0.9fr）。
+   ≤1100px 折成两列（手机端 #gbar 本来就整行隐藏，不受影响）。
+   ============================================================ */
+.gbar{grid-template-columns:repeat(5,minmax(0,1fr)) minmax(0,.9fr) minmax(0,.9fr)}
+.io-tile{
+  display:flex;flex-direction:column;justify-content:center;
+  gap:7px;padding:14px 13px 13px;min-width:0;
+}
+.gauge+.io-tile,.io-tile+.io-tile{border-left:1px solid var(--a-line)}
+.io-hd{
+  font-size:11px;font-weight:600;letter-spacing:.02em;
+  color:var(--a-text-2);text-align:center;
+}
+.io-v{
+  display:flex;align-items:baseline;justify-content:center;gap:2px;
+  min-width:0;font-variant-numeric:tabular-nums;
+}
+.io-v b{
+  font-size:22px;font-weight:600;letter-spacing:-.02em;line-height:1.1;
+  color:var(--a-text);white-space:nowrap;
+}
+.io-v .io-u{font-size:11px;font-weight:600;color:var(--a-text-2);white-space:nowrap}
+.io-rows{display:flex;flex-direction:column;gap:3px;min-width:0;
+  width:100%;max-width:172px;margin:0 auto}
+.io-row{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  font-size:10.5px;min-width:0;
+}
+.io-k{
+  display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;
+  color:var(--a-text-3);
+}
+.io-ar{width:8px;height:8px;flex:none;stroke:currentColor;fill:none;
+  stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.io-n{
+  flex:1 1 auto;min-width:0;text-align:right;
+  color:var(--a-text);font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.io-ft{
+  border-top:1px solid var(--a-line);padding-top:6px;
+  font-size:9.5px;color:var(--a-text-2);text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+/* 中等宽度档（621–1100）：7 列会把每块压到 120px 以下、文字开始溢出，
+   2 列又会把仪表撑成一大片空白、高度翻倍到 800px —— 折成 4 列：
+   第一行 4 个仪表，第二行「内存占用 + 网络吞吐 + 磁盘读写」。
+   手机端（≤620）本来整行隐藏，不参与这里的排版。 */
+@media(min-width:621px) and (max-width:1100px){
+  .gbar{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .gauge svg{max-width:150px}
+  .gauge:nth-child(n+5),.io-tile:nth-child(n+5){border-top:1px solid var(--a-line)}
+  .gauge:nth-child(4n+1),.io-tile:nth-child(4n+1){border-left:0}
+  .io-tile{padding:12px 14px 12px}
+  .io-v b{font-size:20px}
+  .io-hd{font-size:10.5px}
+  .io-row{font-size:10px}
+}
+
+/* ============================================================
+   0.0.7.36 CPU 温度表盘：外圈按温度分绿 / 橙 / 红三档（2026-12-06）
+   阈值口径（对齐 RK3568 的 thermal 分级与内置风扇曲线）：
+     绿  < 70℃    正常。RK3568 在 45–65℃ 属日常工况，风扇曲线 T2=65 起明显加速。
+     橙  70–84℃   偏高。风扇曲线 T3=72 已到 70% 转速，T4=80 全速。
+     红  ≥ 85℃    过热。RK3568 的 thermal 降频 trip 通常在 80–85℃，
+                  风扇已全速仍继续升温才会进这一档。
+   之前只画了 warn→crit（橙）和 crit→max（红），0→warn 是空的，
+   看上去像「正常区间没有标识」。现在整圈三段画满：
+     非当前档 opacity .4（存在感弱、只作刻度语义）
+     当前档   opacity 1（读数落在哪一档，外圈对应段就亮起来）
+   颜色过渡交给 CSS transition，跨档时是淡入淡出而不是硬切；
+   数值/指针/主弧本来就是 .3s 过渡，这里补上 .gv 的 fill 过渡，
+   让「数字变色」和「弧变色」同一节奏。
+   ============================================================ */
+.gauge .zg,.gauge .zw,.gauge .zc{
+  fill:none;stroke-width:2.6;stroke-linecap:butt;
+  opacity:.55;transition:opacity .28s ease;
+}
+.gauge .zg{stroke:var(--ok)}
+.gauge .zw{stroke:var(--warn)}
+.gauge .zc{stroke:var(--crit)}
+/* 当前档位高亮：class 由 gPaint 按 gLevelH() 的档位写在 .gauge 上 */
+.gauge.ok .zg,.gauge.warn .zw,.gauge.crit .zc{opacity:1}
+/* 无数据时不指着任何一档，三段一起压暗 */
+.gauge.na .zg,.gauge.na .zw,.gauge.na .zc{opacity:.16}
+/* 数字颜色跟着档位走，和主弧同步淡入淡出 */
+.gauge .gv{transition:fill .3s ease}
+@media(prefers-reduced-motion:reduce){
+  .gauge .zg,.gauge .zw,.gauge .zc,.gauge .gv{transition:none}
+}
+/* 主弧三段色：与阈值一一对应，段内颜色固定、不随档位变化。
+   特异性 3 个 class，与 style.css 的 .gauge.warn .arc 相同但更晚加载，
+   所以不会再被「整条变橙/变红」的旧规则覆盖。
+   例外：#g-fan.na .arc 是 id 级选择器，风扇无数据时三段一起转灰，仍生效。 */
+.gauge .arc.arc-z1{stroke:var(--ok)}
+.gauge .arc.arc-z2{stroke:var(--warn)}
+.gauge .arc.arc-z3{stroke:var(--crit)}

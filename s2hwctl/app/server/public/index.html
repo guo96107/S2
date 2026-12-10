@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>S2硬件控制台</title>
 <link rel="icon" type="image/png" sizes="64x64" href="icon-64.png">
 <script>
@@ -42,26 +42,72 @@
   };
 })();
 </script>
-<link rel="stylesheet" href="style.css?v=312">
-<link rel="stylesheet" href="cards.css?v=303">
-<link rel="stylesheet" href="wocyber-compat.css?v=307">
-<link rel="stylesheet" href="apple-design.css?v=205">
-<link rel="stylesheet" href="linear-design.css?v=258">
+<link rel="stylesheet" href="style.css?v=316">
+<link rel="stylesheet" href="cards.css?v=304">
+<link rel="stylesheet" href="wocyber-compat.css?v=314">
+<link rel="stylesheet" href="apple-design.css?v=206">
+<link rel="stylesheet" href="linear-design.css?v=326">
 <style>
-#run-confirm{margin:2px 0 10px;padding:10px 12px;border-radius:6px;font-size:12.5px;
-  border:1px solid var(--warn);background:var(--warn-soft);color:var(--muted)}
+/* 提权确认卡（run confirm）：点「运行」后翻到脚本卡背面的一条确认，
+   要求输入 yes 才以 root 执行。命名统一用「提权确认卡」，勿再叫弹窗。
+   0.0.7.41 重排：警示条（定性 + 脚本名）/ 风险清单面板 / 底部动作条。
+   旧版把动作条 margin-top:auto 顶到卡片最底，中间留出一大块空白，
+   输入框和按钮像被丢在页面两端；现在由清单面板吃满剩余高度。 */
+#run-confirm{display:flex;flex-direction:column;gap:10px;font-size:12.5px;color:var(--a-text-2,var(--muted))}
 #run-confirm[hidden]{display:none}
-#run-confirm .rc-hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-#run-confirm .rc-hd b{font-size:13px;color:var(--fg)}
-#run-confirm .rc-lv{padding:1px 7px;border-radius:999px;font-size:11px;white-space:nowrap;background:var(--warn-soft);color:var(--warn-t);border:1px solid var(--warn)}
-#run-confirm .rc-lv.danger{color:var(--crit);border-color:var(--crit);background:var(--crit-soft)}
-#run-confirm .rc-list{margin:0 0 9px;padding-left:18px;line-height:1.7}
-#run-confirm .rc-list li{list-style:disc}
-#run-confirm .rc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#run-confirm #rc-input{width:82px;height:28px;padding:0 9px;border-radius:6px;border:1px solid var(--line-2);
+/* 警示条：左侧 2px 红条 + 极淡红底，「会改动系统」这件事只出现一次 */
+#run-confirm .rc-banner{flex:none;display:flex;gap:9px;padding:9px 11px;border-radius:8px;
+  border:1px solid color-mix(in srgb,var(--crit) 24%,transparent);
+  border-left:2px solid var(--crit);
+  background:color-mix(in srgb,var(--crit) 6%,transparent)}
+#run-confirm .rc-ico{flex:none;width:17px;height:17px;margin-top:1px;color:var(--crit)}
+#run-confirm .rc-ico svg{display:block;width:17px;height:17px}
+#run-confirm .rc-bt{flex:1 1 auto;min-width:0}
+#run-confirm .rc-b1{display:flex;align-items:center;gap:6px;min-width:0}
+#run-confirm .rc-b1 b{min-width:0;font-size:12.5px;font-weight:600;color:var(--fg);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#run-confirm .rc-lv{flex:none;padding:0 6px;border-radius:999px;font-size:10.5px;line-height:16px;
+  background:var(--crit-soft);color:var(--crit);
+  border:1px solid color-mix(in srgb,var(--crit) 40%,transparent)}
+#run-confirm .rc-lv[hidden]{display:none}
+#run-confirm .rc-name{display:block;margin-top:3px;font-family:var(--a-font-num,var(--f-num));
+  font-size:11.5px;color:var(--a-text-2,var(--muted));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 风险清单：带边框的面板，按条目自然高度；卡片高时不会拉成一个空盒子，
+   条目多到装不下时在面板内滚动（flex:0 1 auto 允许它被压缩）。 */
+#run-confirm .rc-sec{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;
+  border:1px solid var(--a-line,var(--line));border-radius:8px;overflow:hidden}
+#run-confirm .rc-sec-hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 11px;border-bottom:1px solid var(--a-line,var(--line));
+  font-size:11px;color:var(--a-text-3,var(--muted))}
+#run-confirm .rc-sec-hd b{font-weight:500;color:var(--a-text-2,var(--muted));font-variant-numeric:tabular-nums}
+#run-confirm .rc-list{flex:1 1 auto;min-height:0;overflow:auto;margin:0;padding:9px 11px;
+  list-style:none;display:flex;flex-direction:column;gap:7px}
+#run-confirm .rc-list li{display:flex;gap:7px;font-size:12px;line-height:1.5;color:var(--a-text-2,var(--muted))}
+#run-confirm .rc-list li::before{content:"";flex:none;width:4px;height:4px;margin-top:7px;border-radius:50%;
+  background:var(--crit);opacity:.55}
+/* 底部：一行说明 + 输入框与两个按钮靠右成组（不再一左一右拉开） */
+#run-confirm .rc-foot{flex:none;display:flex;flex-direction:column;gap:8px}
+#run-confirm .rc-hint{font-size:11.5px;line-height:1.5;color:var(--a-text-3,var(--muted))}
+#run-confirm .rc-hint b{color:var(--a-text);font-weight:600}
+#run-confirm .rc-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:nowrap}
+#run-confirm .rc-actions #rc-input{flex:0 0 96px;width:96px}
+#run-confirm #rc-input{height:30px;padding:0 9px;border-radius:6px;border:1px solid var(--line-2);
   background:var(--card-2);color:var(--fg);font-size:12.5px}
 #run-confirm #rc-input:focus{outline:2px solid var(--accent);outline-offset:1px}
-#run-confirm button{height:28px;padding:0 11px;border-radius:6px;cursor:pointer;font-size:12px}
+#run-confirm .rc-actions .btn{height:30px;padding:0 10px;font-size:12.5px;font-weight:500;line-height:1;white-space:nowrap}
+#run-confirm .rc-actions #rc-go{background:var(--a-accent);border-color:var(--a-accent)}
+#run-confirm .rc-actions #rc-go:hover:not(:disabled){background:var(--a-accent-hi);border-color:var(--a-accent-hi)}
+#run-confirm .rc-actions #rc-cancel{background:var(--a-surface-2);color:var(--a-text)}
+#run-confirm .rc-actions #rc-cancel:hover:not(:disabled){background:var(--a-surface-3,var(--a-surface-2))}
+@media(pointer:coarse){
+  #run-confirm #rc-input,
+  #run-confirm .rc-actions .btn{height:36px!important;min-height:36px!important}
+}
+/* 窄屏：输入框吃掉行内剩余宽度，避免按钮组缩在最右、左边留一截空档 */
+@media(max-width:620px){
+  #run-confirm .rc-actions #rc-input{flex:1 1 auto;min-width:0}
+}
 details.run-note{margin:9px 0 0}details.run-note>summary{cursor:pointer;list-style:none;font-size:11.5px;color:var(--muted);padding:2px 0;user-select:none}
 details.run-note>summary::-webkit-details-marker{display:none}
 details.run-note>summary::before{content:"▸";color:var(--accent);margin-right:6px}
@@ -134,17 +180,18 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
           <div class="chart-legend-slot">
             <span class="chart-readout" id="chart-readout" aria-live="polite"></span>
             <div class="legend">
-              <span><i style="background:var(--accent)"></i>处理器</span>
-              <span><i style="background:var(--teal)"></i>硬盘</span>
-              <span title="风扇转速：按右侧百分比轴读数"><i style="background:var(--violet)"></i>转速</span>
+              <span><i style="background:var(--d-cpu)"></i>CPU</span>
+              <span><i style="background:var(--d-hdd)"></i>硬盘</span>
+              <span title="风扇转速：按右侧百分比轴读数"><i style="background:var(--d-fan)"></i>转速</span>
             </div>
           </div>
         </div>
         <div class="chart" id="chart">
-          <svg id="chart-svg" role="img" aria-label="处理器与硬盘温度、风扇转速趋势图"></svg>
+          <svg id="chart-svg" role="img" aria-label="CPU 与硬盘温度、风扇转速趋势图"></svg>
           <div class="cross" id="chart-cross"></div>
           <div class="tip" id="chart-tip"></div>
         </div>
+        <details class="help-fold"><summary>说明</summary><p class="help">近 20 分钟采样；虚线为 CPU 70℃ / 硬盘 50℃ 警戒线，悬停可看具体数值。</p></details>
       </div>
 
       <!-- 风扇温控：正面切档位，背面调四锚点曲线（结构对齐 fnOS-S2hwd 仓库） -->
@@ -175,7 +222,7 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
             </div>
             <div class="bar"><span class="fill" id="ov-fan-fill" style="width:0%"></span></div>
             <dl class="fan-rows" id="ov-fan-rows">
-              <div class="fan-row" data-src="cpu"><dt>处理器</dt><dd class="t" id="ov-fan-cpu-t">--</dd><dd class="a" id="ov-fan-cpu-a">--</dd><dd class="d" id="ov-fan-cpu-d">--</dd></div>
+              <div class="fan-row" data-src="cpu"><dt>CPU</dt><dd class="t" id="ov-fan-cpu-t">--</dd><dd class="a" id="ov-fan-cpu-a">--</dd><dd class="d" id="ov-fan-cpu-d">--</dd></div>
               <div class="fan-row" data-src="hdd"><dt>硬盘</dt><dd class="t" id="ov-fan-hdd-t">--</dd><dd class="a" id="ov-fan-hdd-a">--</dd><dd class="d" id="ov-fan-hdd-d">--</dd></div>
             </dl>
             <!-- 0.0.3.3：并入原扩展卡的后端实时采集信息（温控来源/取温通道/硬盘状态）。
@@ -213,18 +260,18 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
                   <td><input type="number" data-k="d4" value="100" min="30" max="100" disabled aria-label="硬盘全速点转速"></td>
                 </tr>
                 <tr data-curve="cpu">
-                  <td>处理器 ℃</td>
-                  <td><input type="number" data-k="t1" value="60" min="40" max="80" aria-label="处理器起转温度"></td>
-                  <td><input type="number" data-k="t2" value="65" min="40" max="80" aria-label="处理器第二锚点温度"></td>
-                  <td><input type="number" data-k="t3" value="72" min="40" max="80" aria-label="处理器第三锚点温度"></td>
-                  <td><input type="number" data-k="t4" value="80" min="40" max="80" aria-label="处理器全速温度"></td>
+                  <td>CPU ℃</td>
+                  <td><input type="number" data-k="t1" value="60" min="40" max="80" aria-label="CPU 起转温度"></td>
+                  <td><input type="number" data-k="t2" value="65" min="40" max="80" aria-label="CPU 第二锚点温度"></td>
+                  <td><input type="number" data-k="t3" value="72" min="40" max="80" aria-label="CPU 第三锚点温度"></td>
+                  <td><input type="number" data-k="t4" value="80" min="40" max="80" aria-label="CPU 全速温度"></td>
                 </tr>
                 <tr data-curve="cpu">
                   <td>转速 %</td>
-                  <td><input type="number" data-k="d1" value="30" min="30" max="100" disabled aria-label="处理器起转转速"></td>
-                  <td><input type="number" data-k="d2" value="30" min="30" max="100" aria-label="处理器第二锚点转速"></td>
-                  <td><input type="number" data-k="d3" value="70" min="30" max="100" aria-label="处理器第三锚点转速"></td>
-                  <td><input type="number" data-k="d4" value="100" min="30" max="100" disabled aria-label="处理器全速点转速"></td>
+                  <td><input type="number" data-k="d1" value="30" min="30" max="100" disabled aria-label="CPU 起转转速"></td>
+                  <td><input type="number" data-k="d2" value="30" min="30" max="100" aria-label="CPU 第二锚点转速"></td>
+                  <td><input type="number" data-k="d3" value="70" min="30" max="100" aria-label="CPU 第三锚点转速"></td>
+                  <td><input type="number" data-k="d4" value="100" min="30" max="100" disabled aria-label="CPU 全速点转速"></td>
                 </tr>
               </tbody>
             </table>
@@ -236,10 +283,11 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
             </div>
           </div>
         </div>
+        <details class="help-fold"><summary>说明</summary><p class="help">静音 / 性能为预设曲线；自定义可调四个锚点，CPU 与硬盘取较高档。</p></details>
       </section>
 
       <section class="card col-4" id="card-status" data-zone="judge" style="grid-column:1 / span 15;grid-row:2">
-        <div class="card-hd"><h2>服务状态</h2><span class="zone-badge" style="--zone:#378add">监控</span><span class="card-alert" id="svc-alert" hidden title="有服务需要关注">!</span><span class="sub" id="s-tag">系统正常</span><div class="spacer"></div><span class="chip" id="svc-sum"></span></div>
+        <div class="card-hd"><h2>服务状态</h2><span class="zone-badge" style="--zone:#378add">监控</span><span class="card-alert" id="svc-alert" hidden title="有服务需要关注">!</span><div class="spacer"></div><span class="sub" id="s-tag">系统正常</span><span class="chip" id="svc-sum"></span></div>
                 <div class="svc-pane" id="svc-pane">
           <div class="svc" id="s-services"></div>
         </div>
@@ -311,39 +359,80 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
           <div class="mini-time"><div class="k">计划开机</div><input type="time" id="sch-boot" aria-label="计划开机时间"></div>
         </div>
         <div class="mini-foot"><span>距下次关机</span><b id="sch-hint">—</b></div>
+        <details class="help-fold"><summary>说明</summary><p class="help">关机后由 RTC 唤醒开机；未启用时两项时间只保存、不生效。</p></details>
       </section>
 
       <section class="card col-4 zone-mark" data-zone="ops" id="card-info" style="--zone:#378add;grid-column:46 / span 15;grid-row:4">
-        <div class="card-hd"><h2>系统信息</h2><span class="zone-badge" style="--zone:#378add">监控</span></div>
+        <div class="card-hd"><h2>系统信息</h2><div class="spacer"></div></div>
+        <!-- 0.0.7.39：整卡重排为「身份块 / 属性表 / 状态带 / 页脚」四层。
+             身份块（设备名称 + 设备型号）是全卡唯一带底色的块；
+             CPU 型号 / 内存大小退回普通属性行，与系统版本同类；
+             网络 / 硬盘 / 端口收成一行三项的状态带；
+             启动时间用一条实线收尾。
+             跨度由 infoCellClass() 打的类名决定（6 列基础栅格），
+             数据全部取自 /api/state 现有字段，由 infoRows() 统一生成。 -->
         <div class="info-grid" id="info-grid"><span class="muted">正在读取设备信息…</span></div>
+        <details class="help-fold"><summary>说明</summary><p class="help">只读展示，每 2 秒刷新；端口可点击跳转到访问端口卡。</p></details>
       </section>
 
       <section class="card col-4 zone-mark" data-zone="ops" id="card-scripts" style="--zone:#888780;grid-column:1 / span 15;grid-row:4">
-        <div class="card-hd"><h2>脚本窗口</h2><span class="zone-badge" style="--zone:#888780">高级</span><span class="card-alert" id="scripts-alert" hidden title="有异常">!</span><div class="spacer"></div><span class="hd-dot"></span></div>
-        <div class="drop" id="drop">
-          <svg class="up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
-          拖入脚本或安装包到这里，或 <label class="filebtn">选择文件<input type="file" id="file" accept=".sh,.run,.txt" hidden></label>
-        </div>
-        <div class="script-list" id="scripts"></div>
-        <div class="trash" id="trash">
-          <button type="button" class="trash-hd" id="trash-hd" aria-expanded="false"><span class="ico"><svg class="ui-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4l-1.5-3M20 17h-4l1.5 3"/><path d="M4 7l2 3M20 17l-2-3"/><path d="M18 9a7 7 0 0 0-12-2M6 15a7 7 0 0 0 12 2"/></svg></span> 回收站 <b id="trash-n">0</b></button>
-          <div class="trash-body" id="trash-body" hidden>
-            <div class="trash-acts"><button type="button" id="trash-rest-all"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg> 全部还原</button><button type="button" id="trash-del-all" class="btn danger"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg> 全部清空</button></div>
-            <div class="trash-list" id="trash-list"></div>
-            <p class="help" id="trash-hint">装完或去重的旧文件在此：左键还原，右键还原/删除。</p>
+        <div class="card-hd"><h2>脚本窗口</h2><span class="zone-badge" style="--zone:#888780">高级</span><span class="card-alert" id="scripts-alert" hidden title="有异常">!</span><div class="spacer"></div></div>
+        <!-- 脚本卡翻面：正面脚本清单，背面回收站 / 提权确认卡，翻面不改卡片高度 -->
+        <div class="flip-inner" id="scripts-flip">
+          <div class="flip-face flip-front">
+            <div class="drop" id="drop">
+              <svg class="up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
+              拖入脚本或安装包到这里，或 <label class="filebtn">选择文件<input type="file" id="file" accept=".sh,.run,.txt" hidden></label>
+            </div>
+            <div class="script-list" id="scripts"></div>
+            <div class="trash" id="trash">
+              <button type="button" class="trash-hd" id="trash-hd" aria-pressed="false" title="翻到背面查看回收站"><span class="ico"><svg class="ui-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4l-1.5-3M20 17h-4l1.5 3"/><path d="M4 7l2 3M20 17l-2-3"/><path d="M18 9a7 7 0 0 0-12-2M6 15a7 7 0 0 0 12 2"/></svg></span> 回收站 <b id="trash-n">0</b></button>
+            </div>
+            <details class="help-fold"><summary>说明</summary><p class="help">拖入 .sh / .run 执行；会改动系统的脚本需输入 yes 确认。</p></details>
           </div>
-        </div>
-        <div class="run-confirm" id="run-confirm" role="group" aria-labelledby="rc-title" aria-hidden="true" hidden>
-          <div class="rc-hd"><b id="rc-title">这个脚本会改动系统</b><span class="rc-lv" id="rc-lv">会改系统</span></div>
-          <ul class="rc-list" id="rc-list"></ul>
-          <div class="rc-row"><span>确认要跑的话，输入 <b>yes</b> 再点继续：</span>
-            <input id="rc-input" autocomplete="off" spellcheck="false" placeholder="yes" aria-label="输入 yes 确认运行">
-            <button id="rc-go" type="button">继续运行</button><button id="rc-cancel" type="button" class="btn">取消</button></div>
+          <!-- 背面：回收站与提权确认卡共用一个面，同一时间只显示一个 -->
+          <div class="flip-face flip-back" id="scripts-backface" aria-hidden="true">
+            <div class="back-hd">
+              <b id="scripts-back-title">回收站</b>
+              <span class="back-meta" id="scripts-back-meta"></span>
+              <button type="button" class="back-btn" id="scripts-back-btn" title="返回脚本列表" aria-label="返回脚本列表"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>返回</span></button>
+            </div>
+            <div class="trash-body" id="trash-body" hidden>
+              <div class="trash-list" id="trash-list"></div>
+              <div class="trash-acts"><button type="button" id="trash-rest-all"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg> 全部还原</button><button type="button" id="trash-del-all" class="btn danger"><svg class="ui-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg> 全部清空</button></div>
+            </div>
+            <!-- 提权确认卡：点「运行」后翻到背面显示，输入 yes 才以 root 执行 -->
+            <div class="run-confirm" id="run-confirm" role="group" aria-labelledby="rc-warn rc-title" aria-hidden="true" hidden>
+              <!-- 警示条：图标 + 定性 + 脚本名。级别徽标只在「危险」时出现，
+                   正常档不再重复一遍「会改系统」——标题里已经说过一次。 -->
+              <div class="rc-banner">
+                <span class="rc-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.6 2.8 19.8h18.4L12 3.6Z"/><path d="M12 9.4v4.4M12 17.1v.2"/></svg></span>
+                <div class="rc-bt">
+                  <div class="rc-b1"><b id="rc-warn">这个脚本会改动系统</b><span class="rc-lv" id="rc-lv" hidden>危险</span></div>
+                  <code class="rc-name" id="rc-title">—</code>
+                </div>
+              </div>
+              <!-- 风险清单：带边框的面板，高度吃满剩余空间（条目多时面板内滚动），
+                   这样底部动作条不会孤零零地悬在一片空白下面。 -->
+              <div class="rc-sec">
+                <div class="rc-sec-hd"><span>将执行以下改动</span><b id="rc-n">0 项</b></div>
+                <ul class="rc-list" id="rc-list"></ul>
+              </div>
+              <div class="rc-foot">
+                <div class="rc-hint">输入 <b>yes</b> 后继续：脚本将以 <b>root</b> 身份运行，操作会记入审计日志。</div>
+                <div class="rc-actions">
+                  <input id="rc-input" autocomplete="off" spellcheck="false" placeholder="yes" aria-label="输入 yes 确认运行">
+                  <button id="rc-cancel" type="button" class="btn">取消</button>
+                  <button id="rc-go" type="button" class="btn primary" disabled>继续运行</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
       <section class="card col-4 zone-mark" data-zone="ops" id="card-term" style="--zone:#888780;grid-column:16 / span 15;grid-row:4">
-        <div class="card-hd"><h2>执行日志</h2><span class="zone-badge" style="--zone:#888780">高级</span><span class="card-alert" id="term-alert" hidden title="日志中有错误">!</span><div class="spacer"></div><div class="term-tabs" id="term-tabs" role="group" aria-label="日志视图"><button type="button" data-tab="live" aria-pressed="true">实时</button><button type="button" data-tab="history" aria-pressed="false">历史</button></div><span class="hd-dot"></span></div>
+        <div class="card-hd"><h2>执行日志</h2><span class="zone-badge" style="--zone:#888780">高级</span><span class="card-alert" id="term-alert" hidden title="日志中有错误">!</span><div class="spacer"></div><div class="term-tabs" id="term-tabs" role="group" aria-label="日志视图"><button type="button" data-tab="live" aria-pressed="true">实时</button><button type="button" data-tab="history" aria-pressed="false">历史</button></div></div>
         <div class="hist-bar" id="hist-bar">
           <span class="hist-count" id="hist-count">—</span>
           <button type="button" class="hist-clear" id="hist-clear" title="清空全部执行历史">
@@ -363,7 +452,7 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
       </section>
 
       <section class="card col-4 zone-mark" data-zone="ops" id="card-patches" style="--zone:#888780;grid-column:31 / span 15;grid-row:4">
-        <div class="card-hd"><h2>自定义模块</h2><span class="zone-badge" style="--zone:#888780">模块</span><span class="card-alert" id="patches-alert" hidden title="模块异常">!</span><div class="spacer"></div><span class="hd-dot"></span></div>
+        <div class="card-hd"><h2>自定义模块</h2><span class="zone-badge" style="--zone:#888780">模块</span><span class="card-alert" id="patches-alert" hidden title="模块异常">!</span><div class="spacer"></div></div>
         <div class="patch-modules" id="patches"></div>
         <details><summary>说明</summary><p class="help">在脚本窗口装好安装包后，模块在此单独启停；无模块时自动隐藏。</p></details>
       </section>
@@ -399,6 +488,23 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
   </div>
 </div>
 
+<!-- 0.0.7.44：应用内确认对话框，取代 10 处原生 confirm()。
+     原生 confirm 在嵌入式浏览器里会顶着「127.0.0.1:18899 显示」的标题、字体和配色
+     都与应用脱节，且不可定制。这里用同一套 modal 语言重做：警示条 + 正文 + 动作条。 -->
+<div id="ask" class="modal ask" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="ask-title" aria-describedby="ask-body">
+  <div class="modal-box ask-box">
+    <div class="ask-hd">
+      <span class="ask-ic" id="ask-ic" aria-hidden="true"></span>
+      <b id="ask-title">确认操作</b>
+    </div>
+    <p class="ask-body" id="ask-body"></p>
+    <div class="ask-acts">
+      <button class="btn" id="ask-cancel" type="button">取消</button>
+      <button class="btn primary" id="ask-ok" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
 <div id="edit" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-label="脚本内容">
   <div class="modal-box">
     <div class="modal-hd">
@@ -424,7 +530,7 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
   </div>
 </div>
 
-<script src="app.js?v=346"></script>
-<script src="cards.js?v=302"></script>
+<script src="app.js?v=394"></script>
+<script src="cards.js?v=303"></script>
 </body>
 </html>

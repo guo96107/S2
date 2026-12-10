@@ -1,16 +1,18 @@
 """真实设备 API 性能测试：延迟分布 + 并发读取。只读接口，不触发硬件写操作。
-用法：python s2-uitest/api-perf.py <cookie> [rounds] [concurrency]
+用法：S2_BASE_URL=http://<设备地址>:<端口> python s2-uitest/api-perf.py <cookie> [rounds] [concurrency]
 """
 import concurrent.futures
 import http.cookiejar
 import json
+import os
 import statistics
 import sys
 import time
 import urllib.error
+from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
-BASE = "http://192.168.2.37:18899"
+BASE = (os.environ.get("S2_BASE_URL") or "http://127.0.0.1:18899").rstrip("/")
 COOKIE = sys.argv[1]
 ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 30
 CONC = int(sys.argv[3]) if len(sys.argv) > 3 else 8
@@ -19,7 +21,7 @@ cj = http.cookiejar.CookieJar()
 opener = build_opener(HTTPCookieProcessor(cj))
 opener.add_handler(HTTPCookieProcessor(cj))
 # 直接注入会话 cookie，避免每次重新登录影响测量
-cookie = http.cookiejar.Cookie(0, "s2access", COOKIE, None, False, "192.168.2.37",
+cookie = http.cookiejar.Cookie(0, "s2access", COOKIE, None, False, urlsplit(BASE).hostname,
                                False, False, "/", True, False, None, True, None, None, {})
 cj.set_cookie(cookie)
 

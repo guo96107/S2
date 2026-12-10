@@ -1,21 +1,23 @@
 """稳定性/资源/弱网测试：持续轮询观察内存与延迟漂移 + 超时与断连行为。
-用法：python s2-uitest/stability-perf.py <cookie> [duration_sec]
+用法：S2_BASE_URL=http://<设备地址>:<端口> python s2-uitest/stability-perf.py <cookie> [duration_sec]
 """
 import http.cookiejar
 import json
+import os
 import statistics
 import sys
 import time
 import urllib.error
+from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
-BASE = "http://192.168.2.37:18899"
+BASE = (os.environ.get("S2_BASE_URL") or "http://127.0.0.1:18899").rstrip("/")
 COOKIE = sys.argv[1]
 DURATION = int(sys.argv[2]) if len(sys.argv) > 2 else 60
 
 cj = http.cookiejar.CookieJar()
 opener = build_opener(HTTPCookieProcessor(cj))
-cookie = http.cookiejar.Cookie(0, "s2access", COOKIE, None, False, "192.168.2.37",
+cookie = http.cookiejar.Cookie(0, "s2access", COOKIE, None, False, urlsplit(BASE).hostname,
                                False, False, "/", True, False, None, True, None, None, {})
 cj.set_cookie(cookie)
 

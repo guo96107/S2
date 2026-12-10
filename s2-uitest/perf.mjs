@@ -1,9 +1,9 @@
 // 真实浏览器性能测试：首屏 Navigation Timing / 资源加载 / Tab 切换 / 组件渲染
-// 用法：node s2-uitest/perf.mjs <cookie_value>
+// 用法：S2_BASE_URL=http://<设备地址>:<端口> node s2-uitest/perf.mjs <cookie_value>
 import { launch } from './cdp.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const BASE = 'http://192.168.2.37:18899';
+const BASE = (process.env.S2_BASE_URL || 'http://127.0.0.1:18899').replace(/\/+$/, '');
 const COOKIE = process.argv[2] || '';
 const s = await launch({ width: 1600, height: 1000 });
 const out = {};

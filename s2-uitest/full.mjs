@@ -3,7 +3,7 @@ import { launch, PROBE, SUMMARY } from './cdp.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
-const BASE = process.argv[2] || 'http://192.168.2.37:18899';
+const BASE = (process.env.S2_BASE_URL || process.argv[2] || 'http://127.0.0.1:18899').replace(/\/+$/, '');
 const OUT = process.argv[3] || 'F:\\VideDev\\s2-uitest\\out-full';
 const PWD = process.env.S2PWD || '';
 mkdirSync(OUT, { recursive: true });

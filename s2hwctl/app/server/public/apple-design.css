@@ -86,7 +86,7 @@ h1,h2,h3{letter-spacing:-.01em}
 .card{background:var(--a-surface);border:1px solid var(--a-line);border-radius:var(--a-r-card);
   padding:18px 20px;box-shadow:var(--a-shadow-2)}
 .card-hd{padding-bottom:12px;min-height:46px;border-bottom:1px solid var(--a-line)}
-.card-hd h2{font-size:15px;font-weight:650;color:var(--a-text)}
+.card-hd h2{font-size:15px;font-weight:600;color:var(--a-text)}
 .card-hd .sub{font-size:12px;color:var(--a-text-2)}
 .zone-badge{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;
   border:1px solid color-mix(in srgb,var(--zone) 38%,transparent)}
@@ -106,7 +106,7 @@ h1,h2,h3{letter-spacing:-.01em}
 .gauge .cut{stroke:var(--a-surface);stroke-width:1}
 .gauge .zw,.gauge .zc{stroke-width:2.2;opacity:.75}
 .gauge text{fill:var(--a-text-3);font-size:10px}
-.gauge .gv{font-size:32px;font-weight:650;letter-spacing:-.035em}
+.gauge .gv{font-size:32px;font-weight:600;letter-spacing:-.035em}
 .gauge .gv .gu{font-size:14px;font-weight:600;letter-spacing:0}
 .gauge .needle{fill:var(--a-green)}
 .gauge .hub{stroke-width:2.4}
@@ -122,14 +122,14 @@ h1,h2,h3{letter-spacing:-.01em}
 .seg button{border:0;border-right:0;border-radius:7px;padding:5px 12px;color:var(--a-text-2);font-weight:500;
   transition:background .18s var(--a-ease),color .18s var(--a-ease),box-shadow .18s var(--a-ease)}
 .seg button:last-child{border-right:0}
-.seg button[aria-pressed="true"]{background:var(--a-surface);color:var(--a-text);font-weight:650;
+.seg button[aria-pressed="true"]{background:var(--a-surface);color:var(--a-text);font-weight:600;
   box-shadow:0 1px 3px rgba(16,24,40,.16)}
 [data-theme="dark"] .seg button[aria-pressed="true"]{background:var(--a-surface-3);box-shadow:0 1px 3px rgba(0,0,0,.4)}
 @media(hover:hover){.seg button:hover:not([aria-pressed="true"]){color:var(--a-text);background:color-mix(in srgb,var(--a-surface) 60%,transparent)}}
 
 /* ---- 7. 按钮：主次分明，轻按反馈 ---- */
 .btn{border-radius:var(--a-r-ctl);border:1px solid var(--a-line-2);background:var(--a-surface);
-  color:var(--a-text);box-shadow:var(--a-shadow-1);font-weight:550;padding:8px 15px;
+  color:var(--a-text);box-shadow:var(--a-shadow-1);font-weight:500;padding:8px 15px;
   transition:transform .16s var(--a-ease),box-shadow .2s var(--a-ease),background .18s var(--a-ease)}
 .btn.sm{border-radius:8px}
 .btn.ghost{background:transparent;border-color:var(--a-line);box-shadow:none}
@@ -149,7 +149,7 @@ h1,h2,h3{letter-spacing:-.01em}
 .chart .gridline{stroke:var(--a-line)}
 .chart .axis{fill:var(--a-text-3)}
 .chart-stats b{background:var(--a-surface-2);border:1px solid var(--a-line);border-radius:999px;
-  padding:2px 9px;font-weight:650;color:var(--a-text)}
+  padding:2px 9px;font-weight:600;color:var(--a-text)}
 .legend{color:var(--a-text-2);font-weight:500}
 .legend i{border-radius:999px}
 
@@ -158,7 +158,7 @@ h1,h2,h3{letter-spacing:-.01em}
    改为读数带回到自然高度、由 space-between 把余量均匀分到各段，主数字留在卡的上半部。 */
 #ov-fan .flip-front{justify-content:space-between}
 #ov-fan .fan-read{flex:0 0 auto;gap:14px}
-#ov-fan .big{letter-spacing:-.035em;font-weight:650}
+#ov-fan .big{letter-spacing:-.035em;font-weight:600}
 #ov-fan .bar{height:8px;border-radius:999px;background:var(--a-surface-3);overflow:hidden}
 #ov-fan .bar>.fill{border-radius:999px}
 .fan-row{padding:10px 0}
@@ -173,7 +173,7 @@ input[type=range]{accent-color:var(--a-accent)}
 
 /* ---- 12. 日志 / 终端卡 ---- */
 .logbox{font-family:var(--a-font-num)}
-.term-tabs button[aria-pressed="true"]{font-weight:650}
+.term-tabs button[aria-pressed="true"]{font-weight:600}
 .tkill{border-radius:8px}
 
 /* ---- 13. Toast / 弹窗 ---- */

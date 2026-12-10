@@ -141,6 +141,9 @@ CARDS_LIVE = os.environ.get("S2_CARDS_DIR", "/usr/local/share/s2-cards")
 MOD_HOME = os.environ.get("S2_MOD_STATE", "/var/lib/s2-modules")
 MOD_INSTALLED = os.path.join(MOD_HOME, "installed")
 MOD_PENDING = os.path.join(MOD_HOME, "pending")
+# 0.0.7.42：用户主动删掉的 .sh / .run 进这里，不直接 os.remove。
+# 与 installed（装完自动收走）语义不同：这里是「删了但能还回来」，可还原、可彻底删除。
+SCRIPT_TRASH = os.path.join(MOD_HOME, "trash")
 
 # 内置一键脚本判定只认名字，不看目录（见文件末尾 BUILTIN_SCRIPT_NAMES）
 
@@ -347,6 +350,32 @@ def uptime_secs():
         return ""
 
 
+def sys_boot_time():
+    """系统启动时刻（设备本地时间），格式 'YYYY-MM-DD HH:MM'。
+
+    优先读 /proc/stat 的 btime（内核记录的开机 epoch 秒）；某些容器/裁剪系统
+    没有这一行时，退回「当前时间 − /proc/uptime」。取不到返回空串，交给前端
+    显示「—」，不猜一个时间出来。
+    """
+    btime = 0
+    try:
+        with open("/proc/stat", "r") as f:
+            for ln in f:
+                if ln.startswith("btime "):
+                    btime = float(ln.split()[1])
+                    break
+    except Exception:
+        pass
+    if not btime:
+        try:
+            btime = time.time() - float(uptime_secs())
+        except Exception:
+            btime = 0
+    if btime <= 0:
+        return ""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(btime))
+
+
 def safe_int(v, default=0):
     """0.0.2.9 数字参数容错：非数字字符串（''/nan/文本）统一回落默认值，
     避免 int() 抛 ValueError 被 dispatch 吞成模糊的“执行异常”。"""
@@ -461,7 +490,8 @@ def list_leds():
 
 
 # ---------------- 标准 sysfs 发现（不写死 GPIO / pwmchip / 网卡名） ----------------
-LED_LABEL_RE = re.compile(r"^(?:sata|hdd|disk)(\d*):(green|red|blue)$")
+# S2 只有槽1/槽2：空号 "" 视为槽1，sata3/sata4 等不再纳入盘位发现。
+LED_LABEL_RE = re.compile(r"^(?:sata|hdd|disk)([12]?):(green|red|blue)$")
 
 
 def _read_int(path, default=None):
@@ -490,7 +520,7 @@ def power_leds():
 
 
 def sata_led_map():
-    """按 label 找盘位灯：sata1:green / sata1:red ……，槽位号取自 label 本身。"""
+    """按 label 找盘位灯：只认 sata1/sata2（空号按槽1），槽位号取自 label 本身。"""
     out = {}
     if not os.path.isdir(LED_DIR):
         return out
@@ -715,6 +745,24 @@ def read_fan_status():
     d_disks = d.get("disks", "")
     if not d_disks:
         d_disks = disk_txt
+    # S2 只有槽1/槽2：旧快照/手工写入可能残留 sdc=、sdd=，出口按两槽白名单过滤。
+    raw_disks = str(d_disks).strip()
+    if re.match(r"^\d+$", raw_disks):
+        d_disks = str(min(2, int(raw_disks)))
+    else:
+        seen_slots = set()
+        kept = []
+        for part in raw_disks.split():
+            name, sep, val = part.partition("=")
+            if name not in ("sda", "sdb") or not sep or not re.match(r"^-?\d+$", val):
+                continue
+            if name in seen_slots:
+                continue
+            seen_slots.add(name)
+            kept.append(part)
+        d_disks = " ".join(kept[:2])
+    # 槽位状态同样只保留前两槽，避免前端渲染出「槽3 / 槽4」。
+    d_sata_state = " ".join(str(d.get("sata_state", "")).split()[:2])
     return {
         "cpu_temp": _temp_int(d_cpu),
         "hdd_max_temp": _temp_int(d_hdd),
@@ -724,7 +772,7 @@ def read_fan_status():
         "duty_source": d.get("source", "default"),
         "hdd_pwr": d.get("hdd_pwr", "unknown"),
         "disks": d_disks,
-        "sata_state": d.get("sata_state", ""),
+        "sata_state": d_sata_state,
         "power_led": d.get("power_led", ""),
     }
 
@@ -857,6 +905,67 @@ def sys_arch():
         return ""
 
 
+FNOS_VERSION_FILE = "/usr/trim/etc/version"
+
+
+def _read_version_number(path):
+    """从版本文件里抠出版本号，兼容飞牛可能出现的几种写法：
+
+    - 纯文本：`0.9.2` / `V0.9.2`
+    - key=value：`VERSION="0.9.2"` / `version=0.9.2`
+    - JSON：`{"version": "0.9.2", ...}`
+
+    只取第一个像版本号的片段，不做任何猜测性补全；读不到返回空串。
+    """
+    try:
+        with open(path, "r", errors="replace") as f:
+            raw = f.read(4096)
+    except Exception:
+        return ""
+    txt = (raw or "").strip()
+    if not txt:
+        return ""
+    # 优先按 version 键取（key=value 与 JSON 都覆盖）
+    m = re.search(r'["\']?version["\']?\s*[=:]\s*["\']?([0-9][0-9A-Za-z._\-]*)',
+                  txt, re.I)
+    if m:
+        return m.group(1).rstrip(".")
+    # 退回：第一个 x.y[.z] 形式的版本号
+    m = re.search(r'[Vv]?([0-9]+(?:\.[0-9]+){1,3}[0-9A-Za-z._\-]*)', txt)
+    return m.group(1).rstrip(".") if m else ""
+
+
+def sys_version():
+    """系统版本，飞牛显示「fnOS 0.9.2」。
+
+    版本号唯一来源是 /usr/trim/etc/version —— 飞牛自己的版本文件，
+    等价于用户在 SSH 里执行 `cat /usr/trim/etc/version` 看到的那个号。
+    前缀用系统自己的品牌名 fnOS（用户指定），不再用中文「飞牛」。
+    不再优先读 /etc/os-release：那是底层 Debian 的发行版信息
+    （NAME="Debian GNU/Linux"），对飞牛用户没有意义，还会显示成
+    "Debian GNU/Linux 12" 这种跟设备无关的东西。
+    飞牛版本文件读不到时，退回 os-release 的 NAME + VERSION_ID（非飞牛
+    发行版仍能显示发行版名），再取不到返回空串。
+    """
+    ver = _read_version_number(FNOS_VERSION_FILE)
+    if ver:
+        return "fnOS %s" % ver
+    kv = {}
+    try:
+        with open("/etc/os-release", "r", errors="replace") as f:
+            for ln in f:
+                k, _, v = ln.strip().partition("=")
+                if k and v:
+                    kv[k] = v.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    name = kv.get("NAME", "")
+    ver = kv.get("VERSION_ID", "")
+    if name and ver:
+        return name if ver in name else "%s %s" % (name, ver)
+    return name or ver or kv.get("PRETTY_NAME", "")
+
+
 def sys_kernel():
     """内核版本（真机形如 6.1.0-fnos）。platform.release 等价 uname -r，
     /proc/sys/kernel/osrelease 兜底。"""
@@ -869,22 +978,406 @@ def sys_kernel():
     return sysfs_read("/proc/sys/kernel/osrelease", "")
 
 
+# ---------------- CPU / GPU 概况（系统信息卡） ----------------
+# 口径约定：取不到的项一律返回 None，前端显示「—」。不猜、不用默认值填充，
+# 否则界面上分不清「这台机器没有」和「这台机器有但坏了」。
+#
+# CPU 占用率必须两次采样求差，所以要留一份上次的 /proc/stat 快照。
+# 刻意不走 _state_cached：那个缓存会把旧值返回给差分，算出来永远是 0。
+_CPU_SAMPLE = {"t": 0.0, "total": 0, "idle": 0}
+_CPU_LAST = {"usage": None}
+_CPU_LOCK = threading.Lock()
+# 间隔小于此值就不重算，避免多标签页并发轮询把分母压到 0 而出现假 100%。
+_CPU_MIN_GAP = 0.5
+
+
+# 0.0.7.28 后续调整：ARM 设备树 model 是「SoC + 整机型号」拼在一起的长串，
+# 例如 "Rockchip RK3568 WITXIAOHUI S2 Board NAS"。CPU 行只该显示 SoC，
+# 设备型号行只该显示整机名，两边不能再共用同一个字符串。
+_SOC_VENDOR = r"Rockchip|Allwinner|Amlogic|Actions|Nuvoton|Mediatek|Qualcomm|Hisilicon"
+_SOC_RE = re.compile(r"\b((?:%s)\s+[A-Za-z0-9]+)\b" % _SOC_VENDOR, re.I)
+
+
+def _soc_from_model(model):
+    """从设备树整机型号里取 SoC 代号：'Rockchip RK3568 WITXIAOHUI S2 Board NAS'
+    → 'Rockchip RK3568'。取不到返回空串（调用方原样退回整串）。"""
+    m = _SOC_RE.search(model or "")
+    return m.group(1) if m else ""
+
+
+def _product_from_model(model):
+    """从设备树整机型号里取整机名：'Rockchip RK3568 WITXIAOHUI S2 Board NAS'
+    → 'WITXIAOHUI S2 NAS'。只去掉开头的 SoC 代号与多余的 'Board' 字样，
+    其余按出厂原样保留，不猜型号。"""
+    s = re.sub(r"^(?:%s)\s+[A-Za-z0-9]+\s+" % _SOC_VENDOR, "", model or "", flags=re.I)
+    return re.sub(r"\bBoard\s+", "", s, flags=re.I).strip()
+
+
+def _cpu_model():
+    """CPU 型号。x86 在 /proc/cpuinfo 有 model name；ARM 常常只有 Hardware
+    或 Processor 这类泛化字段。最后才退回设备树 model —— 但那是整机型号，
+    只能取其中的 SoC 代号，否则 CPU 行会出现一长串板卡名。"""
+    try:
+        with open("/proc/cpuinfo", "r", errors="replace") as f:
+            txt = f.read()
+    except Exception:
+        txt = ""
+    for key in ("model name", "Hardware", "Processor", "cpu model"):
+        m = re.search(r"(?m)^\s*%s\s*:\s*(.+?)\s*$" % re.escape(key), txt)
+        if m:
+            v = m.group(1).strip()
+            if v:
+                return v
+    # 设备树 model 是带结尾 \0 的裸字符串，不能用 sysfs_read 的 strip
+    try:
+        with open("/proc/device-tree/model", "rb") as f:
+            model = f.read().replace(b"\x00", b"").decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+    return _soc_from_model(model) or model
+
+
+def _cpu_cores():
+    """核心数。数 /proc/cpuinfo 的 processor 行；失败退回 os.cpu_count。"""
+    try:
+        with open("/proc/cpuinfo", "r", errors="replace") as f:
+            n = sum(1 for ln in f if ln.startswith("processor"))
+        if n:
+            return n
+    except Exception:
+        pass
+    try:
+        return os.cpu_count() or 0
+    except Exception:
+        return 0
+
+
+def _cpu_freq_mhz(kind="scaling_cur_freq"):
+    """读 cpu0 的 cpufreq 节点（单位 kHz）换算成 MHz。
+    没有 cpufreq 驱动的机器（部分 ARM 内核裁剪掉了）返回 None。"""
+    v = _read_int("/sys/devices/system/cpu/cpu0/cpufreq/%s" % kind, None)
+    if not v:
+        return None
+    return int(round(v / 1000.0))
+
+
+def _cpu_usage():
+    """CPU 占用率（整数百分比）。按 /proc/stat 首行的两次差值计算：
+    idle 计入 idle+iowait，total 是全部时间片之和。
+    首次调用只建立基线返回 None；间隔不足 _CPU_MIN_GAP 也返回 None。"""
+    try:
+        with open("/proc/stat", "r") as f:
+            parts = f.readline().split()
+        if not parts or parts[0] != "cpu":
+            return None
+        vals = [int(x) for x in parts[1:11]]
+    except Exception:
+        return None
+    if len(vals) < 4:
+        return None
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    total = sum(vals)
+    now = time.monotonic()
+    with _CPU_LOCK:
+        prev_t, prev_total, prev_idle = _CPU_SAMPLE["t"], _CPU_SAMPLE["total"], _CPU_SAMPLE["idle"]
+        if not prev_total:
+            _CPU_SAMPLE.update(t=now, total=total, idle=idle)
+            return None
+        if (now - prev_t) < _CPU_MIN_GAP:
+            # /api/state 与 /api/sensor 会交替调用本函数。间隔太近时不重算，
+            # 但要返回上一次的结果而不是 None —— 返回 None 会让卡片一秒有数、
+            # 一秒变「—」，看上去像采集坏了。
+            return _CPU_LAST["usage"]
+        d_total = total - prev_total
+        d_idle = idle - prev_idle
+        _CPU_SAMPLE.update(t=now, total=total, idle=idle)
+        if d_total <= 0:
+            return _CPU_LAST["usage"]
+        val = max(0, min(100, int(round(100.0 * (d_total - d_idle) / d_total))))
+        _CPU_LAST["usage"] = val
+        return val
+
+
+def _load_avg():
+    """1 分钟平均负载，保留两位小数。"""
+    try:
+        with open("/proc/loadavg", "r") as f:
+            return round(float(f.read().split()[0]), 2)
+    except Exception:
+        return None
+
+
+def cpu_info():
+    """CPU 概况，供系统信息卡使用。任一项取不到就是 None。"""
+    return {
+        "model": _cpu_model(),
+        "cores": _cpu_cores(),
+        "cur_mhz": _cpu_freq_mhz("scaling_cur_freq"),
+        "max_mhz": _cpu_freq_mhz("cpuinfo_max_freq"),
+        "usage": _cpu_usage(),
+        "load": _load_avg(),
+    }
+
+
+# ---------------- 网络吞吐 / 磁盘读写（2026-12-06） ----------------
+# 顶部仪表条新增「网络吞吐」「磁盘读写」两块方形读数。内核只给累计计数器，
+# 速率必须靠两次采样做差：
+#   /proc/net/dev    每行 "iface: rx_bytes ... tx_bytes ..."，接收在第 1 个字段、
+#                    发送在第 9 个字段（冒号前是网卡名）
+#   /proc/diskstats  第 6 个字段 = 已读扇区、第 10 个 = 已写扇区、第 13 个 = io_ticks
+# 采样状态模块级共享：/api/state 与 /api/sensor 交替调用，各自维护基线会互相打断。
+_PROC_NET_DEV = "/proc/net/dev"
+_PROC_DISKSTATS = "/proc/diskstats"
+_IO_LOCK = threading.Lock()
+_IO_SAMPLE = {"t": 0.0, "net": None, "disk": None}
+_IO_LAST = {"net": None, "disk": None}
+_IO_MIN_GAP = 0.5          # 秒；短于这个间隔的差值会被噪声放大成跳变数字
+# 登录页阶段预热的首帧快照：/login 被请求时在后台采一份 sensor/status，
+# 登录后第一个 /api/sensor 与 /api/state 直接命中，省掉一轮 sysfs/配置扫描。
+# 快照只在服务端内存里，仍走原有鉴权接口下发，登录前拿不到任何数据。
+_BOOT_LOCK = threading.Lock()
+_BOOT_SNAPSHOT = {"t": 0.0, "sensor": None, "state": None}
+_BOOT_TTL = 20.0            # 秒；超过这个时长说明用户很久没输口令，快照作废
+_BOOT_REFRESH_GAP = 2.0     # 秒；登录页反复刷新时不重复采集
+_SECTOR_BYTES = 512        # diskstats 的扇区固定 512 字节，与物理扇区大小无关
+# 回环 / 容器 / 隧道不计入吞吐：docker0、veth* 会把同一份流量重复统计
+_NET_SKIP_RE = re.compile(r"^(?:lo|docker|veth|br-|virbr|tun|tap|wg|zt|ifb)")
+# 分区不算独立磁盘：sda1 的扇区已经含在 sda 里，重复累加会翻倍
+_PART_RE = re.compile(r"^(?:sd[a-z]+|vd[a-z]+|hd[a-z]+|xvd[a-z]+)\d+$"
+                      r"|^(?:nvme\d+n\d+|mmcblk\d+)p\d+$")
+# loop / ram / dm / md / sr 是虚拟设备或光驱，不代表真实磁盘吞吐
+_DISK_SKIP_RE = re.compile(r"^(?:loop|ram|zram|dm-|md|sr|fd|nbd)")
+# 「N 块磁盘」只数真盘（0.0.7.40）：mmcblk 是板载 eMMC 系统盘，
+# 算进去会让 1 块 SATA 盘的机器显示「2 块磁盘」，与「硬盘温度」那一栏
+# （diskCount 只认 sda/sdb）互相矛盾。吞吐仍按全部块设备统计。
+_PHYS_DISK_RE = re.compile(r"^(?:sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+)$")
+
+
+def _net_counters():
+    """累计 (接收字节, 发送字节)；一个真实网卡都没有时返回 None。"""
+    rx = tx = 0
+    seen = 0
+    try:
+        with open(_PROC_NET_DEV, "r", errors="replace") as f:
+            for ln in f:
+                name, sep, rest = ln.partition(":")
+                if not sep:
+                    continue
+                name = name.strip()
+                if not name or _NET_SKIP_RE.match(name):
+                    continue
+                cols = rest.split()
+                if len(cols) < 9:
+                    continue
+                try:
+                    rx += int(cols[0])
+                    tx += int(cols[8])
+                except ValueError:
+                    continue
+                seen += 1
+    except OSError:
+        return None
+    return (rx, tx) if seen else None
+
+
+def _disk_counters():
+    """{设备名: (读字节, 写字节, io_ticks)}；只含真实块设备。"""
+    out = {}
+    try:
+        with open(_PROC_DISKSTATS, "r", errors="replace") as f:
+            for ln in f:
+                p = ln.split()
+                if len(p) < 13:
+                    continue
+                name = p[2]
+                if _DISK_SKIP_RE.match(name) or _PART_RE.match(name):
+                    continue
+                try:
+                    out[name] = (int(p[5]) * _SECTOR_BYTES,
+                                 int(p[9]) * _SECTOR_BYTES,
+                                 int(p[12]))
+                except (ValueError, IndexError):
+                    continue
+    except OSError:
+        return None
+    return out or None
+
+
+def _iface_speed(iface):
+    """网卡协商速率（Mbps）。读不到（虚拟网卡会返回 -1 或报错）就是 None。"""
+    if not iface:
+        return None
+    try:
+        n = int(str(sysfs_read("/sys/class/net/%s/speed" % iface, "")).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def io_rates():
+    """网络吞吐与磁盘读写速率（字节/秒），供顶部两块方形读数使用。
+
+    返回 {"net": {...}|None, "disk": {...}|None}：
+      net  = {rx, tx, total, speed, iface}
+      disk = {read, write, total, busy, disks}
+    首次调用只建立基线，两块都是 None（前端显示「—」），下一拍才有数。
+    """
+    net = _net_counters()
+    disk = _disk_counters()
+    now = time.monotonic()
+    with _IO_LOCK:
+        prev_t, prev_net, prev_disk = _IO_SAMPLE["t"], _IO_SAMPLE["net"], _IO_SAMPLE["disk"]
+        if prev_t and (now - prev_t) < _IO_MIN_GAP:
+            # 两条轮询链路挨着调用时不重算，但要给上一拍的结果而不是 None，
+            # 否则界面会「一拍有数、一拍变 —」，看着像采集坏了。
+            return {"net": _IO_LAST["net"], "disk": _IO_LAST["disk"]}
+        _IO_SAMPLE.update(t=now, net=net, disk=disk)
+        if not prev_t or net is None or disk is None or prev_net is None or prev_disk is None:
+            return {"net": _IO_LAST["net"], "disk": _IO_LAST["disk"]}
+        dt = max(now - prev_t, 0.001)
+        iface = _default_iface()
+        net_out = {
+            "rx": int(round(max(0, net[0] - prev_net[0]) / dt)),
+            "tx": int(round(max(0, net[1] - prev_net[1]) / dt)),
+            "iface": iface,
+            "speed": _iface_speed(iface),
+        }
+        net_out["total"] = net_out["rx"] + net_out["tx"]
+        busy = 0
+        d_read = d_write = 0
+        for name, cur in disk.items():
+            prev = prev_disk.get(name)
+            if prev is None:
+                continue
+            d_read += max(0, cur[0] - prev[0])
+            d_write += max(0, cur[1] - prev[1])
+            # io_ticks 是「该盘有 IO 在跑」的毫秒数，差值占比即这一拍的忙碌度
+            d_ticks = cur[2] - prev[2]
+            if d_ticks > 0:
+                busy = max(busy, int(round(100.0 * d_ticks / (dt * 1000.0))))
+        disk_out = {
+            "read": int(round(d_read / dt)),
+            "write": int(round(d_write / dt)),
+            "busy": max(0, min(100, busy)),
+            # 块磁盘数按真盘口径（不含 eMMC）；一块真盘都没有时退回块设备数，
+            # 免得只有 eMMC 的机器一边显示读写速率、一边写「无磁盘」。
+            "disks": sum(1 for name in disk if _PHYS_DISK_RE.match(name)) or len(disk),
+        }
+        disk_out["total"] = disk_out["read"] + disk_out["write"]
+        _IO_LAST["net"] = net_out
+        _IO_LAST["disk"] = disk_out
+        return {"net": net_out, "disk": disk_out}
+
+
+def warm_boot_snapshot():
+    """登录页渲染时在后台采一份 sensor + status 快照，供登录后首帧复用。
+
+    由 server 的 /login 命中时起一个守护线程调用，不能阻塞登录页响应。
+    采集失败时只留 None，前端首帧会照常走真实接口，功能不受影响。
+    """
+    now = time.monotonic()
+    with _BOOT_LOCK:
+        if now - _BOOT_SNAPSHOT["t"] < _BOOT_REFRESH_GAP:
+            return
+    try:
+        sensor = collect_sensor()
+    except Exception:  # noqa
+        sensor = None
+    try:
+        status = collect_status()
+    except Exception:  # noqa
+        status = None
+    with _BOOT_LOCK:
+        _BOOT_SNAPSHOT.update(t=time.monotonic(), sensor=sensor, state=status)
+
+
+def take_boot_snapshot(op):
+    """取走并清空首帧快照（一次性，避免陈旧数据被后续轮询反复使用）。
+
+    op = "sensor" 或 "status"；快照超过 _BOOT_TTL 或未采到时返回 None，
+    调用方应回落到真实采集。
+    """
+    key = "sensor" if op == "sensor" else "state"
+    with _BOOT_LOCK:
+        if time.monotonic() - _BOOT_SNAPSHOT["t"] > _BOOT_TTL:
+            _BOOT_SNAPSHOT[key] = None
+            return None
+        data = _BOOT_SNAPSHOT.get(key)
+        _BOOT_SNAPSHOT[key] = None
+    return data
+
+
+def warmup_io_rates():
+    """服务启动时预热 IO 速率基线，让首屏两块读数直接显示真实速率。
+
+    io_rates() 的契约是「首次调用只建基线、返回 None」（避免开机第一秒
+    显示 0 B/s 像网卡坏掉）。但前端首帧 refresh()/refreshFull() 几乎同时
+    打 /api/sensor 与 /api/state，两次都落在基线窗口内，于是「网络吞吐」
+    「磁盘读写」两块读数要先空 2 秒才有数。这里在监听之前连采两次
+    （间隔略大于 _IO_MIN_GAP），把 _IO_LAST 填成真实速率，之后首帧任一
+    请求都能直接拿到数。/proc 不可用时静默跳过，维持原有的 None 降级。
+    """
+    try:
+        io_rates()
+        time.sleep(_IO_MIN_GAP + 0.08)
+        io_rates()
+    except Exception:
+        pass
+
+
+def host_model():
+    """设备型号（硬件出厂标识），不是主机名 —— 主机名是用户自己设的，
+    换个名字型号也不会变。ARM 读设备树 model（如 "Wocyber S2"），
+    x86 读 DMI 的 product_name / board_name / sys_vendor。
+    都取不到返回空串，前端退回主机名，不让这一格空着。"""
+    try:
+        with open("/proc/device-tree/model", "rb") as f:
+            m = f.read().replace(b"\x00", b"").decode("utf-8", "replace").strip()
+        if m:
+            # 去掉 SoC 前缀和 Board 字样；若清洗后为空则保留原始串
+            return _product_from_model(m) or m
+    except Exception:
+        pass
+    # x86 DMI：OEM 没填时会留下这些占位串，当空处理
+    _placeholder = ("to be filled by o.e.m.", "system product name",
+                    "default string", "not specified", "unknown")
+    for p in ("/sys/class/dmi/id/product_name",
+              "/sys/class/dmi/id/board_name",
+              "/sys/class/dmi/id/sys_vendor"):
+        v = sysfs_read(p, "").strip()
+        if v and v.lower() not in _placeholder:
+            return v
+    return ""
+
+
 def collect_sensor():
     """仅返回实时传感器数据——温度、转速、服务、网络链路、灯光覆盖。
-    不读配置文件、不扫脚本/补丁目录。供前端 2 秒轮询使用。"""
+    不读配置文件、不扫脚本/补丁目录。供前端 2 秒轮询使用。
+
+    0.0.7.29：这里也要带 cpu/gpu。前端 refresh() 每 2 秒拿本接口的数据去刷
+    系统信息卡，只给 status 带 cpu/gpu 的话，首帧正确、第二帧就因字段缺失
+    把整块隐藏了。采样状态是模块级共享的，两个接口交替调用不会算错。"""
     fs = read_fan_status()
     mp, mu, mt = mem_info()
+    io = io_rates()
     return {
         "root": is_root(),
         "uid": os.geteuid(),
         "hostname": sysfs_read("/proc/sys/kernel/hostname", ""),
         "arch": sys_arch(),
         "kernel": sys_kernel(),
+        "sys_version": sys_version(),
+        "boot_time": sys_boot_time(),
+        "cpu": cpu_info(),
+        "host_model": host_model(),
         "port": os.environ.get("PORT", ""),
         "agent": os.environ.get("S2_AGENT_URL", ""),
         "mem_pct": mp,
         "mem_used": mu,
         "mem_total": mt,
+        # 顶部「网络吞吐」「磁盘读写」两块方形读数；首次采样为 None，前端显示 —
+        "net_io": io["net"],
+        "disk_io": io["disk"],
         "cpu_temp": fs["cpu_temp"],
         "hdd_max_temp": fs["hdd_max_temp"],
         "fan_level": fs["fan_level"],
@@ -917,12 +1410,26 @@ def collect_sensor():
 
 def collect_status():
     fs = read_fan_status()
+    mp, mu, mt = mem_info()
+    io = io_rates()
     st = {
         "root": is_root(),
         "uid": os.geteuid(),
         "hostname": sysfs_read("/proc/sys/kernel/hostname", ""),
         "arch": sys_arch(),
         "kernel": sys_kernel(),
+        "sys_version": sys_version(),
+        "boot_time": sys_boot_time(),
+        # CPU / 内存在 status 与 sensor 里都返回：前端两条轮询链路都会刷系统信息卡，
+        # 只在其中一条带字段的话，另一条一到就会因缺字段把整块隐藏。
+        # 占用率的采样状态是模块级共享的，交替调用不影响差分。
+        "cpu": cpu_info(),
+        "host_model": host_model(),
+        "mem_pct": mp,
+        "mem_used": mu,
+        "mem_total": mt,
+        "net_io": io["net"],
+        "disk_io": io["disk"],
         "uptime": uptime_secs(),
         "services": {s: service_active(s) for s in HW_SERVICES},
         "leds": list_leds(),
@@ -1379,14 +1886,230 @@ def discard_installed(name):
     return True, "已彻底删除 %s" % name
 
 
-def _installed_bulk(fn, verb):
+# ---------------- 脚本回收站（用户主动删掉的 .sh / .run）----------------
+# 0.0.7.42：脚本窗口里点「删除」不再 os.remove —— .sh / .run 一律先搬到这里，
+# 回收站里可还原、可彻底删除。与 MOD_INSTALLED（装完自动收走）分开存：
+# 两者同名文件不会互相覆盖，界面也能按来源区分。
+SCRIPT_TRASH_INDEX = os.path.join(SCRIPT_TRASH, ".index.json")
+
+
+def _script_trash_index():
+    """回收站索引：stored 名 → {name: 原名, origin: 原目录, mtime}。
+
+    索引文件坏了就当作空，回收站里的文件由 script_trash_items() 自动认领，
+    不会因为一个 json 坏掉就把用户删掉的文件变成看不见的幽灵。
+    """
+    try:
+        with open(SCRIPT_TRASH_INDEX, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa
+        return {}
+
+
+def _save_script_trash_index(idx):
+    os.makedirs(SCRIPT_TRASH, exist_ok=True)
+    _atomic_write(SCRIPT_TRASH_INDEX, json.dumps(idx, ensure_ascii=False, indent=2))
+
+
+def _is_heal_pkg_name(nm):
+    """自愈包安装包判定：S2自愈包-*.run（版本号可升级，按前缀 + .run 认）。
+
+    兼容回收站里的改名副本 name-2.run / name-3.run：先把结尾的 -N 去掉再判。
+    """
+    base = os.path.basename(str(nm or ""))
+    stem, ext = os.path.splitext(base)
+    if ext.lower() != ".run":
+        return False
+    return re.sub(r"-\d+$", "", stem).startswith("S2自愈包")
+
+
+def _prune_old_heal_pkgs(idx, keep=None):
+    """回收站只保留最后删除的一份自愈包，其余旧副本真删。
+
+    keep 指定本次新删的那份（一定是最新的）；没有 keep 时按索引 mtime
+    （删除时刻）取最新那份。返回被清掉的 stored 名列表。
+    """
+    heal = []
+    for stored, meta in idx.items():
+        if not isinstance(meta, dict):
+            continue
+        orig = str(meta.get("name") or stored)
+        if not _is_heal_pkg_name(orig) and not _is_heal_pkg_name(stored):
+            continue
+        heal.append((stored, int(meta.get("mtime") or 0)))
+    if len(heal) <= 1:
+        return []
+    names = {n for n, _ in heal}
+    keeper = keep if keep in names else max(heal, key=lambda x: x[1])[0]
+    removed = []
+    for stored, _ in heal:
+        if stored == keeper:
+            continue
+        p = os.path.join(SCRIPT_TRASH, stored)
+        if not os.path.isfile(p):
+            idx.pop(stored, None)
+            continue
+        try:
+            os.remove(p)
+        except OSError:
+            continue  # 删不掉就先别动索引，留着下次再清
+        idx.pop(stored, None)
+        removed.append(stored)
+    return removed
+
+
+def trash_script(src):
+    """用户主动删除脚本/安装包：整体搬进回收站，不直接删。
+
+    同名文件可以反复删：回收站里第二份自动改名 name-2.sh，索引记着原名和
+    原目录，还原时按原样放回去，不会覆盖脚本区现有文件。
+    唯一例外是「自愈包」：它只是可重新下载的安装包，反复删没意义，回收站
+    只保留最后删除的那一份，旧副本自动真删，不让界面堆出三条同名条目。
+    """
+    nm = os.path.basename(str(src or ""))
+    if not nm.lower().endswith((".sh", ".run")):
+        return False, "只有 .sh / .run 能移入回收站"
+    if not os.path.isfile(src):
+        return False, "文件不存在：%s" % nm
+    origin = os.path.abspath(os.path.dirname(src))
+    idx = _script_trash_index()
+    stem, ext = os.path.splitext(nm)
+    stored, n = nm, 2
+    while os.path.exists(os.path.join(SCRIPT_TRASH, stored)) or stored in idx:
+        stored = "%s-%d%s" % (stem, n, ext)
+        n += 1
+    removed = []
+    try:
+        os.makedirs(SCRIPT_TRASH, exist_ok=True)
+        shutil.move(src, os.path.join(SCRIPT_TRASH, stored))
+        idx[stored] = {"name": nm, "origin": origin, "mtime": int(time.time())}
+        if _is_heal_pkg_name(nm):
+            # 只留最后删除的这一份；之前攒下的旧副本真删掉
+            removed = _prune_old_heal_pkgs(idx, keep=stored)
+        _save_script_trash_index(idx)
+    except (OSError, shutil.Error) as e:
+        return False, "移入回收站失败：%s" % e
+    msg = "已移入回收站：%s（可在回收站还原或彻底删除）" % nm
+    if removed:
+        msg += "；已自动清理 %d 份旧自愈包" % len(removed)
+    return True, msg
+
+
+def script_trash_items():
+    """回收站里用户删掉的 .sh / .run，条目形状与 installed_items() 对齐。"""
+    out = []
+    idx = _script_trash_index()
+    dirty = False
+    try:
+        names = sorted(os.listdir(SCRIPT_TRASH))
+    except OSError:
+        return out
+    for nm in names:
+        if nm.startswith(".") or not nm.lower().endswith((".sh", ".run")):
+            continue
+        p = os.path.join(SCRIPT_TRASH, nm)
+        if not os.path.isfile(p):
+            continue
+        try:
+            size = os.path.getsize(p)
+            mtime = int(os.path.getmtime(p))
+        except OSError:
+            continue
+        meta = idx.get(nm)
+        if not isinstance(meta, dict):
+            # 索引写失败时留下的孤儿文件：按默认脚本区认领，不让它变成幽灵。
+            meta = {"name": nm, "origin": SHARE_SCRIPTS or SCRIPTS_DIR,
+                    "mtime": mtime}
+            idx[nm] = meta
+            dirty = True
+        out.append({"name": nm, "title": str(meta.get("name") or nm),
+                    "kind": "script", "ext": os.path.splitext(nm)[1].lower(),
+                    "origin": str(meta.get("origin") or ""), "path": p,
+                    "size": size, "mtime": mtime})
+    for nm in list(idx):
+        if not os.path.isfile(os.path.join(SCRIPT_TRASH, nm)):
+            idx.pop(nm, None)
+            dirty = True
+    # 自愈包只允许留最后删除的一份：这里顺手清掉历史遗留的旧副本
+    # （例如升级前 trash_script 还没做清理时攒下的 name-2/-3），界面不再堆叠。
+    pruned = _prune_old_heal_pkgs(idx)
+    if pruned:
+        gone = set(pruned)
+        out = [i for i in out if i["name"] not in gone]
+        dirty = True
+    if dirty:
+        try:
+            _save_script_trash_index(idx)
+        except OSError:
+            pass
+    return sorted(out, key=lambda x: -x.get("mtime", 0))
+
+
+def all_trash_items():
+    """界面回收站：装完自动收走的 + 用户主动删掉的，按时间倒序合并。"""
+    return sorted(installed_items() + script_trash_items(),
+                  key=lambda x: -x.get("mtime", 0))
+
+
+def restore_script_trash(name):
+    """把用户删掉的脚本放回原目录；原目录没了就回脚本区。"""
+    name = _mod_basename(name)
+    p = os.path.join(SCRIPT_TRASH, name)
+    if not os.path.isfile(p):
+        return False, "回收站里没有 %s" % name
+    meta = _script_trash_index().get(name) or {}
+    orig = str(meta.get("name") or name)
+    origin = str(meta.get("origin") or "")
+    dst_dir = origin if origin and os.path.isdir(origin) else (SHARE_SCRIPTS or SCRIPTS_DIR)
+    if not dst_dir:
+        return False, "找不到原脚本目录，%s 留在回收站" % name
+    dst = os.path.join(dst_dir, orig)
+    if os.path.exists(dst):
+        return False, "脚本区已有同名文件：%s" % orig
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        shutil.move(p, dst)
+        idx = _script_trash_index()
+        idx.pop(name, None)
+        _save_script_trash_index(idx)
+    except (OSError, shutil.Error) as e:
+        return False, "还原失败：%s" % e
+    return True, "已还原到脚本区：%s" % orig
+
+
+def discard_script_trash(name):
+    """回收站里单项真删 —— 只有用户明确点了才删。"""
+    name = _mod_basename(name)
+    p = os.path.join(SCRIPT_TRASH, name)
+    if not os.path.isfile(p):
+        return False, "回收站里没有 %s" % name
+    try:
+        os.remove(p)
+        idx = _script_trash_index()
+        idx.pop(name, None)
+        _save_script_trash_index(idx)
+    except OSError as e:
+        return False, "删除失败：%s" % e
+    return True, "已彻底删除 %s" % name
+
+
+def _restore_trash_any(name, kind=""):
+    return restore_script_trash(name) if kind == "script" else restore_installed(name)
+
+
+def _discard_trash_any(name, kind=""):
+    return discard_script_trash(name) if kind == "script" else discard_installed(name)
+
+
+def _installed_bulk(fn, verb, items=None):
     """回收站整批操作：逐条跑，成功失败都数清，别一句"完成"盖住半失败。"""
-    items = installed_items()
+    items = items if items is not None else all_trash_items()
     if not items:
         return True, "回收站是空的，没什么可%s" % verb
     done, fail = 0, []
     for it in items:
-        ok, msg = fn(it["name"])
+        ok, msg = fn(it["name"], it.get("kind", ""))
         if ok:
             done += 1
         else:
@@ -1400,11 +2123,11 @@ def _installed_bulk(fn, verb):
 
 
 def restore_all_installed():
-    return _installed_bulk(restore_installed, "还原")
+    return _installed_bulk(_restore_trash_any, "还原")
 
 
 def discard_all_installed():
-    return _installed_bulk(discard_installed, "清空")
+    return _installed_bulk(_discard_trash_any, "清空")
 
 
 _MOD_TAIL_VER = re.compile(r"[-\s]v?\d+(\.\d+){1,3}$")

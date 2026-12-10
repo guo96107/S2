@@ -4,7 +4,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const OUT = 'F:\\VideDev\\s2-uitest\\out-visual';
 import { mkdirSync } from 'node:fs'; mkdirSync(OUT, { recursive: true });
 const s = await launch();
-await s.goto('http://192.168.2.37:18899/?t=' + Date.now());
+const BASE = (process.env.S2_BASE_URL || 'http://127.0.0.1:18899').replace(/\/+$/, '');
+await s.goto(BASE + '/?t=' + Date.now());
 await sleep(3000); await s.eval(PROBE);
 const clip = async (name, sel, pad = 60) => {
   const r = await s.eval(`(()=>{const e=${sel.startsWith('js:') ? sel.slice(3) : 'document.querySelector(' + JSON.stringify(sel) + ')'};e.scrollIntoView({block:'center'});const b=e.getBoundingClientRect();return {x:b.left,y:b.top,w:b.width,h:b.height}})()`);

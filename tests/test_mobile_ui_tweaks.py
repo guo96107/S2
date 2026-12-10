@@ -44,7 +44,7 @@ class MobileUITweaksTests(unittest.TestCase):
 
     def test_buzzer_label_rule_does_not_need_has(self):
         self.assertIn(
-            "#card-buzzer .big .ms-label{font-size:10.5px!important}",
+            "#card-buzzer .big .ms-label{font-size:11px!important}",
             self.css,
         )
         # 0.0.7.17 signature: dropped entirely by WebViews without :has().
@@ -58,16 +58,17 @@ class MobileUITweaksTests(unittest.TestCase):
         m = re.search(r"@media\(max-width:620px\)\{\s*"
                       r"#card-term,#card-patches\{min-height:60vh!important;"
                       r"max-height:60vh!important\}\s*"
-                      r"#card-buzzer \.big \.ms-label\{font-size:10\.5px!important\}\s*\}",
+                      r"#card-buzzer \.big \.ms-label\{font-size:11px!important\}\s*\}",
                       self.css)
         self.assertIsNotNone(m, "mobile rules are missing or no longer grouped")
 
     def test_versioned_assets_are_bumped(self):
-        self.assertIn('href="style.css?v=312"', self.html)
-        self.assertIn('href="linear-design.css?v=258"', self.html)
-        self.assertIn('src="app.js?v=346"', self.html)
+        self.assertIn('href="style.css?v=316"', self.html)
+        self.assertIn('href="linear-design.css?v=326"', self.html)
+        self.assertIn('src="app.js?v=394"', self.html)
         self.assertNotIn('href="style.css?v=311"', self.html)
-        self.assertNotIn('src="app.js?v=345"', self.html)
+        self.assertNotIn('href="linear-design.css?v=279"', self.html)
+        self.assertNotIn('src="app.js?v=357"', self.html)
 
     def test_range_container_does_not_turn_blue(self):
         # The 28px input box must not get a focus outline or UA tap highlight;

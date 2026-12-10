@@ -39,7 +39,7 @@ DTB 已把 `gpio-leds`（含 buzzer）、`pwm-fan` 做成标准节点，所以�
 
 - LED / 蜂鸣器：`/sys/class/leds`，按 **label** 发现（`power:green`、`sata1:green`、`buzzer`…），不认 GPIO 号；
 - 风扇：`/sys/class/hwmon/hwmon*/pwm1`（0-255）+ `thermal_zone*/temp`；每拍回读 pwm1 纠偏，CPU 到 `trip_point_*_temp`（passive）时自己满转，**不写 `cooling_device`、不以 `cur_state>0` 判接管**（真机上 pwm-fan 的 cur_state 会跟着 pwm1 走）；
-- 硬盘温度：逐盘读取 `/dev/sda`、`/dev/sdb` 的 SMART 温度；先检查电源状态，活动盘使用 `smartctl -n standby` 读取，休眠盘只显示该盘最后一次活动时缓存的温度，不读取 `drivetemp` 温度节点；
+- 硬盘温度：`drivetemp` 暴露的 `temp1_input`，不调 smartctl（避免唤醒休眠盘）；
 - 网络：`/sys/class/net/*/carrier`，按默认路由网卡，不写死 `eth0`；
 - RTC：`/sys/class/rtc/rtc*/wakealarm`。
 
@@ -97,7 +97,9 @@ appcenter-cli install-fpk s2hwctl.fpk
 appcenter-cli start s2hwctl
 ```
 
-安装向导可设置端口（默认 18899）和独立网页访问口令。进入控制台后无需再次输入系统账号密码；脚本以控制台服务权限执行。日志下方输入栏仅用于应答运行中的脚本，未知脚本仍需确认风险清单。
+安装向导可设置端口（默认 18899）、是否安装开机灯光服务。**不再设置访问口令**：
+脚本窗口默认关闭（`->`），要开窗就在页面最下面那个输入栏输这台设备的系统账号密码 ——
+管理员账号密码 → `#>` root，普通账号密码 → `$>` 普通权限；`$>` 遇到要 root 的脚本会再要管理员密码。
 
 > **ARM 说明**：manifest 里 `platform=arm`（R5S 是 arm64）。若应用中心提示架构不匹配，
 > 把 manifest 改成 `platform=all` 重新打包即可。

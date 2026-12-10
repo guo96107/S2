@@ -17,6 +17,8 @@
                  （S2_EXEC_LOG 可改路径；不可写时回落到 <base>/s2-scripts-exec.log）
   5. 降权        只声明 root=1 的才以 root 跑；其余一律降为 wocyber_S2(994:901)。
                  拿不到该用户 → 直接拒执行（fail closed），不退回 root。
+                 网页端显式勾选「以 root 运行」并输入 yes 的场景，由 server.py
+                 单独覆盖 sudo=1 并写 mode=web-root 审计记录（本模块默认值不变）。
 
 存量豁免：安装时给既有脚本"领证"（<base>/s2-scripts.allow：名字 + sha256 + flags + sudo）。
 领了证只校 sha，且**默认 sudo=1** —— 历史包原本就以 root 跑，行为不变。

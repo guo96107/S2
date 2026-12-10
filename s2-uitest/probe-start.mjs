@@ -1,7 +1,8 @@
 import { launch, PROBE } from './cdp.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 const s = await launch();
-await s.goto('http://192.168.2.37:18899/?t=' + Date.now());
+const BASE = (process.env.S2_BASE_URL || 'http://127.0.0.1:18899').replace(/\/+$/, '');
+await s.goto(BASE + '/?t=' + Date.now());
 await sleep(3000);
 await s.eval(PROBE);
 for (const name of ['00-', '10-']) {

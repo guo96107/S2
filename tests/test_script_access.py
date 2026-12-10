@@ -33,6 +33,24 @@ class ScriptAccessTests(unittest.TestCase):
         hw.share_scripts_dir = lambda: ''
         hw.CARDS_PENDING = cls.tmp.name
         hw.is_root = lambda: True
+        # /api/script/delete 与 /api/installed/* 用到的桩：这套测试只验路由分发，
+        # 真正的搬移/还原逻辑由 test_script_trash.py 直接对 hwctl 验证。
+        hw.MOD_PENDING = str(Path(cls.tmp.name) / 'pending')
+        hw.SCRIPT_TRASH = str(Path(cls.tmp.name) / 'trash')
+        hw.HEAL_PKG_NAME = 'S2自愈包-1.1.17-r10.run'
+        hw.list_scripts = lambda: []
+        hw.installed_items = lambda: []
+        hw.script_trash_items = lambda: []
+        hw.all_trash_items = lambda: []
+        hw.trash_script = lambda src: (True, '已移入回收站')
+        hw.restore_script_trash = lambda name: (True, '已还原到脚本区')
+        hw.discard_script_trash = lambda name: (True, '已彻底删除')
+        hw.restore_installed = lambda name: (True, '已还原')
+        hw.discard_installed = lambda name: (True, '已彻底删除')
+        hw.restore_pending = lambda name, kind='module': (True, '已装回')
+        hw.discard_pending = lambda name: (True, '已丢弃')
+        hw.restore_all_installed = lambda: (True, '已全部还原')
+        hw.discard_all_installed = lambda: (True, '已全部清空')
         modules = {'hwctl': hw}
         if sys.platform == 'win32':
             modules.update({name: types.ModuleType(name) for name in ('fcntl', 'termios', 'pty', 'pwd')})
@@ -231,6 +249,83 @@ class ScriptAccessTests(unittest.TestCase):
                 setuid.assert_not_called()
         finally:
             os.chdir(old_cwd)
+
+    # ---- 0.0.7.42 网页显式提权 ----
+    def test_web_root_requires_both_confirm_and_root(self):
+        """只勾不用 yes、或只用 yes 不勾，都不能提权。"""
+        self.script.write_text('#!/bin/bash\necho sample\n', encoding='utf-8')
+        cookie = self.login()
+
+        # 无风险脚本：只传 root=yes（没有 confirm=yes）→ 不提权
+        _, _, data = self.request('/api/script/start',
+                                  {'name': 'sample.sh', 'root': 'yes'}, cookie)
+        self.assertTrue(data['ok'])
+        self.assertEqual(self.s._pty_run.call_args.kwargs['sudo'], 0)
+        self.assertEqual(self.gate.log_exec.call_args.kwargs['mode'], 'service')
+
+        # 只传 confirm=yes（没有 root=yes）→ 不提权
+        _, _, data = self.request('/api/script/start',
+                                  {'name': 'sample.sh', 'confirm': 'yes'}, cookie)
+        self.assertTrue(data['ok'])
+        self.assertEqual(self.s._pty_run.call_args.kwargs['sudo'], 0)
+
+        # 两者同时成立 → 提权，审计标记 web-root
+        _, _, data = self.request('/api/script/start',
+                                  {'name': 'sample.sh', 'confirm': 'yes', 'root': 'yes'}, cookie)
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['gate']['mode'], 'web-root')
+        self.assertEqual(self.s._pty_run.call_args.kwargs['sudo'], 1)
+        self.assertEqual(self.gate.log_exec.call_args.kwargs['sudo'], 1)
+        self.assertEqual(self.gate.log_exec.call_args.kwargs['mode'], 'web-root')
+
+    def test_web_root_risk_script_still_needs_yes(self):
+        """有风险的脚本即使勾了 root，没敲 yes 仍必须停在确认闸。"""
+        self.script.write_text('#!/bin/bash\ntouch /tmp/s2-regression\n', encoding='utf-8')
+        cookie = self.login()
+        _, _, data = self.request('/api/script/start',
+                                  {'name': 'sample.sh', 'root': 'yes'}, cookie)
+        self.assertEqual(data['code'], 'need_confirm')
+
+    # ---- 0.0.7.42 删除进回收站 ----
+    def test_script_delete_moves_to_trash_instead_of_removing(self):
+        """脚本窗口删除必须走 hwctl.trash_script，磁盘上的文件不能被直接抹掉。"""
+        self.script.write_text('#!/bin/bash\necho sample\n', encoding='utf-8')
+        cookie = self.login()
+        with patch.object(self.s.hwctl, 'trash_script',
+                          return_value=(True, '已移入回收站：sample.sh')) as trash:
+            status, _, data = self.request('/api/script/delete',
+                                           {'name': 'sample.sh'}, cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(data['ok'])
+        self.assertIn('移入回收站', data['msg'])
+        self.assertIn('items', data)
+        trash.assert_called_once_with(str(self.script))
+        self.assertTrue(self.script.is_file())
+
+    def test_installed_restore_dispatches_by_kind(self):
+        """回收站还原按 kind 分流；老前端不带 kind 时按文件所在区兜底。"""
+        cookie = self.login()
+        trash_dir = Path(self.s.hwctl.SCRIPT_TRASH)
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        stored = trash_dir / 'sample.sh'
+        stored.write_text('#!/bin/bash\n', encoding='utf-8')
+        try:
+            with patch.object(self.s.hwctl, 'restore_script_trash',
+                              return_value=(True, '已还原到脚本区')) as restore:
+                _, _, data = self.request('/api/installed/restore',
+                                          {'name': 'sample.sh', 'kind': 'script'}, cookie)
+            self.assertTrue(data['ok'])
+            self.assertEqual(data['msg'], '已还原到脚本区')
+            restore.assert_called_once_with('sample.sh')
+
+            with patch.object(self.s.hwctl, 'restore_script_trash',
+                              return_value=(True, '已还原到脚本区')) as restore:
+                _, _, data = self.request('/api/installed/restore',
+                                          {'name': 'sample.sh'}, cookie)
+            restore.assert_called_once_with('sample.sh')
+        finally:
+            stored.unlink(missing_ok=True)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

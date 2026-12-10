@@ -12,6 +12,7 @@ APP_REPL = {n: W / "app" / n for n in (
     "server/hwctl.py",
     "server/s2gate.py",
     "server/public/style.css",
+    "server/public/cards.css",
     "server/public/app.js",
     "server/public/index.html",
     "server/server.py",
@@ -40,10 +41,17 @@ PKG_REPL = {
     "cmd/install_callback": W / "pkg/cmd/install_callback",
     "cmd/config_init": W / "pkg/cmd/config_init",
     "cmd/config_callback": W / "pkg/cmd/config_callback",
-    "cmd/uninstall_callback": W / "pkg/cmd/uninstall_callback",
+    # 9 个生命周期脚本必须全列：漏掉 upgrade_init / uninstall_init 时，
+    # 工作区改了、FPK 里却还是旧字节，测试又只查源码，问题会一直藏着。
+    "cmd/upgrade_init": W / "pkg/cmd/upgrade_init",
     "cmd/upgrade_callback": W / "pkg/cmd/upgrade_callback",
+    "cmd/uninstall_init": W / "pkg/cmd/uninstall_init",
+    "cmd/uninstall_callback": W / "pkg/cmd/uninstall_callback",
+    # 4 个向导同理：wizard/upgrade 曾因不在白名单，文案改了却打不进包。
     "wizard/install": W / "pkg/wizard/install",
     "wizard/config": W / "pkg/wizard/config",
+    "wizard/upgrade": W / "pkg/wizard/upgrade",
+    "wizard/uninstall": W / "pkg/wizard/uninstall",
     "manifest": W / "pkg/manifest",
 }
 

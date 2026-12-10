@@ -56,11 +56,11 @@ class PollSegmentRemovedTest(unittest.TestCase):
         self.assertEqual(stack, [], "unclosed tags: %s" % stack)
 
     def test_version_bumps_for_changed_assets(self):
-        self.assertIn('href="style.css?v=312"', self.html)
-        self.assertIn('href="wocyber-compat.css?v=307"', self.html)
-        self.assertIn('href="apple-design.css?v=205"', self.html)
-        self.assertIn('href="linear-design.css?v=258"', self.html)
-        self.assertIn('src="app.js?v=346"', self.html)
+        self.assertIn('href="style.css?v=316"', self.html)
+        self.assertIn('href="wocyber-compat.css?v=314"', self.html)
+        self.assertIn('href="apple-design.css?v=206"', self.html)
+        self.assertIn('href="linear-design.css?v=326"', self.html)
+        self.assertIn('src="app.js?v=394"', self.html)
 
 
 if __name__ == "__main__":

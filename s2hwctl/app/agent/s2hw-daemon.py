@@ -80,7 +80,8 @@ RUN_STALE_FLAGS = ("/run/led-boot", "/run/led-shutdown", "/run/led-standby",
 HWMON_GLOB = "/sys/class/hwmon/hwmon*"
 THERMAL_GLOB = "/sys/class/thermal/thermal_zone*"
 COOLDEV_GLOB = "/sys/class/thermal/cooling_device*"
-SATA_LABEL_RE = re.compile(r"^(?:sata|hdd|disk)(\d*):(green|red|blue)$")
+# S2 只有槽1/槽2：空号 "" 视为槽1，sata3/sata4 等不再纳入盘位发现。
+SATA_LABEL_RE = re.compile(r"^(?:sata|hdd|disk)([12]?):(green|red|blue)$")
 
 PWM_DUTY_GREEN = 45           # 橙色里的绿光占空比（%）：这颗绿芯比红芯亮得多，
                               # 两路全亮看到的是草绿不是橙，所以绿要降到 ~45% 再混红
@@ -186,24 +187,30 @@ def buzzer_led():
 
 
 def sata_leds():
-    """[(槽位, green 名, red 名)]，槽位号取自 label 本身，不来自脚本常量。"""
+    """[(槽位, green 名, red 名)]，槽位号取自 label 本身，不来自脚本常量。
+    S2 只有槽1/槽2；正则已收紧，这里再按白名单兜底，防止旧模板留下 sata3。"""
     out = {}
     for n in led_list():
         m = SATA_LABEL_RE.match(n)
-        if m:
-            out.setdefault(m.group(1) or "1", {})[m.group(2)] = n
+        if not m:
+            continue
+        slot = m.group(1) or "1"
+        if slot not in ("1", "2"):
+            continue
+        out.setdefault(slot, {})[m.group(2)] = n
     return [(slot, d.get("green", ""), d.get("red", "")) for slot, d in sorted(out.items())]
 
 
 def slot_device(slot):
-    """sataN 管的是 host(N-1) 上的盘，找回它的 /dev/sdX 名字。"""
+    """sataN 管的是 host(N-1) 上的盘，找回它的 /dev/sdX 名字。
+    只在 sda/sdb 两个候选里找；sdc/sdd 存在也不算 S2 的槽位。"""
     try:
         host = "host%d" % (int(slot) - 1)
     except ValueError:
         return ""
     for b in sorted(glob.glob("/sys/class/block/sd*")):
         name = os.path.basename(b)
-        if not re.match(r"sd[a-z]$", name):
+        if name not in ("sda", "sdb"):
             continue
         if ("/" + host + "/") in os.path.realpath(os.path.join(b, "device")):
             return name
@@ -316,7 +323,7 @@ def cpu_temp():
 # smartctl -n standby 读取 SMART，休眠盘只返回该盘最后一次活动时缓存的温度。
 # -n standby 是第二道保护，避免状态查询与温度读取之间盘刚好进入休眠时被唤醒。
 # drivetemp hwmon 仅作为已确认活动盘的回退来源，绝不对休眠/未知状态的盘读取。
-HDD_DEVS = ("sda", "sdb")
+HDD_DEVS = ("sda", "sdb")     # 仅槽1 / 槽2，永不探测 sdc/sdd
 HDD_TEMP_CACHE = {}             # dev -> {t, val}; 休眠期间保留最后温度，不按 TTL 丢弃
 HDD_TEMP_CACHE_SEC = 30
 SMARTCTL_BIN = "/usr/sbin/smartctl"
@@ -947,7 +954,7 @@ class Leds(object):
             gone[slot] = 0
             br = read_int(os.path.join(LED_DIR, green, "brightness"), None)
             out.append("error" if br is None else ("on" if br > 0 else "off"))
-        return out
+        return out[:2]
 
     def sata(self, override):
         """auto：绿灯交回内核 ata 触发器（活动闪、休眠灭），红灯灭。
@@ -979,7 +986,7 @@ class Leds(object):
                 self._sata_restored = True
                 log("盘位灯已交回 DTB 原生（绿=ataN 活动闪 / 红=灭），此后不再干预")
             # 之后每拍只读真实亮度：界面示意灯必须跟系统实际显示一致
-            self._sata_states = self._read_slot_states()
+            self._sata_states = self._read_slot_states()[:2]
             return self._sata_states
         self._sata_restored = False
         self._sata_states = []
@@ -1013,8 +1020,9 @@ class Leds(object):
         self._pwm_set(greens)
         if override == "auto":
             # auto 也是交内核 ata：同样只读实测亮度，界面才和真实灯一致
-            return self._read_slot_states()
-        return states
+            return self._read_slot_states()[:2]
+        # S2 只有槽1/槽2，多余槽位一律不进快照。
+        return states[:2]
 
     def release(self, why="应用停用", steady_sata=False, skip_power=False):
         """把 LED 交还 DTB 原生（应用停用、卸载时调用）。
@@ -1035,7 +1043,7 @@ class Leds(object):
         if not skip_power:
             self._power_native()
         n = 0
-        for slot, g, r in sata_leds():
+        for slot, g, r in sata_leds()[:2]:
             # 只写 trigger，亮度交给内核 ata 管；某一槽失败不影响其它槽
             if steady_sata:
                 self._apply(g, True)          # 绿灯常亮（立即可见，不等 IO）
@@ -1154,7 +1162,7 @@ def main():
         conf = read_kv(FAN_CONF)
         lc = read_kv(LED_CONF)
         ct = cpu_temp()
-        ht_list = hdd_temps()
+        ht_list = hdd_temps()[:2]   # 只留槽1/槽2，sdc/sdd 一律不进快照
         ht = max([t for _, t in ht_list]) if ht_list else None
         fan_mode, duty, src = fan.tick(conf, ct, ht, (conf.get("MODE") or "auto").lower())
         iface = default_iface()
@@ -1165,7 +1173,7 @@ def main():
         led_state = "system_indicator"
         if not (os.path.exists(LED_BOOT_FLAG) or os.path.exists(SHUTDOWN_FLAG)):
             led_state = leds.power(p_mode, up, system_stopping())
-        sata_state = leds.sata((lc.get("SATA_LED") or "auto").lower()) or []
+        sata_state = (leds.sata((lc.get("SATA_LED") or "auto").lower()) or [])[:2]
         disks = " ".join("%s=%d" % (d or "-", round(t)) for d, t in ht_list)
         # 硬盘电源状态取自 ATA CHECK POWER MODE（只查询不唤醒），不能靠「有没有温度」猜。
         pwrs = list(HDD_POWER_STATES.values())

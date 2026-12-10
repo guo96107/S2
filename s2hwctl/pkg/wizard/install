@@ -14,19 +14,18 @@
             },
             {
                 "type": "tips",
-                "helpText": "桌面图标会通过该端口打开本控制台。安装后仍可在「应用设置 → 配置」中修改。"
+                "helpText": "桌面图标会通过该端口打开本控制台。安装后仍可在「应用设置 → 配置」或页面内修改，页面内改完会自动重启到新端口。"
             }
         ]
     },
     {
         "stepTitle": "安全设置",
         "items": [
-            {"type": "switch", "field": "wizard_enable_token", "label": "启用独立访问口令", "initValue": "true"},
-            {"type": "password", "field": "wizard_token", "label": "网页访问口令", "initValue": "", "rules": [
+            {"type": "password", "field": "wizard_token", "label": "网页访问口令（必填）", "initValue": "", "rules": [
                 {"required": true, "message": "请设置访问口令"},
                 {"pattern": "^[A-Za-z0-9_-]{6,64}$", "message": "口令需为 6-64 位字母、数字、下划线或连字符"}
             ]},
-            {"type": "tips", "helpText": "访问控制台时先输入此口令，脚本和硬件操作使用控制台服务权限。"}
+            {"type": "tips", "helpText": "本应用强制启用独立访问口令，不能关闭：控制台能直接操作硬件、执行脚本，口令用于阻止局域网内未授权访问。<br>进入页面需先输入此口令；需要 root 的脚本会再弹出确认卡，输入 yes 才执行。"}
         ]
     },
     {
@@ -34,11 +33,11 @@
         "items": [
             {
                 "type": "tips",
-                "helpText": "安装后会自动启用 s2hw-daemon：它是本应用唯一的硬件执行体，负责电源灯、硬盘灯、风扇温控与温度采集，只走 DTB 的标准节点（/sys/class/leds、hwmon、thermal），不带任何补丁，也不需要额外开关。"
+                "helpText": "安装后会自动启用 s2hw-daemon，负责电源灯、硬盘灯、风扇温控与 CPU 温度采集；全部走内核标准接口（/sys/class/leds、hwmon、thermal、RTC、net），硬盘温度读 SMART，不刷 DTB、不装私有驱动。定时开关机由随包的 s2-power-schedule 提供，默认关闭，在界面里按需启用。"
             },
             {
                 "type": "tips",
-                "helpText": "脚本窗口可直接运行脚本，无需再次输入系统账号密码；日志下方输入栏仅用于应答运行中的脚本。未知脚本仍需确认风险清单。"
+                "helpText": "脚本窗口可直接拖入 .sh / .run 运行，无需输入系统账号密码；需要 root 的脚本会先展开确认卡，输入 yes 才执行。日志下方输入栏只用于应答正在运行的脚本。"
             }
         ]
     }

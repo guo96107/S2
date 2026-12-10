@@ -142,6 +142,8 @@ for b in /sys/class/leds/sata*g*green* /sys/class/leds/hdd*g*green* /sys/class/l
     [ -d "$b" ] || continue
     slot="$(basename "$b" | sed -n 's/^[a-z]*\([0-9]*\):.*/\1/p')"
     [ -n "$slot" ] || slot=1
+    # S2 只有槽1/槽2；sata3/sata4 等多余盘位灯一律不动。
+    case "$slot" in 1|2) ;; *) continue ;; esac
     echo "ata$slot" > "$b/trigger" 2>/dev/null
     grep -q "\[ata$slot\]" "$b/trigger" 2>/dev/null \
         || echo disk-activity > "$b/trigger" 2>/dev/null
