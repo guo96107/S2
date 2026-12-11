@@ -7,19 +7,37 @@ mkdir -p "$ETC_DIR"
 PORT="${wizard_port:-}"
 PORT_OLD="$(sed -n 's/^PORT=//p' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -n1)"
 [ -z "$PORT" ] && PORT="${PORT_OLD:-18899}"
+# 端口只认 1-65535 的纯数字：settings.conf 会被 cmd/main 逐行解析（历史版本还
+# 以 root source 过它），`18899; cmd` 这类内容等于 root 命令注入，`abc` 会让
+# 应用再也起不来。
+case "$PORT" in
+    ''|*[!0-9]*) echo "访问端口必须是 1-65535 的数字" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1 ;;
+esac
+if [ "${#PORT}" -gt 5 ] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo "访问端口必须是 1-65535 的数字" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1
+fi
 
 BOOT_SVC="$(grep -E '^INSTALL_BOOT_SERVICE=' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -1 | cut -d= -f2-)"
 [ -z "$BOOT_SVC" ] && BOOT_SVC=true
 # LOCK_DRIVERS 是外部卡片的开关，改端口时原样带回，别把它擦掉
 LOCK_DRIVERS_OLD="$(sed -n 's/^LOCK_DRIVERS=//p' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -n1)"
 TOKEN_OLD="$(sed -n 's/^ACCESS_TOKEN=//p' "${ETC_DIR}/settings.conf" 2>/dev/null | tail -n1)"
+# 访问口令是强制的（安装向导写明「不能关闭」）：控制台能上传并 root 执行脚本，
+# 清空口令等于把 root 执行面暴露给整个局域网。旧版向导留下的「清除口令」开关
+# 一律拒绝，绝不再静默接受空值。
+if [ "${wizard_clear_token:-false}" = "true" ]; then
+    echo "访问口令不能清除：控制台可执行 root 脚本，必须保留口令。请填写 6-64 位新口令。" \
+        > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    exit 1
+fi
 TOKEN="${wizard_token:-$TOKEN_OLD}"
-[ "${wizard_clear_token:-false}" = "true" ] && TOKEN=""
 case "$TOKEN" in
     *[!A-Za-z0-9_-]*) echo "访问口令字符不合法" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1 ;;
 esac
-if [ -n "$TOKEN" ] && { [ "${#TOKEN}" -lt 6 ] || [ "${#TOKEN}" -gt 64 ]; }; then
-    echo "访问口令长度必须为 6-64 位" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1
+if [ "${#TOKEN}" -lt 6 ] || [ "${#TOKEN}" -gt 64 ]; then
+    echo "访问口令长度必须为 6-64 位（此前未设置口令的旧版本，请在此填写新口令）" \
+        > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    exit 1
 fi
 {
     echo "# S2 硬件控制台 运行时配置（由 install_callback / config_callback 写入）"

@@ -11,6 +11,12 @@ ExecStart=/usr/bin/python3 /usr/local/bin/s2hw-daemon
 ExecStopPost=-/usr/local/bin/s2hw-daemon --handback
 Restart=always
 RestartSec=3
+# 资源上限：守护本身很轻，但「无限」意味着一个泄漏就能拖垮整机。
+# LimitNOFILE 给 pty/sysfs 句柄留余量；MemoryMax 防内存缓慢增长；
+# TasksMax 防线程失控。注意服务端不归本单元管（见 pkg/cmd/main 的 ulimit）。
+LimitNOFILE=8192
+MemoryMax=256M
+TasksMax=64
 # 只读标准 sysfs + 写自己的 conf；不需要任何特权、不需要 chattr
 NoNewPrivileges=yes
 ProtectSystem=full

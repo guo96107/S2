@@ -2389,21 +2389,48 @@ function ansiAppend(text) {
   return out;
 }
 
-/* 追加一段 pty 文本到日志框，并防止 innerHTML 无限膨胀 */
+/* 追加一段 pty 文本到日志框，并防止 DOM 无限膨胀 */
 function appendLog(text) {
   const log = $('#log');
-  log.innerHTML += ansiAppend(text);
+  /* 用 insertAdjacentHTML 追加，不再 `innerHTML +=`：
+     后者每次都要把整段日志序列化再重新解析一遍，长脚本（几千行输出）
+     下越写越慢，是明显的卡顿来源。 */
+  const frag = ansiAppend(text);
+  /* insertAdjacentHTML 收到空串会抛异常，ansiAppend 对纯控制序列可能返回空 */
+  if (frag) log.insertAdjacentHTML('beforeend', frag);
   const alert = $('#term-alert');
   if (alert && /错误|失败|error|fail/i.test(text)) alert.hidden = false;
-  /* 超过 200KB 文本时砍掉前半段，避免长脚本把 DOM 撑爆 */
-  if (log.innerHTML.length > 200000) {
-    log.innerHTML = log.innerHTML.slice(-100000);
+  /* 超过 200KB 文本时丢掉前半段节点，避免长脚本把 DOM 撑爆。
+     按「整个子节点」丢，不再用 slice 切字符串——切片会落在
+     `<span style="color:#` 中间，切出破损标签，后续内容会被吞掉或样式错乱。 */
+  if (log.textContent.length > 200000) {
+    const kids = Array.prototype.slice.call(log.childNodes);
+    let acc = 0, keepFrom = kids.length;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      keepFrom = i;
+      acc += (kids[i].textContent || '').length;
+      if (acc >= 100000) break;
+    }
+    for (let i = 0; i < keepFrom; i++) log.removeChild(kids[i]);
   }
 }
 
 /* ---------- 脚本执行（pty 交互会话） ---------- */
 let pollTimer = null;
+let pollGen = 0;       // 轮询代次：stopScriptPoll() 递增，作废在途请求
 let curJob = null;     // 当前运行中的 job id，写入输入时用
+
+/* 停掉脚本输出轮询：清定时器 + 代次 +1。
+   只清定时器是不够的——如果某一拍已经发出去还没回来，它返回后会再排下一拍，
+   于是「任务已结束还在拉」会一直转下去。代次让在途的那一拍自己认输。 */
+function stopScriptPoll() {
+  pollGen++;
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    clearInterval(pollTimer);   // 兼容历史上 setInterval 留下的句柄
+  }
+  pollTimer = null;
+}
 
 function termSetRunning(on) {
   const ti = $('#term-input');
@@ -2535,27 +2562,44 @@ async function runScriptInner(name, confirmed, opts) {
   appendLog('// 正在运行 ' + name + '\r\n');
   toast('已开始运行 ' + name, true);
   termSetRunning(true);
-  clearInterval(pollTimer);
-  pollTimer = setInterval(async () => {
-    let p;
+  /* 用 setTimeout 链而不是 setInterval(300)：单次 poll 超过 300ms 时，
+     setInterval 会让请求叠在一起，多个响应乱序 appendLog，日志顺序就乱了。
+     这里用 busy 标志保证同一时刻只有一拍在飞，回来之后再排下一拍。 */
+  stopScriptPoll();
+  const gen = pollGen;
+  let busy = false;
+  const tick = async () => {
+    if (gen !== pollGen) return;              // 已被 stopScriptPoll 作废
+    if (busy) { pollTimer = setTimeout(tick, 300); return; }
+    busy = true;
+    let p = null;
     try {
-      p = await fetch('/api/script/poll?job=' + r.job).then((x) => x.json());
-    } catch (e) { return; }
-    if (p && p.access_required) { location.replace('/login'); return; }
-    if (p.data) {
-      appendLog(p.data);
+      p = await fetch('/api/script/poll?job=' + encodeURIComponent(r.job)).then((x) => x.json());
+    } catch (e) {
+      /* 网络抖动不终止轮询：下一拍再试，否则一次断网就再也看不到后续输出 */
+    } finally {
+      busy = false;
     }
-    $('#log').scrollTop = $('#log').scrollHeight;
-    if (p.done) {
-      clearInterval(pollTimer);
+    if (gen !== pollGen) return;
+    if (p && p.access_required) { location.replace('/login'); return; }
+    if (p && p.data) appendLog(p.data);
+    const box = $('#log');
+    if (box) box.scrollTop = box.scrollHeight;
+    if (p && p.done) {
+      stopScriptPoll();
       curJob = null;
       appendLog('\r\n// 运行结束\r\n');
       termSetRunning(false);
       if (typeof recordHistory === 'function') recordHistory(name, p.rc, $('#log') ? $('#log').innerText : '');
       toast(p.rc === 0 ? '脚本运行结束' : '脚本出错，见上方输出', p.rc === 0);
       refreshFull();
+      return;
     }
-  }, 300);
+    /* 脚本在跑的时候页面被切到后台也要继续拉（否则切回来会缺一段），
+       但降到 1s 一拍，减少后台负载。 */
+    pollTimer = setTimeout(tick, document.hidden ? 1000 : 300);
+  };
+  pollTimer = setTimeout(tick, 300);
 }
 
 /* 输入栏仅在脚本运行期间用于应答 stdin。 */
@@ -2910,8 +2954,7 @@ function bind() {
       toast((rk && rk.msg) || '终止失败，脚本仍在运行', false);
       return;
     }
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = null;
+    stopScriptPoll();
     curJob = null;
     appendLog('\r\n// 已强制终止\r\n');
     termSetRunning(false);
@@ -4018,8 +4061,6 @@ function paintStatusStrip() {
     }
   }
 }
-function escHtml(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; }); }
-
 /* ---- I2 全局命令面板 Ctrl+K ---- */
 /* 0.0.3.4：ic 一律用 S2_ICONS 里的语义名；原符号(◐░▤⌘▦)无对应 SVG，
    真机全部 fallback 成 file 图标（8条里4条显示成同一文档图标），与命令语义不符。 */

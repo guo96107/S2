@@ -9,6 +9,10 @@ Environment=S2_HWCTL_DIR=/var/apps/wocyber_S2/target/server
 ExecStart=/usr/bin/python3 /usr/local/sbin/s2hw-agent.py
 Restart=always
 RestartSec=3
+# 代理只转发 {op, params}，单次请求很轻；上限只防「一个泄漏拖垮整机」。
+LimitNOFILE=8192
+MemoryMax=128M
+TasksMax=32
 
 [Install]
 WantedBy=multi-user.target

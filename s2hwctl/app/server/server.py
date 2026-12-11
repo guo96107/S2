@@ -19,6 +19,7 @@ POST /api/restart          {port} 改端口并自重启
 """
 
 import fcntl
+import functools
 import glob
 import gzip
 import hashlib
@@ -60,6 +61,57 @@ for _name in ("app.js", "cards.js", "style.css", "cards.css",
         with open(os.path.join(PUBLIC, _name), "rb") as _f:
             GZIP_STATIC[_name] = gzip.compress(_f.read(), 9)
     except OSError:
+        pass
+
+
+@functools.lru_cache(maxsize=2)
+def _gzip_login_html(html):
+    """登录页压缩结果缓存（桌面页 + 手机页各一份）。
+
+    桌面登录页内联 three.js，约 1MB，level 6 压一次在 x86 上约 40~60ms、
+    RK3568 的 A55 上约 150~350ms。/login 是免鉴权入口，每次请求都压一遍
+    等于给局域网留了个 CPU 放大面；而页面内容是常量，压一次缓存住即可。
+    缓存键是 bytes，CPython 会把 hash 存在对象里，命中时是 O(1)。
+    """
+    return gzip.compress(html, 6)
+
+
+_WARM_LOCK = threading.Lock()
+_WARM_LAST = None        # 秒；上一次真正起线程预热的 monotonic 时刻，None = 还没预热过
+
+
+def _warm_login_snapshot():
+    """/login 命中时在后台预热首帧快照；同一时刻最多一个线程，且至少间隔 2 秒。
+
+    旧实现在 `_access_login_page()` 里每来一个 /login 就起一个守护线程：
+    `hwctl.warm_boot_snapshot()` 内部虽然有 `_BOOT_BUSY` 占位和刷新间隔，
+    但**线程本身已经建出来了**，进来只做一次判断就退出。/login 免鉴权、无频控，
+    局域网刷它就能刷出成百上千个短命线程，在 A55 上是实打实的调度开销。
+
+    这里把「建线程」这一步也节流掉：锁内先判间隔、命中就直接返回，
+    锁外再起线程（持锁起线程会把异常路径也串行化）。间隔取 hwctl 的
+    `_BOOT_REFRESH_GAP`，两边不各自维护一份常量，避免日后漂移。
+    """
+    global _WARM_LAST
+    warm = getattr(hwctl, "warm_boot_snapshot", None)
+    if not warm:
+        return
+    gap = getattr(hwctl, "_BOOT_REFRESH_GAP", 2.0)
+    try:
+        gap = float(gap)
+    except (TypeError, ValueError):
+        gap = 2.0
+    now = time.monotonic()
+    with _WARM_LOCK:
+        # None 表示还没预热过。不要用 0.0 当哨兵：monotonic 在 Linux 上是开机
+        # 以来的秒数，设备刚起来 1 秒内收到 /login 时 now - 0.0 会小于间隔，
+        # 首次预热反而被吞掉。
+        if _WARM_LAST is not None and now - _WARM_LAST < gap:
+            return
+        _WARM_LAST = now
+    try:
+        threading.Thread(target=warm, daemon=True).start()
+    except Exception:
         pass
 
 
@@ -124,7 +176,10 @@ body { margin:0; min-height:100%; background:#E8EDF2; color:#1f2733; display:gri
   padding:calc(20px + env(safe-area-inset-top,0px)) 16px calc(20px + env(safe-area-inset-bottom,0px));
   min-height:100vh; min-height:100svh; }
 .login-box { position:relative; width:min(360px,100%); padding:28px; border:1px solid rgba(31,39,51,.10);
-  border-radius:16px; background:#fff; box-shadow:0 18px 50px rgba(14,23,37,.10); color:#1f2733; }
+  border-radius:16px; background:#fff; box-shadow:0 18px 50px rgba(14,23,37,.10); color:#1f2733;
+  transition:opacity .16s ease-out,transform .16s ease-out; }
+/* 登录成功后先淡出卡片再跳首页：避免「正在验证…」直接切成白屏的生硬感 */
+body.leaving .login-box { opacity:0; transform:scale(.985); }
 .login-box h2 { margin:0; font-size:22px; line-height:1.25; color:#16202c; letter-spacing:.2px; }
 .pwd { position:relative; margin-top:18px; }
 .login-box input { width:100%; min-height:48px; padding:12px 62px 12px 13px; margin-top:0;
@@ -171,7 +226,8 @@ body { margin:0; min-height:100%; background:#E8EDF2; color:#1f2733; display:gri
 .login-box #hint.warn { color:#a8701a; }
 @media (max-width:720px) { .login-box { padding:22px; } }
 @media (prefers-reduced-motion:reduce) {
-  .login-box input,.login-box button[type=submit] { transition:none; }
+  .login-box,.login-box input,.login-box button[type=submit] { transition:none; }
+  body.leaving .login-box { opacity:1; transform:none; }
   .login-box button[type=submit][aria-busy="true"]::before { animation-duration:1.6s; }
   .login-box #err.shake { animation:none; }
 }
@@ -228,7 +284,7 @@ body { margin:0; min-height:100%; background:#E8EDF2; color:#1f2733; display:gri
      所以自动尝试最多 2 次，之后必须手动点「进入控制台」，避免打字过程中把配额烧光。
      同一个值不重复提交；请求进行中不排队；页面不可见时不提交。 */
   var AUTO_DELAY = 700, AUTO_MIN = 4, AUTO_MAX = 2;
-  var autoTries = 0, autoTimer = 0, lastAuto = '', busy = false;
+  var autoTries = 0, autoTimer = 0, lastAuto = '', busy = false, navigated = false;
 
   var hint = document.getElementById('hint');
   function setHint(text, warn) {
@@ -249,7 +305,7 @@ body { margin:0; min-height:100%; background:#E8EDF2; color:#1f2733; display:gri
 
   function scheduleAuto() {
     clearTimeout(autoTimer);
-    if (autoTries >= AUTO_MAX) return;
+    if (navigated || autoTries >= AUTO_MAX) return;
     var v = t.value;
     if (v.length < AUTO_MIN || v === lastAuto) return;
     autoTimer = setTimeout(function () {
@@ -296,7 +352,17 @@ body { margin:0; min-height:100%; background:#E8EDF2; color:#1f2733; display:gri
         body: JSON.stringify({token: v})
       });
       var d = await r.json();
-      if (d.ok) { location.replace('/'); return; }
+      if (d.ok) {
+        /* 已拿到 Set-Cookie。先让卡片淡出再跳首页，避免按钮文字在跳转前
+           被 finally 改回「进入控制台」闪一下，也避免旧页直接切成白屏。
+           reduced-motion 用户不等待动画。 */
+        navigated = true;
+        clearTimeout(autoTimer);
+        body.classList.add('leaving');
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        setTimeout(function () { location.replace('/'); }, reduce ? 0 : 150);
+        return;
+      }
       err.textContent = d.msg || '验证失败';
       shake();
       if (r.status === 429) {
@@ -310,10 +376,13 @@ body { margin:0; min-height:100%; background:#E8EDF2; color:#1f2733; display:gri
       shake();
     } finally {
       busy = false;
-      btn.disabled = false;
-      btn.removeAttribute('aria-busy');
-      btn.textContent = '进入控制台';
-      refreshHint();
+      /* 成功路径上按钮不该再闪回原样——卡片正在淡出，等首页接管即可 */
+      if (!navigated) {
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        btn.textContent = '进入控制台';
+        refreshHint();
+      }
     }
   }
 
@@ -838,6 +907,8 @@ def card_run(cid, op, params, timeout=20):
 
 JOBS = {}
 JOB_LOCK = threading.Lock()
+JOB_TTL = 3600.0     # 秒；已结束的任务保留 1 小时，够前端取走最后一段输出
+JOB_MAX = 200        # 条；超过上限先淘汰最旧的已结束任务
 AGENT_OK = None
 
 
@@ -910,34 +981,133 @@ def _sudo_requires_drop(sudo):
         return False
 
 
-def _prepare_script_child(cwd, sudo):
-    """在 pty 子进程 execv 前设置环境并按网关判定降权；失败由调用方 fail closed。"""
+def _prepare_script_child(cwd, sudo, drop=None):
+    """在 pty 子进程 execv 前设置环境并按网关判定降权；失败由调用方 fail closed。
+
+    drop = (uid, gid, home, name) 是调用方**在 fork 之前**解析好的身份。
+    子进程里只做 setgroups/setgid/setuid 这类 syscall：在这里读 /etc/passwd
+    需要 malloc，多线程进程 fork 后可能撞上被复制过来的 glibc 锁而永久挂住
+    （Python 3.12+ 也会对此打 DeprecationWarning）。
+    """
     os.environ["TERM"] = "xterm-256color"
     os.environ.setdefault(
         "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     if _sudo_requires_drop(sudo) and hasattr(os, "geteuid") and os.geteuid() == 0:
-        pw = pwd.getpwnam(s2gate.GATE_USER)
-        if pw.pw_uid == 0 or pw.pw_gid == 0:
+        if drop is None:
+            # 兜底路径（直接调用本函数的老调用方）：解析仍在子进程里做，只此一处
+            pw = pwd.getpwnam(s2gate.GATE_USER)
+            drop = (pw.pw_uid, pw.pw_gid, pw.pw_dir, pw.pw_name)
+        uid, gid, home, name = drop
+        if uid == 0 or gid == 0:
             raise RuntimeError("脚本降权用户 %s 不能是 root" % s2gate.GATE_USER)
-        os.environ["HOME"] = pw.pw_dir
-        os.environ["LOGNAME"] = pw.pw_name
-        os.environ["USER"] = pw.pw_name
+        os.environ["HOME"] = home
+        os.environ["LOGNAME"] = name
+        os.environ["USER"] = name
         setgroups = getattr(os, "setgroups", None)
         if setgroups:
             setgroups([])
-        os.setgid(pw.pw_gid)
-        os.setuid(pw.pw_uid)
+        os.setgid(gid)
+        os.setuid(uid)
     else:
         os.environ.setdefault("HOME", os.path.expanduser("~"))
     os.chdir(cwd or "/")
 
 
+def _resolve_drop(sudo):
+    """fork 之前把降权身份解析好；返回 (uid, gid, home, name) 或 None。
+
+    只做「读 passwd + 校验」，不改变当前进程身份 —— 真正的 setuid 在子进程里做。
+    """
+    if not (_sudo_requires_drop(sudo) and hasattr(os, "geteuid") and os.geteuid() == 0):
+        return None
+    pw = pwd.getpwnam(s2gate.GATE_USER)
+    if pw.pw_uid == 0 or pw.pw_gid == 0:
+        raise RuntimeError("脚本降权用户 %s 不能是 root" % s2gate.GATE_USER)
+    return (pw.pw_uid, pw.pw_gid, pw.pw_dir, pw.pw_name)
+
+
+def _kill_group(pid):
+    """杀掉整个进程组。
+
+    pty.fork 的子进程是 session leader（pgid == pid），脚本再起的孙进程
+    （smartctl / dd / 安装器）只有 killpg 才收得到；只 kill(pid) 会把它们
+    留成 root 孤儿继续跑。
+    """
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
+        return
+    except Exception:      # noqa
+        pass
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except Exception:      # noqa
+        pass
+
+
+def _make_waiter(fd):
+    """返回 wait(timeout) -> bool：等 fd 可读。
+
+    Linux 的 select() 受 FD_SETSIZE=1024 限制，fd 超界时抛的是 ValueError
+    而不是 OSError（旧的 except OSError 兜不住，会把 fd 和僵尸一起漏掉）。
+    poll() 没有这个上限，优先用它；非 Linux 环境退回 select。
+    """
+    poll = getattr(select, "poll", None)
+    if poll is not None:
+        p = poll()
+        p.register(fd, select.POLLIN)
+        return lambda timeout: bool(p.poll(int(timeout * 1000)))
+
+    def _wait_select(timeout):
+        try:
+            return bool(select.select([fd], [], [], timeout)[0])
+        except (OSError, ValueError):
+            return False
+    return _wait_select
+
+
+def _reap_child(pid):
+    """收尸并取退出码；子进程还活着就先杀掉进程组，绝不让 waitpid 永久阻塞。"""
+    try:
+        done, status = os.waitpid(pid, os.WNOHANG)
+    except Exception:      # noqa
+        return None
+    if not done:
+        # pty 已关但进程还在（脚本自己关了 stdout 继续跑）：给 1 秒体面退出
+        for _ in range(20):
+            time.sleep(0.05)
+            try:
+                done, status = os.waitpid(pid, os.WNOHANG)
+            except Exception:      # noqa
+                return None
+            if done:
+                break
+    if not done:
+        _kill_group(pid)
+        try:
+            _, status = os.waitpid(pid, 0)
+        except Exception:      # noqa
+            return None
+    try:
+        return (os.waitstatus_to_exitcode(status)
+                if hasattr(os, "waitstatus_to_exitcode") else (status >> 8))
+    except Exception:      # noqa
+        return None
+
+
 def _pty_run(job, argv, cwd, sudo=1):
     """按 s2gate 判定运行脚本，采集交互输出和退出码。"""
+    try:
+        drop = _resolve_drop(sudo)          # 必须在 fork 之前（见 _prepare_script_child）
+    except Exception as e:                  # noqa
+        with JOB_LOCK:
+            JOBS[job]["buf"].extend(
+                ("[脚本启动失败] 降权或环境准备失败：%s\n" % e).encode("utf-8", "replace"))
+        return 127
+
     pid, fd = pty.fork()
     if pid == 0:
         try:
-            _prepare_script_child(cwd, sudo)
+            _prepare_script_child(cwd, sudo, drop)
         except Exception as e:  # noqa
             try:
                 os.write(2, ("[脚本启动失败] 降权或环境准备失败：%s\n" % e).encode(
@@ -957,46 +1127,63 @@ def _pty_run(job, argv, cwd, sudo=1):
         JOBS[job]["fd"] = fd
         JOBS[job]["pid"] = pid
         JOBS[job]["phase"] = 2
-    while True:
+
+    rc = None
+    try:
+        wait_readable = _make_waiter(fd)
+        while True:
+            if not wait_readable(0.2):
+                if JOBS.get(job, {}).get("killed"):
+                    _kill_group(pid)
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            with JOB_LOCK:
+                JOBS[job]["buf"].extend(data)
+                if len(JOBS[job]["buf"]) > 65536:
+                    del JOBS[job]["buf"][:8192]
+    finally:
+        # 不管正常结束还是异常，都必须收尸 + 关 fd：漏一次就少一个 fd、
+        # 多一个僵尸，常驻服务会一路走到 EMFILE。
+        rc = _reap_child(pid)
         try:
-            r, _, _ = select.select([fd], [], [], 0.2)
-        except OSError:
-            break
-        if not r:
-            if JOBS.get(job, {}).get("killed"):
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except Exception:
-                    pass
-            continue
-        try:
-            data = os.read(fd, 4096)
-        except OSError:
-            break
-        if not data:
-            break
+            os.close(fd)
+        except Exception:      # noqa
+            pass
         with JOB_LOCK:
-            JOBS[job]["buf"].extend(data)
-            if len(JOBS[job]["buf"]) > 65536:
-                del JOBS[job]["buf"][:8192]
-    try:
-        _, status = os.waitpid(pid, 0)
-        rc = (os.waitstatus_to_exitcode(status)
-              if hasattr(os, "waitstatus_to_exitcode") else (status >> 8))
-    except Exception:
-        rc = None
-    try:
-        os.close(fd)
-    except Exception:
-        pass
-    with JOB_LOCK:
-        JOBS[job]["fd"] = None
+            JOBS[job]["fd"] = None
     return rc
+
+
+def _prune_jobs(now=None):
+    """回收已结束的任务条目。
+
+    JOBS 是「运行中任务的输出缓冲」，不是历史记录：前端启动脚本后关掉页面就
+    不再 poll，条目却永久保留，每条最多带着 64 KB 的 buf。应用是常驻服务，
+    不清理就只能靠重启释放。按「结束时间超过 TTL」+「总数上限」两条兜。
+    """
+    now = time.time() if now is None else now
+    with JOB_LOCK:
+        for key in [k for k, v in JOBS.items()
+                    if v.get("done") and now - v.get("t_end", v.get("t", now)) > JOB_TTL]:
+            JOBS.pop(key, None)
+        if len(JOBS) > JOB_MAX:
+            done = sorted((v.get("t_end", v.get("t", 0)), k)
+                          for k, v in JOBS.items() if v.get("done"))
+            for _, key in done[:len(JOBS) - JOB_MAX]:
+                JOBS.pop(key, None)
 
 
 def start_job(path, builtin=False, remote="", session="", sudo=1):
     """通过网页访问授权后，按 s2gate 判定身份运行脚本并记录任务来源。"""
-    job = "j%d" % int(time.time() * 1000)
+    _prune_jobs()
+    # 毫秒时间戳 + 随机后缀：并发点击或脚本化调用时，同一毫秒内的两次 start
+    # 会生成相同 job，后者覆盖前者的 JOBS 条目，两个进程的输出混进同一缓冲。
+    job = "j%d-%s" % (int(time.time() * 1000), secrets.token_hex(3))
     with JOB_LOCK:
         JOBS[job] = {"buf": bytearray(), "fd": None, "pid": None,
                      "killed": False, "done": False, "rc": None,
@@ -1046,12 +1233,14 @@ def start_job(path, builtin=False, remote="", session="", sudo=1):
                     JOBS[job]["buf"].extend((u"\n[三态] %s\n" % parked[1]).encode("utf-8"))
                 JOBS[job]["rc"] = rc
                 JOBS[job]["done"] = True
+                JOBS[job]["t_end"] = time.time()   # 回收计时起点（见 _prune_jobs）
             s2gate.log_rc(os.path.dirname(path), os.path.basename(path), job, rc)
         except Exception as e:  # noqa
             with JOB_LOCK:
                 JOBS[job]["buf"].extend(("执行异常：%s\n" % e).encode("utf-8"))
                 JOBS[job]["done"] = True
                 JOBS[job]["rc"] = 1
+                JOBS[job]["t_end"] = time.time()
 
     threading.Thread(target=run, daemon=True).start()
     return job
@@ -1108,6 +1297,7 @@ def _is_lan_ip(ip):
 
 AUDIT_LOCK = threading.Lock()
 AUDIT_LIMIT = 2 * 1024 * 1024
+AUDIT_BACKUPS = 5                # 轮转保留 audit.log.1 … .5，最多丢最老的一份
 ACCESS_LOCK = threading.Lock()
 ACCESS_SESSIONS = {}             # random cookie -> source IP and expiry
 ACCESS_FAILS = {}                # source IP -> failed access-token timestamps
@@ -1121,6 +1311,25 @@ def _same_secret(left, right):
     return secrets.compare_digest(str(left).encode("utf-8"), str(right).encode("utf-8"))
 
 
+def _rotate_audit(target):
+    """把 audit.log 滚成 .1 … .AUDIT_BACKUPS，最老的一份丢弃。
+
+    旧实现是达到上限就把文件截断为 0：2 MB 之前的记录一次性消失，只留一条
+    rotation 记录，事后完全无法追溯「谁在什么时候执行过 root 脚本」。
+    改成逐级 rename 后，最多丢最老的那一份。
+
+    调用方必须持 AUDIT_LOCK；这里只动路径，不持有已打开的 fd。
+    """
+    for i in range(AUDIT_BACKUPS, 0, -1):
+        src = target if i == 1 else "%s.%d" % (target, i - 1)
+        dst = "%s.%d" % (target, i)
+        try:
+            if os.path.exists(src):
+                os.replace(src, dst)
+        except OSError:
+            pass
+
+
 def _audit_event(event, path, remote, actor="none"):
     """Append a bounded audit record; never include request bodies or query strings."""
     record = json.dumps({"time": int(time.time()), "event": event,
@@ -1130,6 +1339,16 @@ def _audit_event(event, path, remote, actor="none"):
     with AUDIT_LOCK:
         try:
             os.makedirs(VAR_DIR, mode=0o700, exist_ok=True)
+            # 先按路径判大小、需要就轮转，再打开文件写。
+            # 轮转要 rename，拿着 fd 做 rename 在 Linux 上会写进旧 inode，
+            # 顺序很容易搞错；拆成「先滚、后开」两步最不容易出错。
+            rotated = False
+            try:
+                if os.path.getsize(target) >= AUDIT_LIMIT:
+                    _rotate_audit(target)
+                    rotated = True
+            except OSError:
+                pass
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
             fd = os.open(target, flags, 0o600)
             try:
@@ -1138,8 +1357,7 @@ def _audit_event(event, path, remote, actor="none"):
                     return
                 if os.name == "posix":
                     os.fchmod(fd, 0o600)
-                if st.st_size >= AUDIT_LIMIT:
-                    os.ftruncate(fd, 0)
+                if rotated:
                     os.write(fd, b'{"event":"rotation"}\n')
                 os.write(fd, record)
             finally:
@@ -1149,8 +1367,53 @@ def _audit_event(event, path, remote, actor="none"):
 
 
 # ---------------- HTTP ----------------
+class BoundedHTTPServer(ThreadingHTTPServer):
+    """每个连接一个线程，但用信号量卡住并发上限。
+
+    `ThreadingHTTPServer` 默认 `daemon_threads=True`、`request_queue_size=5`，
+    且**没有并发上限**：几百个连接就是几百个线程（默认 8 MB 虚拟栈），在 4 GB
+    的 RK3568 上是可观的虚拟内存与调度开销；backlog 5 在突发时还会直接丢连接。
+
+    拿不到槽位时等待而不是丢弃——丢连接只会让人以为是网络坏了。
+    等待期间每 0.2 秒看一眼 `_closing`，保证 shutdown() 不会被卡住的 accept 拖住。
+    """
+
+    MAX_WORKERS = 64
+    request_queue_size = 64
+
+    def __init__(self, *a, **kw):
+        self._slots = threading.BoundedSemaphore(self.MAX_WORKERS)
+        self._closing = False
+        ThreadingHTTPServer.__init__(self, *a, **kw)
+
+    def shutdown(self):
+        self._closing = True
+        ThreadingHTTPServer.shutdown(self)
+
+    def process_request(self, request, client_address):
+        while not self._slots.acquire(0.2):
+            if self._closing:
+                self.shutdown_request(request)
+                return
+        try:
+            ThreadingHTTPServer.process_request(self, request, client_address)
+        except Exception:
+            # 线程起不来（EMFILE / EAGAIN）时槽位必须还回去，否则会一路漏到 0
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            ThreadingHTTPServer.process_request_thread(self, request, client_address)
+        finally:
+            self._slots.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "S2HW/1.0"
+    # 单次 socket 读的上限。没有它，客户端声明了 Content-Length 却不发数据时
+    # 处理线程会一直挂在 rfile.read 上（慢速攻击的经典手法）。
+    timeout = 15
 
     def log_message(self, fmt, *args):  # 精简访问日志
         sys.stderr.write("[%s] %s\n" % (time.strftime("%F %T"), fmt % args))
@@ -1163,7 +1426,45 @@ class Handler(BaseHTTPRequestHandler):
                 return urllib.parse.unquote(value)[:128]
         return ""
 
+    def _drain_body(self):
+        """响应之前把还没读的请求体读掉。
+
+        HTTP/1.0 下响应完就 close；如果请求体仍留在内核接收缓冲里，Windows 会发
+        RST 而不是 FIN，客户端可能拿不到响应（WinError 10053 / ConnectionAborted）。
+        401 / 403 这类早退路径最容易踩到：它们根本没读过 body。
+        只读 Content-Length 声明的字节数，最多 512 KB，与 _body() 的上限一致。
+        """
+        if getattr(self, "_body_consumed", True):
+            return
+        self._body_consumed = True
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        left = max(0, min(n, 512 * 1024))
+        # 只给 drain 一个很短的超时：正常情况下 body 早已到达，read 立即返回；
+        # 声明了长度却不发数据的客户端最多占用线程 0.3 秒，不会被当成挂起点。
+        try:
+            old_timeout = self.connection.gettimeout()
+        except OSError:
+            old_timeout = None
+        try:
+            self.connection.settimeout(0.3)
+            while left > 0:
+                chunk = self.rfile.read(min(left, 65536))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except Exception:      # noqa
+            self.close_connection = True
+        finally:
+            try:
+                self.connection.settimeout(old_timeout)
+            except OSError:
+                pass
+
     def _json(self, obj, code=200, headers=None):
+        self._drain_body()
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1177,10 +1478,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _access_ok(self):
-        if not ACCESS_TOKEN:
-            return True
-        sid = self._session_token()
         remote = self.client_address[0] if self.client_address else ""
+        if not ACCESS_TOKEN:
+            # fail-closed：口令缺失（旧配置 / 环境变量没传）时绝不当成「免鉴权」。
+            # 此时进程只监听 127.0.0.1（见 main），这里再按来源兜一层，
+            # 免得将来有人改了绑定地址就把整个局域网放进来。
+            return remote in ("127.0.0.1", "::1")
+        sid = self._session_token()
         now = time.time()
         with ACCESS_LOCK:
             for key in [k for k, v in ACCESS_SESSIONS.items() if v[1] <= now]:
@@ -1201,13 +1505,8 @@ class Handler(BaseHTTPRequestHandler):
     def _access_login_page(self):
         # 登录页一到，后台先采一份传感器/状态快照：用户输入口令的这几秒
         # 正好用来预热数据，登录后首帧 /api/sensor 与 /api/state 直接命中。
-        # 守护线程 + 失败静默，绝不阻塞登录页本身的响应。
-        warm = getattr(hwctl, "warm_boot_snapshot", None)
-        if warm:
-            try:
-                threading.Thread(target=warm, daemon=True).start()
-            except Exception:
-                pass
+        # 起线程这一步本身也节流（见 _warm_login_snapshot），绝不阻塞登录页响应。
+        _warm_login_snapshot()
         # 手机端直接显示密码输入框：连 3D 查看器代码都不下发（约 1MB three.js），
         # 桌面端保持原有 3D 登录页。?mobile=1 / ?desktop=1 供人工切换与验收。
         mobile = _is_mobile_login(self.headers)
@@ -5819,8 +6118,14 @@ void main() {
         首屏收益明显；手机页虽小，同一套逻辑也一并压缩。no-store 保持不变。
         """
         accept = self.headers.get("Accept-Encoding", "").lower()
-        use_gzip = "gzip" in accept and len(html) > 1024
-        body = gzip.compress(html, 6) if use_gzip else html
+        # 阈值按 UTF-8 字节数算。len(str) 是字符数，中文 1 字符占 3 字节，
+        # 手机页 3,457 字节 / 约 1,200 字符正好卡在阈值附近，按字符判断会误判。
+        try:
+            html_bytes = html.encode("utf-8")
+        except AttributeError:          # 已经是 bytes 的调用方
+            html_bytes = html
+        use_gzip = "gzip" in accept and len(html_bytes) > 1024
+        body = _gzip_login_html(html) if use_gzip else html
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -5836,6 +6141,13 @@ void main() {
     def _access_login(self, body):
         remote = self.client_address[0] if self.client_address else ""
         now = time.time()
+        if not ACCESS_TOKEN:
+            # 口令缺失是配置故障，不是「输错了」：此时进程只监听 127.0.0.1，
+            # 局域网这边永远登不进来。给出可操作的说明，别让人一直试口令。
+            return self._json({
+                "ok": False, "code": "no_token",
+                "msg": "未设置访问口令：请到应用设置里设置 6-64 位口令，"
+                       "或在本机通过 127.0.0.1 打开控制台"}, 503)
         with ACCESS_LOCK:
             recent = [t for t in ACCESS_FAILS.get(remote, ()) if now - t < ACCESS_FAIL_WINDOW]
             if recent:
@@ -5903,8 +6215,11 @@ void main() {
             self._body_error = 413
             return {}
         if not n:
+            self._body_consumed = True
             return {}
         raw = self.rfile.read(n)
+        # 读走过多少都算「已消费」：再 drain 一次会去等永远不会来的字节
+        self._body_consumed = True
         if len(raw) != n:
             self.close_connection = True
             self._body_error = 400
@@ -6055,7 +6370,7 @@ void main() {
         # 缓存（immutable），登录后跳转立即可用；/api/* 与主页面 HTML 仍严格鉴权。
         preloadable = (re.search(r"(?:^|&)v=[0-9A-Za-z._-]+(?:&|$)", urllib.parse.urlsplit(self.path).query)
                        and os.path.splitext(path)[1].lower() in (".css", ".js", ".png", ".svg"))
-        if ACCESS_TOKEN and not self._access_ok() and not preloadable:
+        if not self._access_ok() and not preloadable:
             self._access_denied()
             return
         if not path.startswith("/api/"):
@@ -6129,6 +6444,9 @@ void main() {
 
     # ---- POST ----
     def do_POST(self):
+        # 早退路径（401/403）不会读 body，_json 出响应前要先把剩下的读掉，
+        # 否则 close 时内核缓冲区还有数据，Windows 会回 RST（见 _drain_body）。
+        self._body_consumed = False
         if self._lan_denied():
             return
         path = self.path.split("?")[0]
@@ -6142,7 +6460,7 @@ void main() {
                         "msg": "请求缺少安全校验头"}, 403)
             return
 
-        if ACCESS_TOKEN and path != "/api/access/login" and not self._access_ok():
+        if path != "/api/access/login" and not self._access_ok():
             self._access_denied()
             return
 
@@ -6185,6 +6503,7 @@ void main() {
                             "msg": "超过 %d KB 上限" % (s2gate.MAX_UPLOAD // 1024)}, 413)
                 return
             raw = self.rfile.read(n)
+            self._body_consumed = True
             if len(raw) != n:
                 self.close_connection = True
                 self._json({"ok": False, "msg": "上传数据不完整"}, 400)
@@ -6726,9 +7045,15 @@ def main():
     except Exception as e:
         sys.stderr.write("IO 速率预热跳过：%r\n" % (e,))
         sys.stderr.flush()
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    sys.stderr.write("S2 硬件控制台 监听 0.0.0.0:%d (root=%s) 网页访问口令保护=%s\n"
-                     % (PORT, hwctl.is_root(), bool(ACCESS_TOKEN)))
+    # 没有访问口令时只监听本机：口令是唯一挡住局域网调用 root 脚本的东西，
+    # 缺失时必须 fail-closed（本机可用、局域网不可达），不能静默 0.0.0.0 放行。
+    bind_host = "0.0.0.0" if ACCESS_TOKEN else "127.0.0.1"
+    srv = BoundedHTTPServer((bind_host, PORT), Handler)
+    sys.stderr.write("S2 硬件控制台 监听 %s:%d (root=%s) 网页访问口令保护=%s\n"
+                     % (bind_host, PORT, hwctl.is_root(), bool(ACCESS_TOKEN)))
+    if not ACCESS_TOKEN:
+        sys.stderr.write("警告：未设置访问口令，已限制为仅本机访问（127.0.0.1）。"
+                         "请在应用设置里重新设置口令后重启。\n")
     sys.stderr.flush()
     srv.serve_forever()
 

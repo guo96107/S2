@@ -36,9 +36,38 @@ mkdir -p "$VAR_DIR" "$ETC_DIR" 2>/dev/null
 # 0.0.7.5：app-center 调用时 PATH 可能很精简，systemctl / hwclock 找不到会让关机识别失效
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 
-# shellcheck disable=SC1090
-[ -f "$SETTINGS" ] && . "$SETTINGS"
+# 不 source 配置文件：settings.conf 只是 KEY=VALUE 数据，不具备代码执行语义。
+# 旧实现用 `. "$SETTINGS"`（root 身份）读端口，一旦文件里出现
+# `PORT=18899; cmd` 就会在应用启动时被 root 执行。这里改为逐行提取 + 校验。
+read_setting() {
+    sed -n "s/^$1=//p" "$SETTINGS" 2>/dev/null | tail -n1 | tr -d '\r'
+}
+PORT_ENV="${PORT:-}"
+TOKEN_ENV="${ACCESS_TOKEN:-}"
+PORT_RAW=""
+ACCESS_TOKEN="$TOKEN_ENV"
+if [ -f "$SETTINGS" ]; then
+    PORT_RAW="$(read_setting PORT)"
+    TOKEN_FILE="$(read_setting ACCESS_TOKEN)"
+    [ -n "$TOKEN_FILE" ] && ACCESS_TOKEN="$TOKEN_FILE"
+fi
+PORT="$PORT_RAW"
+[ -z "$PORT" ] && PORT="$PORT_ENV"
+case "$PORT" in
+    ''|*[!0-9]*) PORT="" ;;
+esac
+if [ -n "$PORT" ] && { [ "${#PORT}" -gt 5 ] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; }; then
+    PORT=""
+fi
+# 写 server.log 而不是 TRIM_TEMP_LOGFILE：后者是应用中心的「错误输出」，
+# 回退默认端口是正常降级，不该让用户看到一条红字。
+if [ -z "$PORT" ] && [ -n "$PORT_RAW" ]; then
+    echo "$(date '+%F %T') - settings.conf 的 PORT 不合法（${PORT_RAW}），已回退" >> "$VAR_DIR/server.log" 2>/dev/null
+fi
 PORT="${PORT:-${TRIM_SERVICE_PORT:-18899}}"
+case "$PORT" in
+    ''|*[!0-9]*) PORT=18899 ;;
+esac
 
 PID_FILE="$VAR_DIR/app.pid"
 LOG_FILE="$VAR_DIR/server.log"
@@ -251,6 +280,11 @@ start_process() {
         return 1
     fi
     log_msg "starting on port ${PORT}"
+    # 服务端由本脚本 setsid 起，不受 systemd 单元限制——service 文件里写
+    # LimitNOFILE 也管不到它。默认 1024 时，几十个并发连接加上脚本 pty
+    # 就可能撞 EMFILE（表现是所有接口 500）。这里显式抬到 8192；
+    # 失败不致命（老内核或受限容器里 ulimit 可能被拒），继续启动即可。
+    ulimit -n 8192 2>/dev/null || true
     PORT="$PORT" \
     ACCESS_TOKEN="${ACCESS_TOKEN:-}" \
     S2_APP_CMD="$APP_CMD" S2_ETC_DIR="$ETC_DIR" S2_VAR_DIR="$VAR_DIR" \

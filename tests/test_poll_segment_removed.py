@@ -60,7 +60,7 @@ class PollSegmentRemovedTest(unittest.TestCase):
         self.assertIn('href="wocyber-compat.css?v=314"', self.html)
         self.assertIn('href="apple-design.css?v=206"', self.html)
         self.assertIn('href="linear-design.css?v=326"', self.html)
-        self.assertIn('src="app.js?v=394"', self.html)
+        self.assertIn('src="app.js?v=395"', self.html)
 
 
 if __name__ == "__main__":

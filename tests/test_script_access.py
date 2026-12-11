@@ -64,6 +64,9 @@ class ScriptAccessTests(unittest.TestCase):
         cls.gate.check_file = lambda *a, **kw: (True, 'ok', 'test', 0)
         cls.gate.log_exec = Mock()
         cls.gate.log_rc = Mock()
+        # 路由用例要的是「脚本跑完了」这个结果，所以整体 mock；但 pty 用例要验真实现，
+        # 先把函数对象留一份，再替换成 Mock。用 staticmethod 存，避免被当成方法绑定 self。
+        cls.real_pty_run = staticmethod(cls.s._pty_run)
         cls.s._pty_run = Mock(return_value=0)
         cls.s.Handler.log_message = lambda *a: None
         cls.http = ThreadingHTTPServer(('127.0.0.1', 0), cls.s.Handler)
@@ -142,6 +145,48 @@ class ScriptAccessTests(unittest.TestCase):
                             ('/api/script/kill', {'job': job})]:
             self.assertEqual(self.request(route, body, other)[0], 403)
         self.assertEqual(self.request('/api/script/write', {'job': job, 'data': 'x'}, cookie)[0], 409)
+
+    def test_rejected_post_with_body_keeps_connection_usable(self):
+        """401 早退不读请求体时，close 会让 Windows 回 RST，客户端拿不到响应。
+
+        这是 test_web_access_and_removed_routes 偶发 ConnectionAbortedError 10053
+        的根因：HTTP/1.0 下响应完就 close，而 body 还留在内核接收缓冲里。
+        修复是响应前 drain 掉未读的 body（_drain_body）。这里连打 150 次，
+        每一次都必须正常拿到 401，不能出现连接中断（实测缺陷率 4%~15%，
+        150 次漏检概率低于千分之三）。
+        """
+        aborts = []
+        for _ in range(150):
+            try:
+                status, _, data = self.request('/api/script/start', {'name': 'sample.sh'})
+            except Exception as exc:          # 连接被 RST / 提前关闭
+                aborts.append(repr(exc))
+                continue
+            self.assertEqual(status, 401)
+            self.assertTrue(data['access_required'])
+        self.assertEqual(aborts, [], '有 %d 次连接中断' % len(aborts))
+
+    def test_finished_jobs_are_pruned(self):
+        """M4：JOBS 是运行中任务的缓冲，不是历史记录。
+
+        前端启动脚本后关掉页面就不再 poll，条目和最多 64KB 的 buf 不能永久留着。
+        """
+        base = {'buf': bytearray(b'x'), 'fd': None, 'pid': None, 'killed': False,
+                'rc': 0, 't': 0.0, 'remote': '', 'session': '', 'phase': 0}
+        old = dict(base, done=True, t_end=0.0)
+        fresh = dict(base, done=True, t_end=time.time())
+        running = dict(base, done=False)
+        with self.s.JOB_LOCK:
+            self.s.JOBS.clear()
+            self.s.JOBS.update({'old': old, 'fresh': fresh, 'running': running})
+        try:
+            self.s._prune_jobs()
+            self.assertNotIn('old', self.s.JOBS)       # 超过 TTL → 回收
+            self.assertIn('fresh', self.s.JOBS)        # 刚结束 → 留给前端取输出
+            self.assertIn('running', self.s.JOBS)      # 运行中 → 绝不动
+        finally:
+            with self.s.JOB_LOCK:
+                self.s.JOBS.clear()
 
     def test_risk_confirmation_and_cross_site(self):
         self.script.write_text('#!/bin/bash\ntouch /tmp/s2-regression\n', encoding='utf-8')
@@ -325,6 +370,126 @@ class ScriptAccessTests(unittest.TestCase):
             restore.assert_called_once_with('sample.sh')
         finally:
             stored.unlink(missing_ok=True)
+
+    # ---- 真实 pty 执行路径（R2 / R3 / R4）----
+    # 路由用例把 _pty_run 整体 mock 了，fork/select/waitpid 那 60 行一直没覆盖；
+    # 这里补两类：① 用假 fd 覆盖「异常也必须收尸 + 关 fd」的结构；
+    # ② Linux 上真跑一遍 fork + poll + waitpid（Windows 无 pty，跳过）。
+
+    def _new_job(self, name):
+        with self.s.JOB_LOCK:
+            self.s.JOBS[name] = {
+                "buf": bytearray(), "fd": None, "pid": None, "killed": False,
+                "done": False, "rc": None, "t": time.time(), "phase": 0,
+                "remote": "", "session": "", "builtin": False}
+        return name
+
+    def test_pty_run_reaps_and_closes_when_read_loop_breaks(self):
+        """R2：读循环抛非 OSError（Linux select 越界就是 ValueError）时也必须收尸 + 关 fd。
+
+        旧实现只 catch OSError，ValueError 会直接冒出 _pty_run，waitpid/close 都被跳过
+        → 子进程变僵尸、pty fd 永久泄漏。这里断言异常照常上抛（由 start_job 记成
+        「执行异常」），但清理必须已经完成。
+        """
+        s = self.s
+        job = self._new_job('ptyerr')
+        with patch.object(s.pty, 'fork', return_value=(4321, 77), create=True), \
+                patch.object(s, '_make_waiter', return_value=lambda timeout: True), \
+                patch.object(s.os, 'read',
+                             side_effect=ValueError('filedescriptor out of range in select()')), \
+                patch.object(s.os, 'WNOHANG', 1, create=True), \
+                patch.object(s.os, 'waitpid', return_value=(4321, 3 << 8)) as waitpid, \
+                patch.object(s.os, 'close') as close:
+            with self.assertRaises(ValueError):
+                self.real_pty_run(job, ['/bin/sh', '-c', 'true'], self.tmp.name, sudo=1)
+        waitpid.assert_called()
+        close.assert_called_once_with(77)
+        self.assertIsNone(s.JOBS[job]['fd'])
+
+    def test_pty_run_returns_exit_code_on_eof(self):
+        """R2：子进程关掉 pty（EIO）是正常结束，退出码要原样带回来。"""
+        s = self.s
+        job = self._new_job('ptyeof')
+        with patch.object(s.pty, 'fork', return_value=(4321, 77), create=True), \
+                patch.object(s, '_make_waiter', return_value=lambda timeout: True), \
+                patch.object(s.os, 'read', side_effect=OSError(5, 'EIO')), \
+                patch.object(s.os, 'WNOHANG', 1, create=True), \
+                patch.object(s.os, 'waitpid', return_value=(4321, 3 << 8)), \
+                patch.object(s.os, 'close') as close:
+            rc = self.real_pty_run(job, ['/bin/sh', '-c', 'true'], self.tmp.name, sudo=1)
+        self.assertEqual(rc, 3)
+        close.assert_called_once_with(77)
+        self.assertIsNone(s.JOBS[job]['fd'])
+
+    def test_pty_run_kills_group_when_child_outlives_pty(self):
+        """R2：pty 关了但进程还活着时，先杀进程组再收尸，不能让 waitpid 永久阻塞。"""
+        s = self.s
+        job = self._new_job('ptykill')
+        with patch.object(s.pty, 'fork', return_value=(4322, 78), create=True), \
+                patch.object(s, '_make_waiter', return_value=lambda timeout: True), \
+                patch.object(s.os, 'read', side_effect=OSError(5, 'EIO')), \
+                patch.object(s.os, 'WNOHANG', 1, create=True), \
+                patch.object(s.os, 'waitpid',
+                             side_effect=[(0, 0)] * 21 + [(4322, 0)]), \
+                patch.object(s.os, 'close'), \
+                patch.object(s.time, 'sleep'), \
+                patch.object(s, '_kill_group') as kill_group:
+            rc = self.real_pty_run(job, ['/bin/sh', '-c', 'true'], self.tmp.name, sudo=1)
+        kill_group.assert_called_once_with(4322)
+        self.assertEqual(rc, 0)
+        self.assertIsNone(s.JOBS[job]['fd'])
+
+    def test_resolve_drop_happens_before_fork(self):
+        """R3：身份解析必须发生在 fork 之前，子进程里只留 syscall。
+
+        做法：让 getpwnam 抛错，pty.fork 应当根本没被调用。
+        """
+        s = self.s
+        job = self._new_job('ptydrop')
+        with patch.object(s.os, 'geteuid', return_value=0, create=True), \
+                patch.object(s.pwd, 'getpwnam', side_effect=KeyError('no such user'),
+                             create=True), \
+                patch.object(s.pty, 'fork', create=True) as fork:
+            rc = self.real_pty_run(job, ['/bin/sh', '-c', 'true'], self.tmp.name, sudo=0)
+        self.assertEqual(rc, 127)
+        fork.assert_not_called()
+        self.assertIn(b'\xe9\x99\x8d\xe6\x9d\x83', bytes(s.JOBS[job]['buf']))  # 「降权」
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), '真实 pty 只在 Linux 上可测')
+    def test_real_pty_captures_output_and_exit_code(self):
+        """R4：真机路径（fork / setsid / termios / poll / waitpid）冒烟。"""
+        job = self._new_job('realout')
+        rc = self.real_pty_run(job, ['/bin/sh', '-c', 'echo hi; exit 3'],
+                               self.tmp.name, sudo=1)
+        self.assertEqual(rc, 3)
+        self.assertIn(b'hi', bytes(self.s.JOBS[job]['buf']))
+        self.assertIsNone(self.s.JOBS[job]['fd'])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), '真实 pty 只在 Linux 上可测')
+    def test_real_pty_kill_ends_session(self):
+        """R4：置 killed 后脚本必须结束（killpg 要覆盖到 sleep 子进程）。"""
+        s = self.s
+        job = self._new_job('realkill')
+        box = {}
+        t = threading.Thread(target=lambda: box.update(
+            rc=self.real_pty_run(job, ['/bin/sh', '-c', 'echo start; sleep 30'],
+                                 self.tmp.name, sudo=1)))
+        t.start()
+        try:
+            for _ in range(100):
+                if b'start' in bytes(s.JOBS[job]['buf']):
+                    break
+                time.sleep(0.05)
+            with s.JOB_LOCK:
+                s.JOBS[job]['killed'] = True
+            t.join(10)
+            self.assertFalse(t.is_alive(), '置 killed 后脚本没有结束')
+            self.assertIsNone(s.JOBS[job]['fd'])
+        finally:
+            if t.is_alive():
+                with s.JOB_LOCK:
+                    s.JOBS[job]['killed'] = True
+                t.join(5)
 
 
 if __name__ == '__main__':

@@ -1137,6 +1137,7 @@ _IO_MIN_GAP = 0.5          # 秒；短于这个间隔的差值会被噪声放大
 # 快照只在服务端内存里，仍走原有鉴权接口下发，登录前拿不到任何数据。
 _BOOT_LOCK = threading.Lock()
 _BOOT_SNAPSHOT = {"t": 0.0, "sensor": None, "state": None}
+_BOOT_BUSY = False          # 采集占位：并发 /login 只有一个线程真去采
 _BOOT_TTL = 20.0            # 秒；超过这个时长说明用户很久没输口令，快照作废
 _BOOT_REFRESH_GAP = 2.0     # 秒；登录页反复刷新时不重复采集
 _SECTOR_BYTES = 512        # diskstats 的扇区固定 512 字节，与物理扇区大小无关
@@ -1274,21 +1275,30 @@ def warm_boot_snapshot():
 
     由 server 的 /login 命中时起一个守护线程调用，不能阻塞登录页响应。
     采集失败时只留 None，前端首帧会照常走真实接口，功能不受影响。
+
+    /login 是免鉴权入口，节流必须在采集之前占位：旧实现只在锁内「读」时间戳、
+    采完才回填，并发到达的请求能同时通过检查，各自拉起一轮 hdparm / smartctl。
     """
+    global _BOOT_BUSY
     now = time.monotonic()
     with _BOOT_LOCK:
-        if now - _BOOT_SNAPSHOT["t"] < _BOOT_REFRESH_GAP:
+        if _BOOT_BUSY or now - _BOOT_SNAPSHOT["t"] < _BOOT_REFRESH_GAP:
             return
+        _BOOT_BUSY = True
     try:
-        sensor = collect_sensor()
-    except Exception:  # noqa
-        sensor = None
-    try:
-        status = collect_status()
-    except Exception:  # noqa
-        status = None
-    with _BOOT_LOCK:
-        _BOOT_SNAPSHOT.update(t=time.monotonic(), sensor=sensor, state=status)
+        try:
+            sensor = collect_sensor()
+        except Exception:  # noqa
+            sensor = None
+        try:
+            status = collect_status()
+        except Exception:  # noqa
+            status = None
+        with _BOOT_LOCK:
+            _BOOT_SNAPSHOT.update(t=time.monotonic(), sensor=sensor, state=status)
+    finally:
+        with _BOOT_LOCK:
+            _BOOT_BUSY = False
 
 
 def take_boot_snapshot(op):
@@ -2849,8 +2859,17 @@ def validate_patch_module(mid, kv, base):
         errs.append("CODE 非法（须 ^[A-Z0-9]{1,8}$，默认 PCH）")
     script = kv.get("SCRIPT", "").strip()
     if script and not os.path.isabs(script):
-        full = os.path.normpath(os.path.join(base, script))
-        if not full.startswith(os.path.normpath(base)):
+        # 必须按路径层级比较，不能用字符串前缀：normpath 之后
+        # `../../foobar/x` 会变成 `patches.d/foobar/x`，
+        # startswith("patches.d/foo") 为真，越界检查直接被前缀绕过。
+        # realpath + commonpath 与 server.py 静态资源检查同一口径。
+        base_real = os.path.realpath(base)
+        full_real = os.path.realpath(os.path.join(base, script))
+        try:
+            inside = os.path.commonpath([base_real, full_real]) == base_real
+        except ValueError:
+            inside = False      # 不同盘符，或绝对/相对混用
+        if not inside:
             errs.append("SCRIPT 越出模块目录: %s" % script)
     for field in ("MODULE_VER", "REQUIRES"):
         v = kv.get(field, "").strip()

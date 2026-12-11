@@ -393,7 +393,12 @@ def hdd_temps():
                 rp = os.path.realpath(os.path.join(hw, "device")) if os.path.exists(
                     os.path.join(hw, "device")) else ""
                 blk = os.path.join(rp, "block") if rp else ""
-                names = sorted(os.listdir(blk)) if os.path.isdir(blk) else []
+                # isdir 与 listdir 之间槽位可能刚好被拔掉（TOCTOU）：这里必须自己兜，
+                # 不能让 OSError 冒到主循环 —— 那会让整个 root 守护退出。
+                try:
+                    names = sorted(os.listdir(blk)) if os.path.isdir(blk) else []
+                except OSError:
+                    names = []
                 mapped = names[0] if names else os.path.basename(rp)
                 if mapped != dev:
                     continue
@@ -1159,56 +1164,65 @@ def main():
     hdd_pwr_last = ""
     while RUNNING:
         t0 = time.time()
-        conf = read_kv(FAN_CONF)
-        lc = read_kv(LED_CONF)
-        ct = cpu_temp()
-        ht_list = hdd_temps()[:2]   # 只留槽1/槽2，sdc/sdd 一律不进快照
-        ht = max([t for _, t in ht_list]) if ht_list else None
-        fan_mode, duty, src = fan.tick(conf, ct, ht, (conf.get("MODE") or "auto").lower())
-        iface = default_iface()
-        up = read("/sys/class/net/%s/carrier" % iface, "") == "1" if iface else False
-        p_mode = (lc.get("POWER_LED") or "auto").lower()
-        # 开机/关机指示由 S2电源灯美化包（led-boot.service / led-shutdown.service）负责，
-        # 它们跑着的时候守护绝不碰电源灯，免得两边抢同一支灯。
-        led_state = "system_indicator"
-        if not (os.path.exists(LED_BOOT_FLAG) or os.path.exists(SHUTDOWN_FLAG)):
-            led_state = leds.power(p_mode, up, system_stopping())
-        sata_state = (leds.sata((lc.get("SATA_LED") or "auto").lower()) or [])[:2]
-        disks = " ".join("%s=%d" % (d or "-", round(t)) for d, t in ht_list)
-        # 硬盘电源状态取自 ATA CHECK POWER MODE（只查询不唤醒），不能靠「有没有温度」猜。
-        pwrs = list(HDD_POWER_STATES.values())
-        if not pwrs:
-            hdd_pwr = "unknown"
-        elif all(p in ("standby", "sleeping") for p in pwrs):
-            hdd_pwr = "standby" if "standby" in pwrs else "sleeping"
-        elif any(p == "active" for p in pwrs):
-            hdd_pwr = "active"
-        elif any(p == "idle" for p in pwrs):
-            hdd_pwr = "idle"
-        else:
-            hdd_pwr = "unknown"
-        kv = {
-            # 温度一律整数：界面/卡片都按原样输出，写盘这一层就是唯一口径
-            # （1.4.12 之前用 round(x,1)，面板与卡片就都变成 57.2 这种小数）
-            "cpu_temp": "" if ct is None else int(round(ct)),
-            "hdd_max_temp": "" if ht is None else int(round(ht)),
-            "duty_pct": "" if duty is None else duty,
-            "mode": fan_mode,
-            "native_ok": "" if fan.native_ok is None else fan.native_ok,
-            "hdd_source": HDD_TEMP_LAST_SRC,
-            "source": src,
-            "hdd_pwr": hdd_pwr,
-            "disks": disks,
-            "net_iface": iface,
-            "net_up": 1 if up else 0,
-            "power_led": led_state,
-            "sata_state": " ".join(sata_state),
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        }
-        write_kv_atomic(STATUS, kv, "# s2hw-daemon 实时快照（每拍整文件重写，不要手改）")
-        if hdd_pwr != hdd_pwr_last:
-            log("硬盘温度来源=%s（%s）" % (HDD_TEMP_LAST_SRC if ht_list else "无", disks or "—"))
-            hdd_pwr_last = hdd_pwr
+        # 单拍失败不能带走整个 root 守护：硬盘热插拔、/sys 节点瞬时消失都会抛
+        # OSError。靠 systemd Restart=always 兜会留下 3 秒「风扇停在最后一档」
+        # 的窗口，异常若在启动早期必现还会变成 crash-loop。所以自己兜、下一拍继续。
+        try:
+            conf = read_kv(FAN_CONF)
+            lc = read_kv(LED_CONF)
+            ct = cpu_temp()
+            ht_list = hdd_temps()[:2]   # 只留槽1/槽2，sdc/sdd 一律不进快照
+            ht = max([t for _, t in ht_list]) if ht_list else None
+            fan_mode, duty, src = fan.tick(conf, ct, ht, (conf.get("MODE") or "auto").lower())
+            iface = default_iface()
+            up = read("/sys/class/net/%s/carrier" % iface, "") == "1" if iface else False
+            p_mode = (lc.get("POWER_LED") or "auto").lower()
+            # 开机/关机指示由 S2电源灯美化包（led-boot.service / led-shutdown.service）负责，
+            # 它们跑着的时候守护绝不碰电源灯，免得两边抢同一支灯。
+            led_state = "system_indicator"
+            if not (os.path.exists(LED_BOOT_FLAG) or os.path.exists(SHUTDOWN_FLAG)):
+                led_state = leds.power(p_mode, up, system_stopping())
+            sata_state = (leds.sata((lc.get("SATA_LED") or "auto").lower()) or [])[:2]
+            disks = " ".join("%s=%d" % (d or "-", round(t)) for d, t in ht_list)
+            # 硬盘电源状态取自 ATA CHECK POWER MODE（只查询不唤醒），不能靠「有没有温度」猜。
+            pwrs = list(HDD_POWER_STATES.values())
+            if not pwrs:
+                hdd_pwr = "unknown"
+            elif all(p in ("standby", "sleeping") for p in pwrs):
+                hdd_pwr = "standby" if "standby" in pwrs else "sleeping"
+            elif any(p == "active" for p in pwrs):
+                hdd_pwr = "active"
+            elif any(p == "idle" for p in pwrs):
+                hdd_pwr = "idle"
+            else:
+                hdd_pwr = "unknown"
+            kv = {
+                # 温度一律整数：界面/卡片都按原样输出，写盘这一层就是唯一口径
+                # （1.4.12 之前用 round(x,1)，面板与卡片就都变成 57.2 这种小数）
+                "cpu_temp": "" if ct is None else int(round(ct)),
+                "hdd_max_temp": "" if ht is None else int(round(ht)),
+                "duty_pct": "" if duty is None else duty,
+                "mode": fan_mode,
+                "native_ok": "" if fan.native_ok is None else fan.native_ok,
+                "hdd_source": HDD_TEMP_LAST_SRC,
+                "source": src,
+                "hdd_pwr": hdd_pwr,
+                "disks": disks,
+                "net_iface": iface,
+                "net_up": 1 if up else 0,
+                "power_led": led_state,
+                "sata_state": " ".join(sata_state),
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }
+            write_kv_atomic(STATUS, kv, "# s2hw-daemon 实时快照（每拍整文件重写，不要手改）")
+            if hdd_pwr != hdd_pwr_last:
+                log("硬盘温度来源=%s（%s）" % (HDD_TEMP_LAST_SRC if ht_list else "无", disks or "—"))
+                hdd_pwr_last = hdd_pwr
+        except Exception as e:      # noqa: BLE001
+            try:
+                log("主循环异常（本拍跳过，下一拍继续）：%r" % (e,))
+            except Exception:
+                pass
         dt = TICK - (time.time() - t0)
         if dt > 0:
             time.sleep(dt)

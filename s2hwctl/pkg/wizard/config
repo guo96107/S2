@@ -5,8 +5,7 @@
             {"type": "password", "field": "wizard_token", "label": "设置新口令（留空保持不变）", "initValue": "", "rules": [
                 {"pattern": "^([A-Za-z0-9_-]{6,64})?$", "message": "口令需为 6-64 位字母、数字、下划线或连字符"}
             ]},
-            {"type": "switch", "field": "wizard_clear_token", "label": "清除访问口令", "initValue": "false"},
-            {"type": "tips", "helpText": "保存后应用重启。留空保持原口令；填写新口令可更新；打开清除开关将关闭网页口令验证。"}
+            {"type": "tips", "helpText": "保存后应用重启。留空保持原口令；填写 6-64 位新口令可更新。访问口令不能关闭：控制台可执行 root 脚本。"}
         ]
     },
     {

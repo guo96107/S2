@@ -179,6 +179,130 @@ class LoginGzipAndWiringTests(unittest.TestCase):
         _, sensor2 = call('/api/sensor')
         self.assertNotEqual(sensor2.get('msg'), 'boot-cache')
 
+    def test_login_flood_does_not_spawn_thread_per_request(self):
+        """R5：连打 30 次 /login，预热采集只应发生一次。"""
+        import time
+        hw = self.s.hwctl
+        real_warm = hw.warm_boot_snapshot
+        calls = []
+        hw.warm_boot_snapshot = lambda: calls.append(1)
+        self.s._WARM_LAST = None
+        try:
+            for _ in range(30):
+                status, _, _ = self._get('/login?mobile=1')
+                self.assertEqual(status, 200)
+            time.sleep(0.2)          # 等后台线程落地
+        finally:
+            hw.warm_boot_snapshot = real_warm
+        self.assertEqual(len(calls), 1, '30 次 /login 只该采一次快照')
+
+
+class WarmSpawnThrottleTests(unittest.TestCase):
+    """R5：/login 起线程预热本身也要节流。
+
+    旧实现每来一个 /login 就 `threading.Thread(target=warm).start()`，
+    线程进来只做一次判断（`_BOOT_BUSY` / 刷新间隔）就退出，等于纯浪费。
+    /login 免鉴权、无频控，局域网刷它就能刷出成百上千个短命线程。
+    这里直接对 server 模块的 `_warm_login_snapshot()` 验证节流语义。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = pathlib.Path(__import__('tempfile').mkdtemp(prefix='s2-warm-throttle-'))
+        real_hw = load('warm_throttle_hwctl', SERVER_DIR / 'hwctl.py')
+        real_hw.collect_sensor = lambda: {'cpu_temp': 40}
+        real_hw.collect_status = lambda: {'services': {}}
+        real_hw.dispatch = lambda op, params: (True, {})
+        real_hw.is_root = lambda: True
+        modules = {'hwctl': real_hw}
+        if sys.platform == 'win32':
+            for name in ('fcntl', 'termios', 'pty', 'pwd'):
+                modules[name] = types.ModuleType(name)
+        with patch.dict(sys.modules, modules):
+            gate = load('warm_throttle_gate', SERVER_DIR / 's2gate.py')
+            with patch.dict(sys.modules, {'s2gate': gate}):
+                cls.s = load('warm_throttle_server', SERVER_DIR / 'server.py')
+        cls.hw = real_hw
+        cls.s.ACCESS_TOKEN = 'throttle-secret'
+        cls.s.VAR_DIR = str(cls.tmp)
+        cls.s.Handler.log_message = lambda *a: None
+
+    def setUp(self):
+        self.s._WARM_LAST = None
+        self.warm = Mock()
+        self.hw.warm_boot_snapshot = self.warm
+        self.spawned = []
+        outer = self
+
+        class FakeThread:
+            def __init__(self, target=None, daemon=None, args=(), kwargs=None):
+                outer.spawned.append(target)
+
+            def start(self):
+                pass
+
+        # 只在本用例内把 server 看到的 threading 换掉，避免真的起线程，
+        # 也不去 patch 全局 threading 模块（那会影响 unittest 自己）。
+        self._threading_shim = types.SimpleNamespace(
+            Thread=FakeThread, Lock=threading.Lock)
+        self._patch = patch.object(self.s, 'threading', self._threading_shim)
+        self._patch.start()
+        self.addCleanup(self._patch.stop)
+
+    def test_burst_of_logins_starts_at_most_one_thread(self):
+        for _ in range(50):
+            self.s._warm_login_snapshot()
+        self.assertEqual(len(self.spawned), 1, '同一间隔内只该起一个预热线程')
+        self.assertIs(self.spawned[0], self.warm)
+
+    def test_warm_starts_again_after_gap_elapses(self):
+        gap = self.hw._BOOT_REFRESH_GAP
+        self.s._warm_login_snapshot()
+        self.assertEqual(len(self.spawned), 1)
+        self.s._WARM_LAST -= (gap + 1.0)          # 把上次时刻往前推，模拟间隔已过
+        self.s._warm_login_snapshot()
+        self.assertEqual(len(self.spawned), 2)
+
+    def test_gap_follows_hwctl_constant(self):
+        """间隔取 hwctl._BOOT_REFRESH_GAP，两边不各自维护常量。"""
+        self.hw._BOOT_REFRESH_GAP = 100.0
+        self.s._warm_login_snapshot()
+        self.s._WARM_LAST -= 50.0
+        self.s._warm_login_snapshot()
+        self.assertEqual(len(self.spawned), 1, '50 < 100，仍应被节流')
+        self.s._WARM_LAST -= 60.0
+        self.s._warm_login_snapshot()
+        self.assertEqual(len(self.spawned), 2)
+
+    def test_no_thread_when_hwctl_has_no_warm(self):
+        with patch.object(self.hw, 'warm_boot_snapshot', None, create=True):
+            self.s._warm_login_snapshot()
+        self.assertEqual(self.spawned, [])
+
+    def test_thread_start_failure_is_swallowed(self):
+        class Boom:
+            def __init__(self, *a, **kw):
+                pass
+
+            def start(self):
+                raise RuntimeError('cannot start new thread')
+
+        self._threading_shim.Thread = Boom
+        self.s._warm_login_snapshot()      # 不许把异常抛给登录页
+        # 失败也记了时间戳：同一间隔内不会反复重试，最多每 gap 一次。
+        self.assertIsNotNone(self.s._WARM_LAST)
+        self.s._warm_login_snapshot()
+        self.assertIsNotNone(self.s._WARM_LAST)
+
+    def test_login_page_does_not_start_threads_directly(self):
+        """`_access_login_page` 里不许再直接起线程（否则节流被绕过）。"""
+        src = (SERVER_DIR / 'server.py').read_text(encoding='utf-8')
+        start = src.index('def _access_login_page(self):')
+        end = src.index('\n    def ', start + 10)
+        body = src[start:end]
+        self.assertNotIn('threading.Thread(', body)
+        self.assertIn('_warm_login_snapshot()', body)
+
 
 if __name__ == '__main__':
     unittest.main()

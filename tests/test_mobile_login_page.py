@@ -89,6 +89,17 @@ class MobileLoginTests(unittest.TestCase):
         self.assertIn('id="eye"', html)
         self.assertIn("setPwdVisible(t.type === 'password')", html)
         self.assertIn("btn.textContent = auto ? '正在自动登录…' : '正在验证…'", html)
+        # 显隐用「显示 / 隐藏」文字切换（已取消 SVG 眼睛图标方案）
+        self.assertIn('id="eye" class="eye" type="button" aria-label="显示密码" aria-pressed="false">显示</button>', html)
+        self.assertIn("eye.textContent = on ? '隐藏' : '显示'", html)
+        self.assertNotIn('class="i-on"', html)
+        self.assertNotIn('class="i-off"', html)
+        # 登录成功先淡出再跳首页，成功路径不再把按钮文字闪回原样
+        self.assertIn("body.classList.add('leaving')", html)
+        self.assertIn("if (!navigated) {", html)
+        self.assertIn("if (navigated || autoTries >= AUTO_MAX) return;", html)
+        self.assertIn("prefers-reduced-motion: reduce", html)
+        self.assertIn('body.leaving .login-box', html)
         # 自动登录：防抖 + 自动次数上限 + 限流后停手
         self.assertIn('AUTO_DELAY = 700', html)
         self.assertIn('AUTO_MIN = 4', html)

@@ -25,6 +25,10 @@ APP_REPL = {n: W / "app" / n for n in (
     # 不列进白名单，daemon 的安全采集修复就永远进不了 app.tgz（旧包会唤醒休眠盘）。
     "agent/s2hw-daemon.py",
     "agent/s2hw-agent.py",
+    # systemd 单元：R7 的资源上限写在 .service 里。不列进白名单的话，
+    # app.tgz 会继承上一个包的旧单元（0.0.7.59 首发包就漏了 LimitNOFILE）。
+    "agent/s2hw-daemon.service",
+    "agent/s2hw-agent.service",
     # 内置脚本与随包模块：文件名曾因编码问题乱码，现按源码正确名重新打包；
     # 不列进白名单的话，这些文件的改动（含改名）永远进不了 app.tgz。
     "scripts/00-硬件自检.sh",

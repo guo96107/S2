@@ -51,6 +51,15 @@ mkdir -p "$ETC_DIR" "$VAR_DIR/scripts" "$VAR_DIR/jobs" "$VAR_DIR/logs"
 
 # ---- settings.conf：端口的唯一权威来源 ----
 PORT="${wizard_port:-${TRIM_SERVICE_PORT:-18899}}"
+# 端口只认 1-65535 的纯数字：settings.conf 会被 cmd/main 逐行解析（历史版本还
+# 以 root source 过它），`18899; cmd` 这类内容等于 root 命令注入，`abc` 会让
+# 应用再也起不来。
+case "$PORT" in
+    ''|*[!0-9]*) echo "访问端口必须是 1-65535 的数字" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1 ;;
+esac
+if [ "${#PORT}" -gt 5 ] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo "访问端口必须是 1-65535 的数字" > "${TRIM_TEMP_LOGFILE:-/dev/null}"; exit 1
+fi
 BOOT_SVC="${wizard_install_boot_service:-true}"
 TOKEN="${wizard_token:-}"
 if [ "${wizard_enable_token:-true}" != "true" ] || [ "${#TOKEN}" -lt 6 ] || [ "${#TOKEN}" -gt 64 ]; then
