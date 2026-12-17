@@ -97,9 +97,19 @@ case "$BOOT" in
 esac
 # 0.0.7.5：--sync 时若 NTP 已同步，先把系统时间写回 RTC（UTC，不改 /etc/adjtime），
 # 消除 RTC 漂移导致的「晚 1 分钟才开机」。闹钟按 RTC 计时，所以必须先校准再写闹钟。
-if [ "${1:-}" = "--sync" ] && command -v hwclock >/dev/null 2>&1; then
-    if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = "yes" ]; then
-        if hwclock --systohc --utc --noadjfile 2>/dev/null; then
+# 0.0.7.63：真机 fnOS 没有 util-linux hwclock，只有 busybox hwclock（`hwclock` 直接
+# command not found）。优先 util-linux 的 hwclock（--noadjfile 不写 adjtime），找不到时
+# 回退 busybox hwclock（-w=systohc、-u=utc；busybox 实现本就不写 /etc/adjtime）。
+if [ "${1:-}" = "--sync" ]; then
+    RTC_SYNC=""
+    if command -v hwclock >/dev/null 2>&1; then
+        RTC_SYNC="hwclock --systohc --utc --noadjfile"
+    elif command -v busybox >/dev/null 2>&1 && busybox hwclock --help >/dev/null 2>&1; then
+        RTC_SYNC="busybox hwclock -w -u"
+    fi
+    if [ -n "$RTC_SYNC" ] && [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = "yes" ]; then
+        # shellcheck disable=SC2086
+        if $RTC_SYNC 2>/dev/null; then
             echo "ok: RTC 已按 NTP 时间校准"
         else
             echo "warn: RTC 校准失败，继续写闹钟" >&2

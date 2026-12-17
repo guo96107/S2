@@ -2,7 +2,7 @@
 
 飞牛 fnOS 硬件控制台（`wocyber_S2`），适配 arm 平台、fnOS ≥ 0.9.0，默认端口 18899。
 
-当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.62）。
+当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.63）。
 
 ![S2 3D 登录页](docs/screenshot-login-3d.png)
 
@@ -17,17 +17,18 @@
 
 手机端按 UA 分流成纯密码页，不加载 3D 模型；密码显隐用「显示 / 隐藏」文字按钮，输入 4 位以上口令后停手约 0.7 秒自动登录，失败两次即退回手动点击，避免把服务端失败配额耗光。登录成功后卡片淡出再跳转，过渡更顺滑。
 
-## 本次更新（0.0.7.62）
+## 本次更新（0.0.7.63）
+
+- 定时开关机 RTC 校准兼容 busybox hwclock：真机 fnOS 没有 util-linux 的 `hwclock` 命令，改为优先 `hwclock --systohc --utc --noadjfile`、回退 `busybox hwclock -w -u`，避免 `--sync` 校准被静默跳过
+
+## 上一版（0.0.7.62）
 
 - 手机登录页密码显隐恢复「显示 / 隐藏」文字按钮（取消内联 SVG 眼睛图标方案）
 
-## 上一版（0.0.7.61）
+## 更早版本（0.0.7.61 及以前）
 
 - 登录成功后卡片淡出过渡（160ms，`prefers-reduced-motion` 下取消）再跳转，并用 `navigated` 守卫防止按钮文字闪回
 - 自动登录与手动提交共用跳转守卫，避免重复提交
-
-## 更早版本（0.0.7.60 及以前）
-
 - job id 加随机后缀，避免同毫秒启动两个脚本时输出混进同一缓冲区
 - 补丁模块路径越界检查改用 `commonpath`，堵住前缀绕过
 - 审计日志达到 2 MB 时改为保留 `.1~.5` 五份轮转，不再一次性清空
@@ -67,7 +68,7 @@
 在 fnOS 应用中心上传 [Releases](https://github.com/guo96107/S2/releases) 里的 `.fpk` 安装包，或在设备上执行：
 
 ```bash
-sudo appcenter-cli install-fpk -e <env文件> -v <卷号> wocyber_S2-0.0.7.62.fpk
+sudo appcenter-cli install-fpk -e <env文件> -v <卷号> wocyber_S2-0.0.7.63.fpk
 sudo appcenter-cli start wocyber_S2
 ```
 
