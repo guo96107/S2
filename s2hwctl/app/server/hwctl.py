@@ -23,6 +23,7 @@ import platform
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import tarfile
 import threading
@@ -1456,6 +1457,9 @@ UPDATE_API = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
 UPDATE_DIR = os.path.join(VAR_DIR, "updates")
 UPDATE_LOG = os.path.join(UPDATE_DIR, "install.log")
 UPDATE_TIMEOUT = 15
+# 真机反馈：下载 Release 附件时 socket read 30s 超时（The read operation timed out）。
+# 逐次放宽读超时并重试，避免家宽慢速/中间节点抖动导致一次失败就放弃。
+UPDATE_DL_TIMEOUTS = (30, 90, 120)
 UPDATE_MAX_BYTES = 200 * 1024 * 1024      # 升级包上限，防异常响应写满盘
 _UPDATE_HOSTS = ("github.com", "api.github.com",
                  "objects.githubusercontent.com",
@@ -1486,8 +1490,30 @@ def app_version():
     return "0.0.0.0"
 
 
+def _update_is_timeout(e):
+    """识别超时：直接抛 TimeoutError，或包在 URLError.reason 里。
+
+    真机两种原文都出现过：
+    * ``The read operation timed out``：socket.timeout 对象；
+    * ``连不上 GitHub：timed out``：URLError.reason 被 urllib 转成了字符串。
+    只判断类型会漏掉后者，因此同时识别常见超时文案。
+    """
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return True
+    reason = getattr(e, "reason", None)
+    if isinstance(reason, (socket.timeout, TimeoutError)):
+        return True
+    for text in (reason, e):
+        s = str(text or "").lower()
+        if "timed out" in s or "timeout" in s:
+            return True
+    return False
+
+
 def _update_err_text(e):
     """网络错误转人话：GitHub 私有/限流/超时分别提示。"""
+    if _update_is_timeout(e):
+        return "下载超时：网络长时间无响应，请重试；或到 GitHub Release 手动下载 .fpk 后在应用中心安装"
     if isinstance(e, urllib.error.HTTPError):
         if e.code == 404:
             return "GitHub 上找不到该仓库的 Release（仓库需设为公开）"
@@ -1541,7 +1567,12 @@ def update_check():
 
 
 def _update_download(asset, dest_dir):
-    """下载 Release 附件到 dest_dir（先 .part 再改名，避免半截文件被当成品）。"""
+    """下载 Release 附件到 dest_dir（先 .part 再改名，避免半截文件被当成品）。
+
+    真机曾报 The read operation timed out：urlopen 成功但中途读不到数据。
+    这里按 UPDATE_DL_TIMEOUTS 逐级放宽 socket 读超时并重试；每次重试都
+    清掉半截 .part 从头下，附件不到 1MB，代价远小于升级失败。
+    """
     nm = os.path.basename(str(asset.get("name") or ""))
     url = str(asset.get("url") or "")
     if not nm.lower().endswith(".fpk") or ".." in nm:
@@ -1552,31 +1583,39 @@ def _update_download(asset, dest_dir):
     os.makedirs(dest_dir, exist_ok=True)
     dst = os.path.join(dest_dir, nm)
     tmp = dst + ".part"
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "S2-Console/" + app_version(),
-        "Accept": "application/octet-stream",
-    })
-    total = 0
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r, open(tmp, "wb") as f:
-            while True:
-                chunk = r.read(64 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > UPDATE_MAX_BYTES:
-                    raise ValueError("升级包超过大小上限")
-                f.write(chunk)
-        if total < 1024:
-            raise ValueError("下载内容过小，不是有效安装包")
-        os.replace(tmp, dst)
-    finally:
-        if os.path.exists(tmp):
-            try:
+    for attempt, timeout in enumerate(UPDATE_DL_TIMEOUTS, 1):
+        total = 0
+        try:
+            if os.path.exists(tmp):
                 os.remove(tmp)
-            except OSError:
-                pass
-    return dst
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "S2-Console/" + app_version(),
+                "Accept": "application/octet-stream",
+            })
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:
+                while True:
+                    chunk = r.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > UPDATE_MAX_BYTES:
+                        raise ValueError("升级包超过大小上限")
+                    f.write(chunk)
+            if total < 1024:
+                raise ValueError("下载内容过小，不是有效安装包")
+            os.replace(tmp, dst)
+            return dst
+        except Exception as e:  # noqa
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            if _update_is_timeout(e) and attempt < len(UPDATE_DL_TIMEOUTS):
+                time.sleep(min(attempt, 2))
+                continue
+            raise
+    raise RuntimeError("下载失败")  # 不可达：循环内要么 return 要么 raise
 
 
 def _verify_update_fpk(path, version):

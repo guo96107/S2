@@ -169,7 +169,12 @@ def verify_package(fp, version):
             pkg = a.extractfile("server/public/" + rel).read()
             if src != pkg:
                 raise RuntimeError("packaged %s is stale" % rel)
-        # 随包注入的 server/VERSION 必须与 manifest 版本一致（自动升级靠它判断当前版本）
+        # 随包注入的 server/VERSION 必须与 manifest 版本一致（自动升级靠它判断当前版本）。
+        # repack 每轮从上一版 FPK 继承 app.tgz，曾每打一次包就多留一份 VERSION；
+        # 这里强制只能有一份，避免重复成员继续累积。
+        vers = [m for m in a.getmembers() if m.name == "server/VERSION" and m.isfile()]
+        if len(vers) != 1:
+            raise RuntimeError("packaged server/VERSION count != 1: %d" % len(vers))
         try:
             ver_in_app = a.extractfile("server/VERSION").read().decode("utf-8").strip()
         except KeyError:

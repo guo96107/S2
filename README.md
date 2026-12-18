@@ -2,7 +2,7 @@
 
 飞牛 fnOS 硬件控制台（`wocyber_S2`），适配 arm 平台、fnOS ≥ 0.9.0，默认端口 18899。
 
-当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.66）。
+当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.67）。
 
 ![S2 3D 登录页](docs/screenshot-login-3d.png)
 
@@ -17,14 +17,19 @@
 
 手机端按 UA 分流成纯密码页，不加载 3D 模型；密码显隐用「显示 / 隐藏」文字按钮，输入 4 位以上口令后停手约 0.7 秒自动登录，失败两次即退回手动点击，避免把服务端失败配额耗光。登录成功后卡片淡出再跳转，过渡更顺滑。
 
-## 本次更新（0.0.7.66）
+## 本次更新（0.0.7.67）
+
+- 应用自动升级下载加固：真机在 GitHub Release 附件下载时出现 `The read operation timed out` / `timed out` 后会按 30s、90s、120s 逐级放宽读超时并自动重试，每次重试清理半截 `.part` 从头下载
+- 超时错误提示改为可操作文案：明确提示「下载超时」，并给出到 GitHub Release 手动下载 `.fpk` 后在应用中心安装的备选路径，不再直接显示英文原始报错
+
+## 上一版（0.0.7.66）
 
 - 界面统一：所有卡片「?」说明改为随文字宽度自适应的浮层，点开不改变卡片高度；问号框统一 16×16、左距 16px、底距 13.3px，点击外部收起
 - 卡片布局：服务状态「一键推荐 / 恢复系统」与「?」分置右下/左下；电源灯与硬盘灯控件、蜂鸣器「试听」与端口「保存并重启应用」各自水平对齐；手机端卡片间距缩至 8px
 - 蜂鸣器：鸣叫时长改为拖动滑块松手即保存，删除「应用」按钮与「固定声光效果」开关；卸载后声光效果交回系统
 - 脚本窗口固定完整显示 7 条脚本；回收站背面按钮与底部说明重排
 
-## 上一版（0.0.7.65）
+## 更早版本（0.0.7.65）
 
 - 新增应用自动升级：系统信息卡显示当前版本，点「检查更新」匿名读取 GitHub Releases 最新版（`api.github.com/repos/guo96107/S2/releases/latest`，仓库需公开），有新版时出现「下载并升级」
 - 升级流程：下载 arm `.fpk` 到应用 `var/updates/`，校验 manifest 版本与 `checksum = app.tgz md5`，再脱离服务会话调用 `appcenter-cli install-fpk <fpk> -v <卷号>` 后台安装并重启；缺少 `appcenter-cli` 时保留安装包并提示手动安装
@@ -85,7 +90,7 @@
 在 fnOS 应用中心上传 [Releases](https://github.com/guo96107/S2/releases) 里的 `.fpk` 安装包，或在设备上执行：
 
 ```bash
-sudo appcenter-cli install-fpk -e <env文件> -v <卷号> wocyber_S2-0.0.7.66.fpk
+sudo appcenter-cli install-fpk -e <env文件> -v <卷号> wocyber_S2-0.0.7.67.fpk
 sudo appcenter-cli start wocyber_S2
 ```
 

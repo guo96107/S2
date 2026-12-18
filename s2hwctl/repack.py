@@ -66,10 +66,16 @@ for p in list(APP_REPL.values()) + list(PKG_REPL.values()):
 
 def rebuild(src_bytes: bytes, repl: dict, extra=None, add=None) -> bytes:
     buf = io.BytesIO()
+    add = add or {}
     with tarfile.open(fileobj=io.BytesIO(src_bytes), mode="r:*") as tin, \
          tarfile.open(fileobj=buf, mode="w", format=tin.format, encoding="utf-8") as tout:
         seen = set()
+        add_seen = set()
         for m in tin.getmembers():
+            # 旧包里可能已有多次注入的同名成员（如 server/VERSION）：
+            # 只保留第一个并就地覆盖，后续重复成员丢弃，避免每打一次包就多一份。
+            if m.name in add and m.name in add_seen:
+                continue
             data = tin.extractfile(m).read() if m.isfile() else None
             if m.name in repl:
                 data = repl[m.name]
@@ -77,6 +83,10 @@ def rebuild(src_bytes: bytes, repl: dict, extra=None, add=None) -> bytes:
             if extra and m.name in extra:
                 data = extra[m.name]
                 seen.add(m.name)
+            if m.name in add:
+                data = add[m.name]
+                seen.add(m.name)
+                add_seen.add(m.name)
             if data is not None:
                 m.size = len(data)
                 if m.name in seen:
@@ -87,8 +97,8 @@ def rebuild(src_bytes: bytes, repl: dict, extra=None, add=None) -> bytes:
         missing = (set(repl) | set(extra or {})) - seen
         if missing:
             sys.exit(f"members not found: {missing}")
-        # 新增成员：旧版 app.tgz 里没有的文件（如随包注入的 server/VERSION）
-        for name, data in (add or {}).items():
+        # 新增成员：旧版 app.tgz 里确实没有的文件（如首次随包注入 server/VERSION）
+        for name, data in add.items():
             if name in seen:
                 continue
             ti = tarfile.TarInfo(name)

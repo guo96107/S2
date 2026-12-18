@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import tarfile
 import tempfile
@@ -175,6 +176,84 @@ class UpdateCheckTests(unittest.TestCase):
             self.hw._update_download({'name': 'x.fpk',
                                       'url': 'https://evil.com/a/x.fpk'},
                                      self.hw.UPDATE_DIR)   # host 不在白名单
+
+    def test_download_retries_on_socket_read_timeout(self):
+        class FlakyResponse:
+            def __init__(self, fail):
+                self.fail = fail
+                self.buf = io.BytesIO(b"x" * 2048)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                if self.fail:
+                    self.fail = False
+                    raise socket.timeout("The read operation timed out")
+                return self.buf.read(n)
+
+        timeouts = []
+
+        def fake_urlopen(req, timeout=None):
+            timeouts.append(timeout)
+            return FlakyResponse(len(timeouts) == 1)
+
+        dst = Path(self.hw.UPDATE_DIR) / "x.fpk"
+        with patch.object(self.hw.urllib.request, "urlopen", fake_urlopen), \
+             patch.object(self.hw.time, "sleep", lambda *a: None):
+            got = self.hw._update_download(
+                {"name": "x.fpk", "url": "https://github.com/a/x.fpk"},
+                self.hw.UPDATE_DIR)
+        self.assertEqual(got, str(dst))
+        self.assertEqual(dst.read_bytes(), b"x" * 2048)
+        self.assertEqual(timeouts, [self.hw.UPDATE_DL_TIMEOUTS[0],
+                                    self.hw.UPDATE_DL_TIMEOUTS[1]])
+        self.assertFalse((Path(self.hw.UPDATE_DIR) / "x.fpk.part").exists())
+
+    def test_download_timeout_error_is_actionable(self):
+        def boom(req, timeout=None):
+            raise socket.timeout("The read operation timed out")
+
+        with patch.object(self.hw.urllib.request, "urlopen", boom), \
+             patch.object(self.hw.time, "sleep", lambda *a: None), \
+             patch.object(self.hw, "UPDATE_DL_TIMEOUTS", (1, 1, 1)):
+            with self.assertRaises(socket.timeout) as cm:
+                self.hw._update_download(
+                    {"name": "x.fpk", "url": "https://github.com/a/x.fpk"},
+                    self.hw.UPDATE_DIR)
+        self.assertIn("下载超时", self.hw._update_err_text(cm.exception))
+        self.assertIn("手动下载", self.hw._update_err_text(cm.exception))
+        self.assertFalse((Path(self.hw.UPDATE_DIR) / "x.fpk.part").exists())
+
+    def test_urlerror_string_timeout_is_actionable(self):
+        # 真机原文：下载失败：连不上 GitHub: timed out
+        err = self.hw.urllib.error.URLError("timed out")
+        self.assertTrue(self.hw._update_is_timeout(err))
+        self.assertIn("下载超时", self.hw._update_err_text(err))
+        self.assertIn("手动下载", self.hw._update_err_text(err))
+
+    def test_packaging_keeps_single_version_file(self):
+        root = ROOT.parent / 's2hwctl'
+        repack = (root / 'repack.py').read_text(encoding='utf-8')
+        auto_pack = (root / 'auto_pack.py').read_text(encoding='utf-8')
+        self.assertIn('m.name in add and m.name in add_seen', repack)
+        self.assertIn('len(vers) != 1', auto_pack)
+
+    def test_install_reports_timeout_actionable(self):
+        def boom(a, d):
+            raise socket.timeout("The read operation timed out")
+
+        with patch.object(self.hw, "update_check", lambda: {
+                "ok": True, "current": "0.0.7.64", "latest": "0.0.7.65", "newer": True,
+                "asset": {"name": "x.fpk", "url": "https://github.com/a/x.fpk"}}), \
+             patch.object(self.hw, "_update_download", boom):
+            r = self.hw.update_install()
+        self.assertFalse(r["ok"])
+        self.assertIn("下载超时", r["msg"])
+        self.assertIn("手动下载", r["msg"])
 
     # ---- 安装 ----
     def test_install_runs_appcenter_cli_detached(self):
