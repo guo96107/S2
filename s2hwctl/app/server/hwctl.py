@@ -37,9 +37,6 @@ from contextlib import contextmanager
 # 所有硬件配置都收在本应用自己的目录里，不再读写厂商补丁的 conf。
 APP_CONF_DIR = "/etc/s2hwctl"
 APP_BEEP_CONF = os.path.join(APP_CONF_DIR, "beep.conf")
-# 开关机声光特效（内置脚本 20-开关机声光特效.sh）的「固定」标记：
-#   1 = 卸载 / 停用本应用后仍保留脚本与两个 glow unit；0 = 随卸载撤除。
-APP_GLOW_CONF = os.path.join(APP_CONF_DIR, "glow-persist.conf")
 LED_OVERRIDE_CONF = os.path.join(APP_CONF_DIR, "led-override.conf")
 FAN_CONF = os.path.join(APP_CONF_DIR, "fan.conf")          # 曲线锚点：卡片与 CLI 的唯一写面
 FAN_STATUS = "/var/lib/s2hwctl/fan-status"                 # 守护进程每拍写的实时快照
@@ -1707,7 +1704,6 @@ def collect_status():
         "power_led": fs["power_led"],
         "conf": {
             "beep": load_app_conf(APP_BEEP_CONF),
-            "glow": {"persist": read_glow_persist()},
             "fan": read_fan_conf(),
             "led_override": {
                 "power": read_kv(LED_OVERRIDE_CONF).get("POWER_LED", "restore"),
@@ -2887,29 +2883,6 @@ def op_set_fan(params):
                   % (profile_cn, FAN_CONF))
 
 
-def read_glow_persist():
-    """声光特效是否「固定」：缺省按 1 处理（已装的东西不替用户删）。"""
-    v = str(read_kv(APP_GLOW_CONF).get("GLOW_PERSIST", "")).strip().lower()
-    return 0 if v in ("0", "off", "false", "no") else 1
-
-
-def op_set_glow_persist(params):
-    """开关机声光特效的「固定」开关。只写标记，不碰已装的美化本体。
-
-    1 = 卸载 / 停用本应用后照常生效：安装脚本与 s2-boot-glow / s2-shutdown-glow
-        两个 unit 保留、保持 enabled；
-    0 = 下次卸载本应用时一并撤除（disable 并删除脚本与 unit）。"""
-    v = params.get("enable", 1)
-    en = 1 if str(v).strip().lower() in ("1", "true", "on", "yes") else 0
-    write_kv(APP_GLOW_CONF, {"GLOW_PERSIST": str(en)})
-    if en:
-        return True, ("已固定：卸载或停用本应用后，开关机声光特效照常生效"
-                      "（s2-led-glow.sh 与两个 glow unit 保留，并保持 enabled）。")
-    return True, ("已取消固定：停用或卸载本应用时，都会把开关机声光特效一并停掉并删除"
-                  "（disable 并删除 s2-led-glow.sh、两个 glow unit 与安装标记）；"
-                  "下次启用应用时，会按应用脚本区那份自动装回来。")
-
-
 def op_set_beep(params):
     """蜂鸣器设置：beep_ms 管时长；BEEP_PROMPT 是开机 / 关机两声进程提示音的
     总开关（用户口径：要关就一起关，不存在一个开一个关）。报警类蜂鸣不读这个键。"""
@@ -3495,7 +3468,6 @@ OPS = {
     "set_port": op_set_port,
     "patch": op_patch,
     "handback": op_handback,        # 停用 / 卸载前：把风扇、灯、蜂鸣器、标记全交还
-    "set_glow_persist": op_set_glow_persist,  # 蜂鸣器卡片「固定声光特效」
     "recommend": op_recommend,      # 总览「一键推荐」
     "restore_all": op_restore_all,  # 总览「全部恢复系统」
 }

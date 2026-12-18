@@ -66,6 +66,31 @@ class BeepDefaultTests(unittest.TestCase):
                         r"b[-_]?ms[^\n]*v=280", r"\$\{2:-280\}"):
                 self.assertIsNone(re.search(pat, src), "%s still has %s" % (rel, pat))
 
+    def test_buzzer_has_no_apply_or_persist_ui(self):
+        html = text("s2hwctl/app/server/public/index.html")
+        self.assertNotIn('id="b-save"', html)
+        self.assertNotIn('id="b-persist"', html)
+        self.assertNotIn("固定声光效果", html)
+        self.assertIn("拖动滑块即保存时长", html)
+
+    def test_slider_change_saves_without_apply_button(self):
+        js = text("s2hwctl/app/server/public/app.js")
+        self.assertIn("$('#b-ms').onchange = async () => {", js)
+        self.assertIn("hw('set_beep'", js)
+        self.assertNotIn("$('#b-save')", js)
+        self.assertNotIn("set_glow_persist", js)
+
+    def test_uninstall_hands_glow_back_to_system(self):
+        cb = text("s2hwctl/pkg/cmd/uninstall_callback")
+        self.assertIn("sh /usr/local/sbin/s2-led-glow.sh --revert", cb)
+        self.assertNotIn("GLOW_PERSIST", cb)
+        main = text("s2hwctl/pkg/cmd/main")
+        self.assertNotIn("GLOW_CONF", main)
+        self.assertNotIn("glow_persist()", main)
+        hw = text("s2hwctl/app/server/hwctl.py")
+        self.assertNotIn("set_glow_persist", hw)
+        self.assertNotIn("APP_GLOW_CONF", hw)
+
 
 if __name__ == "__main__":
     unittest.main()

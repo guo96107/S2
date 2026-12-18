@@ -50,7 +50,7 @@ let trendFrom = null;
 let trendDirty = false;
 let interactLock = false;  // 编辑配置时锁住 refreshFull 不覆盖正在改的值
 const DEFAULT_BEEP_MS = 130;  // 蜂鸣器默认鸣叫时长，与 hwctl.py / 20-开关机声光特效.sh / CLI 同源
-let savedBeepMs = DEFAULT_BEEP_MS;  // 设备上已保存的鸣叫时长（判断「应用」是否有未保存改动）
+let savedBeepMs = DEFAULT_BEEP_MS;  // 设备上已保存的鸣叫时长（滑块松手即保存，失败时回滚）
 let lastSensorOkAt = 0;
 let sensorUnavailable = false;
 function lockConfig() { interactLock = true; }
@@ -317,7 +317,6 @@ async function fbRun(el, fn) {
 var HW_BUSY_MSG = {
   beep_test: '正在试听…',
   set_beep: '正在保存蜂鸣器设置…',
-  set_glow_persist: '正在保存声光设置…',
   set_led_override: '正在切换灯光…',
   recommend: '正在应用推荐设置…',
   restore_all: '正在恢复系统默认设置…',
@@ -379,7 +378,6 @@ function hwOkMsg(op, p, r) {
     case 'beep_test': return '已鸣叫 ' + (p.ms || '') + ' ms';
     case 'set_beep':
       return '已保存：开关机提示音' + (Number(p.enable) ? '开' : '关') + '，时长 ' + p.ms + ' ms';
-    case 'set_glow_persist': return Number(p.enable) ? '已固定声光效果' : '已取消固定声光效果';
     case 'recommend': return '已应用推荐设置';
     case 'restore_all': return '已全部恢复为系统默认';
     default: return r && r.msg ? r.msg : '完成';
@@ -1397,7 +1395,6 @@ function renderConfig(d) {
   savedBeepMs = bp.beep_ms || DEFAULT_BEEP_MS;
   $('#b-ms').value = savedBeepMs;
   $('#b-ms-v').textContent = savedBeepMs;
-  $('#b-save').classList.remove('is-dirty');
   /* 0.0.4.6：HTML 里初始值是占位「—」，避免刷新先闪默认时长再跳真机值；
      首帧填入真实配置后去掉 pending-init，数值才显示。 */
   $('#b-ms-v').classList.remove('pending-init');
@@ -1406,9 +1403,6 @@ function renderConfig(d) {
     ? (bp.BEEP_BOOT === undefined ? 1 : bp.BEEP_BOOT)
     : bp.BEEP_PROMPT) !== '0';
   syncSwitch($('#b-enable'));
-  /* 固定声光效果：缺省 1（读不到就当固定） */
-  $('#b-persist').checked = Number((d.conf.glow || {}).persist) !== 0;
-  syncSwitch($('#b-persist'));
   /* 原生 / 改过的标识（灯光两项 + 提示音开关） */
   paintNative(d.native);
 
@@ -1712,9 +1706,13 @@ function renderScripts(list) {
       /* 0.0.7.43：sh/run 图标与回收站统一 —— .sh 是文档，.run 是立方体。
          内置脚本的「只读」由右侧「脚本」徽标和禁用的删除按钮表达，不再靠 gear 区分。 */
       const icon = /\.run$/i.test(s.name) ? 'package' : 'file';
-      setIconText(b, icon, s.name + (s.newer ? ' ↑' : ''));
+      b.innerHTML = UIcon(icon);
+      const nm = document.createElement('span');
+      nm.textContent = s.name + (s.newer ? ' ↑' : '');
+      b.appendChild(nm);
       b.className = s.builtin ? 'bi' : (s.newer ? 'up' : '');
-      if (kind) kind.textContent = /\.run$/i.test(s.name) ? '安装包' : '脚本';
+      /* 0.0.7.66：脚本行不再显示「安装包 / 脚本」类型徽标（.si-kind 留空，
+         由 CSS :empty 隐藏），只保留安装状态徽标；也不再有脚本名悬停提示。 */
       /* 安装状态徽标：已安装 / 未安装 / 内置；外置普通脚本无安装概念不显示。 */
       let st = row.querySelector('.si-state');
       const stMap = {
@@ -1736,16 +1734,6 @@ function renderScripts(list) {
       } else if (st) {
         st.remove();
       }
-      const vtxt = (s.pkg_ver || s.local_ver || s.installed_ver)
-        ? ' · 已装 v' + (s.installed_ver || '—') + ' / 清单 v' + (s.local_ver || '—')
-          + ' / 随包 v' + (s.pkg_ver || '—')
-          + (s.newer ? '（有新版，左键运行即升级）' : '')
-        : '';
-      b.title = (s.builtin
-        ? '内置脚本：左键执行 · 右键查看'
-        : /\.run$/i.test(s.name)
-          ? '安装包（未装）：左键安装 · 右键查看/删除'
-          : '外置脚本：左键执行 · 右键查看/编辑/删除') + vtxt;
       b.onclick = () => runScript(s.name);
       b.oncontextmenu = (e) => { e.preventDefault(); showScriptMenu(e, s); };
     }
@@ -2665,20 +2653,31 @@ function syncSwitch(el) {
 
 /* ---------- 事件 ---------- */
 function bind() {
-  /* ── 蜂鸣器：操作上锁，按钮解锁 ── */
-  /* 0.0.7.7：滑块改动后「应用」按钮亮"未保存"小点，保存成功后熄灭 */
-  const markBeepDirty = () => {
-    const dirty = String($('#b-ms').value) !== String(savedBeepMs);
-    $('#b-save').classList.toggle('is-dirty', dirty);
-    $('#b-save').title = dirty ? '时长已改动，点「应用」保存' : '';
-  };
+  /* ── 蜂鸣器：拖动时锁住刷新，松手（change）即保存，不再需要「应用」按钮 ── */
   $('#b-ms').oninput = (e) => {
     lockConfig();
     $('#b-ms-v').textContent = e.target.value;
     paintRange(e.target);
-    markBeepDirty();
   };
-  $('#b-ms').onchange = lockConfig;
+  $('#b-ms').onchange = async () => {
+    const ms = +$('#b-ms').value;
+    if (ms === savedBeepMs) { unlockConfig(); return; }
+    lockConfig();
+    const r = await hw('set_beep', {
+      ms: ms,
+      enable: $('#b-enable').checked ? 1 : 0,
+    });
+    if (r && r.ok) {
+      savedBeepMs = ms;
+    } else {
+      /* 保存失败：滑块回滚到设备上的值，界面不撒谎 */
+      $('#b-ms').value = savedBeepMs;
+      $('#b-ms-v').textContent = savedBeepMs;
+      paintRange($('#b-ms'));
+    }
+    unlockConfig();
+    refreshFull();
+  };
   $('#b-test').onclick = async () => {
     /* 0.0.3.7：试听只按当前滑块值响一声，不写配置、不保存默认值。
        原来在这里 unlockConfig()，导致试听后 refreshFull() 用后端旧值
@@ -2688,18 +2687,7 @@ function bind() {
     await hw('beep_test', { ms: +$('#b-ms').value });
     refreshFull();
   };
-  $('#b-save').onclick = async () => {
-    unlockConfig();
-    const ms = +$('#b-ms').value;
-    const r = await hw('set_beep', {
-      ms: ms,
-      enable: $('#b-enable').checked ? 1 : 0,
-    });
-    if (r && r.ok) { savedBeepMs = ms; markBeepDirty(); }
-    refreshFull();
-  };
-  /* 0.0.7.7：开关机提示音开关拨动即保存（旧版拨了不保存也不提示，要再点「应用」）。
-     只提交开关，时长沿用已保存的值，不把没点「应用」的滑块改动一并保存。 */
+  /* 开关机提示音拨动即保存：只提交开关，时长沿用已保存的值（滑块松手已单独保存）。 */
   $('#b-enable').onchange = async () => {
     const want = $('#b-enable').checked;
     lockConfig();
@@ -2716,17 +2704,8 @@ function bind() {
     unlockConfig();
     refreshFull();
   };
-  /* 固定声光效果：即时生效，不跟「保存为默认」绑在一起 */
-  $('#b-persist').onchange = async () => {
-    const want = $('#b-persist').checked;
-    lockConfig();
-    const r = await hw('set_glow_persist', { enable: want ? 1 : 0 });
-    if (!r || !r.ok) { $('#b-persist').checked = !want; syncSwitch($('#b-persist')); }
-    unlockConfig();
-    refreshFull();
-  };
-  /* 三个开关的读屏状态跟随交互即时同步，不等下一轮 refreshFull */
-  ['#b-enable', '#b-persist', '#sch-enable'].forEach(function (sel) {
+  /* 两个开关的读屏状态跟随交互即时同步，不等下一轮 refreshFull */
+  ['#b-enable', '#sch-enable'].forEach(function (sel) {
     var el = $(sel);
     if (!el) return;
     syncSwitch(el);
@@ -4583,15 +4562,36 @@ scheduleSensorRefresh();
       targets.forEach(function (e) { e.style.height = ''; });
       return;
     }
+    // 0.0.7.66：先清掉三卡的内联高度再量源卡高度。否则源卡被同排
+    // #card-info 拉高（例如展开「说明」）时，目标卡会被锁在高位；说明收起后
+    // 行高仍被目标卡的内联高度撑住，ResizeObserver 也不会再触发，三卡高度
+    // 就再也降不回原值。清高后量到的是行自然高度，升、降都能正确同步。
+    targets.forEach(function (e) { e.style.height = ''; });
     var h = Math.round(source.getBoundingClientRect().height);
     if (h > 0) targets.forEach(function (e) { e.style.height = h + 'px'; });
   };
   requestAnimationFrame(function () { requestAnimationFrame(apply); });
   setTimeout(apply, 300);
   window.addEventListener('resize', apply);
+  /* details 的 toggle 事件不冒泡，用捕获阶段统一监听：任一「说明」展开或
+     收起后重新量高，卡片被撑高后能自动恢复。 */
+  document.addEventListener('toggle', function () {
+    requestAnimationFrame(apply);
+  }, true);
   if (window.ResizeObserver) {
     try { new ResizeObserver(apply).observe(source); } catch (e) { /* 老 WebView 降级 */ }
   }
+})();
+
+/* 0.0.7.66：点击「?」展开说明后，点页面其它任意位置即收起。
+   点击说明自身（含文字）不关闭，点另一个「?」时先关掉已开的再切换新的。 */
+(function closeHelpOnOutsideClick() {
+  var SEL = 'details.help-fold, #card-term .run-note, #card-patches>details';
+  document.addEventListener('click', function (e) {
+    document.querySelectorAll(SEL).forEach(function (d) {
+      if (d.open && !d.contains(e.target)) d.open = false;
+    });
+  });
 })();
 
 /* ================= 0.0.6.6 内部滚动边界桥接 =================

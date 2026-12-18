@@ -32,7 +32,7 @@ await step('硬盘灯-系统', '.ovr-seg[data-for=d-ovr] button[data-v=restore]'
 await step('风扇-性能', '#ov-fan-mode button[data-profile=performance]');
 await step('风扇-静音', '#ov-fan-mode button[data-profile=quiet]');
 await step('蜂鸣器-试听', '#b-test', 3000);
-await step('蜂鸣器-应用', '#b-save');
+await step('蜂鸣器-滑块自动保存', '#b-ms');
 await step('开关机提示音开关', '#b-enable', 2500);
 await step('开关机提示音开关(还原)', '#b-enable', 2500);
 await step('服务状态展开', '#svc-hd', 800);

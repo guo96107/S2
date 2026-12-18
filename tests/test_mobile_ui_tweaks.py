@@ -62,10 +62,16 @@ class MobileUITweaksTests(unittest.TestCase):
                       self.css)
         self.assertIsNotNone(m, "mobile rules are missing or no longer grouped")
 
+    def test_mobile_card_gap_is_eight_px(self):
+        self.assertIn(
+            '.view[data-view="overview"]>.grid{row-gap:8px!important}',
+            self.css,
+        )
+
     def test_versioned_assets_are_bumped(self):
         self.assertIn('href="style.css?v=316"', self.html)
-        self.assertIn('href="linear-design.css?v=328"', self.html)
-        self.assertIn('src="app.js?v=397"', self.html)
+        self.assertIn('href="linear-design.css?v=348"', self.html)
+        self.assertIn('src="app.js?v=401"', self.html)
         self.assertNotIn('href="style.css?v=311"', self.html)
         self.assertNotIn('href="linear-design.css?v=279"', self.html)
         self.assertNotIn('src="app.js?v=357"', self.html)

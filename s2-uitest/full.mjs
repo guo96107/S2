@@ -121,19 +121,16 @@ await step('曲线-返回', { sel: '#curve-back', wait: 700 });
 
 /* ---------- 蜂鸣器 ---------- */
 const ms0 = await s.eval(`savedBeepMs`);
-await step('蜂鸣器-拖动时长(未保存标记)', { act: async () => { await s.eval(`(()=>{const e=document.getElementById('b-ms');e.value=${ms0 === 200 ? 210 : 200};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`); }, wait: 300,
-  expect: { toast: null, fetches: 0, check: async () => [await s.eval(`document.getElementById('b-save').classList.contains('is-dirty')`), '应用按钮未亮标记'] } });
+const msNext = ms0 === 200 ? 210 : 200;
+await step('蜂鸣器-滚动即保存时长', { act: async () => { await s.eval(`(()=>{const e=document.getElementById('b-ms');e.value=${msNext};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`); }, wait: 1500,
+  expect: { toast: /^已保存：开关机提示音/, cls: 'ok', maxFirst: 30, fetches: 1,
+    check: async () => [String(await confState('conf.beep.beep_ms')) === String(msNext), '设备时长已随滑块保存'] } });
 await step('蜂鸣器-试听', { sel: '#b-test', wait: 1500, expect: { toast: /^已鸣叫 \d+ ms$/, cls: 'ok', maxFirst: 30, fetches: 1 } });
-await step('蜂鸣器-应用', { sel: '#b-save', wait: 1500, expect: { toast: /^已保存：开关机提示音/, cls: 'ok', maxFirst: 30, fetches: 1,
-  check: async () => [!(await s.eval(`document.getElementById('b-save').classList.contains('is-dirty')`)) && String(await confState('conf.beep.beep_ms')) === String(await s.eval(`document.getElementById('b-ms').value`)), '保存后标记/设备值'] } });
 const en0 = await s.eval(`document.getElementById('b-enable').checked`);
 await step('开关机提示音-拨动即保存', { sel: 'js:document.querySelector("#b-enable").closest("label")', wait: 1500, expect: { toast: en0 ? /已关闭/ : /已开启/, cls: 'ok', maxFirst: 30, fetches: 1,
   check: async () => { const st = await state(); const b = st.conf.beep; const v = String(b.BEEP_PROMPT ?? b.BEEP_BOOT ?? 1) !== '0'; return [v === !en0, `设备=${v}`]; } } });
 await step('开关机提示音-拨回', { sel: 'js:document.querySelector("#b-enable").closest("label")', wait: 1500, expect: { toast: en0 ? /已开启/ : /已关闭/, cls: 'ok', fetches: 1 } });
-const ps0 = await s.eval(`document.getElementById('b-persist').checked`);
-await step('固定声光效果-拨动', { sel: 'js:document.querySelector("#b-persist").closest("label")', wait: 1500, expect: { toast: ps0 ? /取消固定/ : /已固定/, cls: 'ok', maxFirst: 30, fetches: 1 } });
-await step('固定声光效果-拨回', { sel: 'js:document.querySelector("#b-persist").closest("label")', wait: 1500, expect: { toast: ps0 ? /已固定/ : /取消固定/, cls: 'ok', fetches: 1 } });
-await step('蜂鸣器-时长还原', { act: async () => { await s.eval(`(()=>{const e=document.getElementById('b-ms');e.value=${ms0};e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await s.click('#b-save'); }, wait: 1500, expect: { cls: 'ok' } });
+await step('蜂鸣器-时长还原', { act: async () => { await s.eval(`(()=>{const e=document.getElementById('b-ms');e.value=${ms0};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`); }, wait: 1500, expect: { cls: 'ok' } });
 
 /* ---------- 定时开关机 ---------- */
 const sc0 = orig.conf.power_schedule;

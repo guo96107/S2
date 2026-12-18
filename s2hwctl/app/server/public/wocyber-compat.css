@@ -436,12 +436,11 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
 #card-term>.run-note{margin-top:0}
 
 /* ===== v1.4.72 卡脚操作按钮风格统一 =====
-   试听 / 应用（蜂鸣器）/ 应用（定时）/ 保存并重启（端口）统一为同一视觉语言：
+   试听（蜂鸣器）/ 应用（定时）/ 保存并重启（端口）统一为同一视觉语言：
    细边白面、4px 圆角、28px 高、12px 字，与模块卡按钮 .pc-ops button 一致。
    选择器带上 .card .btns>.btn 与 .primary 以压过旧规则
-   .card .btns>.btn.primary:not(#ovw-recommend)（特异性 1,4,0），确保四个按钮真正同款。 */
+   .card .btns>.btn.primary:not(#ovw-recommend)（特异性 1,4,0），确保三个按钮真正同款。 */
 .card .btns>.btn#b-test,
-.card .btns>.btn#b-save,
 .card .btns>.btn.primary#sch-apply,
 .card .btns>.btn.primary#port-save{
   height:28px;min-height:28px;padding:0 12px;box-sizing:border-box;
@@ -451,16 +450,13 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
   transition:border-color var(--motion-fast) var(--ease-out),background-color var(--motion-fast) var(--ease-out)}
 @media(hover:hover){
   .card .btns>.btn#b-test:hover:not(:disabled),
-  .card .btns>.btn#b-save:hover:not(:disabled),
   .card .btns>.btn.primary#sch-apply:hover:not(:disabled),
   .card .btns>.btn.primary#port-save:hover:not(:disabled){
     border-color:var(--accent);background:var(--accent-soft)}}
 .card .btns>.btn#b-test:active:not(:disabled),
-.card .btns>.btn#b-save:active:not(:disabled),
 .card .btns>.btn.primary#sch-apply:active:not(:disabled),
 .card .btns>.btn.primary#port-save:active:not(:disabled){background:var(--accent-soft)}
 .card .btns>.btn#b-test:disabled,
-.card .btns>.btn#b-save:disabled,
 .card .btns>.btn.primary#sch-apply:disabled,
 .card .btns>.btn.primary#port-save:disabled{opacity:.45;cursor:not-allowed}
 
@@ -495,9 +491,8 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
   .info-cell .k{flex:0 0 84px}
 }
 
-/* C. 蜂鸣器卡去拥挤：217px 卡宽下两开关各只有 85px、文字区 45px，「开关机提示音/
-   固定声光效果」被迫折成两行；底部按钮+说明也挤在同一行。改为两开关纵向堆叠，
-   文字单行不换行；按钮组与说明分行，各占一行，整体更透气。 */
+/* C. 蜂鸣器卡去拥挤：217px 卡宽下两个开关曾各只有 85px，文字折成两行；
+   底部按钮+说明也挤在同一行。改为开关纵向堆叠、按钮组与说明分行，更透气。 */
 /* v1.4.76：两个开关改回一行水平对齐。为在窄卡里放下，关掉换行、两项等分、
    文字单行不折、开关缩到 30×18、字号 11px、间距收紧；文字过长时省略号截断。 */
 /* v1.4.78：去掉上一版为塞下文字加的负 margin（那会让本行比其它元素左右各多伸 4px、

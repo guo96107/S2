@@ -2115,7 +2115,7 @@ label.fb-ok,label.fb-err{box-shadow:none!important}
       改为允许换行，信息完整（1280+ 宽度足够时不折行，视觉不变）。
    2) 蜂鸣器两个开关并排时标签只有 45–63px，原来 nowrap+ellipsis 变成「开关机…」；
       改为允许两行。
-   3) 试听/应用/应用/保存并重启四个按钮在 wocyber-compat.css 用
+   3) 试听 / 应用（定时）/ 保存并重启（端口）三个按钮在 wocyber-compat.css 用
       `.card .btns>.btn#id` 高特异性写死 28px，压过了 pointer:coarse 的 36px；
       这里用同特异性 + 后加载补回 36px。 */
 @media(min-width:1101px) and (max-width:1399px){
@@ -2124,7 +2124,6 @@ label.fb-ok,label.fb-err{box-shadow:none!important}
 }
 @media(pointer:coarse){
   .card .btns>.btn#b-test,
-  .card .btns>.btn#b-save,
   .card .btns>.btn.primary#sch-apply,
   .card .btns>.btn.primary#port-save{height:36px!important;min-height:36px!important}
 }
@@ -2316,3 +2315,430 @@ label.fb-ok,label.fb-err{box-shadow:none!important}
 .gauge .arc.arc-z1{stroke:var(--ok)}
 .gauge .arc.arc-z2{stroke:var(--warn)}
 .gauge .arc.arc-z3{stroke:var(--crit)}
+
+/* ============================================================
+   v4.4 脚本行：去掉类型徽标 + 名称与按钮同一水平线（2026-12-18）
+   1) 隐藏脚本名后的「脚本 / 安装包」类型徽标（.si-kind 留空时 :empty
+      不占位；待装项的「待装」徽标保留）。
+   2) 撤销 v4.3 的按钮组下移 10px 与 si-top 加高：脚本名与右侧
+      「查看/删除/运行」恢复 align-items:center 同一条水平线。
+   3) 脚本名文本节点包在 span 内做省略号截断，长文件名不再被硬切。
+   ============================================================ */
+.script-list .si-kind:empty{display:none!important}
+.script-list .si-top .script-acts{transform:none!important}
+.script-list .si-top{min-height:0!important}
+.script-list .si-top>button>span{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+
+/* ============================================================
+   v4.5 脚本窗口「?」说明按钮沉底（2026-12-18）
+   脚本卡的 .help-fold 位于 .flip-front 内，不是 .card 的直接子元素，
+   命中不了 `.card>.help-fold{margin-top:auto}`；卡片被同排拉高时问号
+   悬在半空、下方留一大块空白。补上 margin-top:auto，让问号与其它
+   卡片一样贴在卡片底部（展开说明时同样从底部向上撑开）。
+   ============================================================ */
+#card-scripts .flip-front>.help-fold{margin-top:auto!important}
+
+/* ============================================================
+   v4.6 脚本窗口底栏：回收站移到右下（2026-12-18）
+   正面底部新增 .scripts-foot 行：问号说明在左、回收站按钮靠右下，
+   两者同一底线；说明展开时在左侧换行，不压住回收站。
+   原先回收站与说明各占一行，合并后为列表省出约 54px 高度。
+   ============================================================ */
+#card-scripts .flip-front>.scripts-foot{
+  display:flex;
+  align-items:flex-end;
+  justify-content:space-between;
+  gap:12px;
+  margin-top:auto!important;
+  min-width:0;
+}
+#card-scripts .scripts-foot>.help-fold{
+  margin-top:0!important;
+  min-width:0;
+  flex:0 1 auto;
+}
+#card-scripts .scripts-foot>.trash{
+  margin:0!important;
+  flex:none;
+}
+
+/* ============================================================
+   v4.7 脚本列表高度：卡片高度不变，列表吃掉剩余空间（2026-12-18）
+   用户要求：脚本窗口卡片总高度退回原值，不能因列表变高而把卡片撑高。
+   - flex-basis 固定 326px：卡片自身内容高度仍为原值（约 528px），
+     不会被列表内容（7 行 401px）撑高，列表内部滚动；
+   - flex-grow:1：当卡片被同排更高的卡片拉伸时，列表自动占满卡片
+     剩余高度（不再在列表与底栏之间留一大块空白）。
+   - 去掉列表顶部多余的 12px margin-top，省出的高度也给列表。
+   ============================================================ */
+#card-scripts .script-list{
+  margin-top:0!important;
+  flex:1 1 326px!important;
+  min-height:0!important;
+  max-height:none!important;
+}
+
+/* ============================================================
+   v4.8 回收站背面底部按钮重排（2026-12-18）
+   用户要求：返回放到右下，全部还原 / 全部清空放到左下。
+   1) 回收站可见时（trash-body 未 hidden），返回按钮脱离标题行，
+      绝对定位到背面右下角；标题行右侧只留条目计数。
+   2) 批量按钮行改为左对齐，与右下的返回按钮同一条底线。
+   提权确认面不受影响（此时 trash-body hidden，:has 不命中），返回仍在标题行。
+   ============================================================ */
+#card-scripts .flip-back:has(#trash-body:not([hidden])) .trash-acts{
+  justify-content:flex-start!important;
+}
+#card-scripts .flip-back:has(#trash-body:not([hidden])) .back-btn{
+  position:absolute;
+  right:0;
+  bottom:0;
+  margin:0;
+  height:30px;
+}
+
+/* ============================================================
+   v4.9 系统信息卡「?」说明按钮左对齐内容列（2026-12-18）
+   系统信息卡的内容区（.info-grid / .info-upd）左右各内缩 24px
+   （窄视口 8px / 12px），但底部 .help-fold 是卡片直接子元素，没有
+   跟着内缩，问号贴在卡片内边距最左侧，与上方「设备名称 / 检查更新」
+   的左边缘错开约 24px。补齐同样的左右内边距与断点。
+   ============================================================ */
+#card-info>.help-fold{padding-inline:24px}
+@media(max-width:1500px){
+  #card-info>.help-fold{padding-inline:8px}
+}
+@media(max-width:760px){
+  #card-info>.help-fold{padding-inline:12px}
+}
+
+/* ============================================================
+   v4.10 脚本窗口完整显示 7 个脚本（2026-12-18）
+   用户要求列表视口正好完整显示 7 条脚本，不再露出第 8 条的半截：
+   - 每行固定 50.4px（与原自然行高一致），行内垂直居中；
+   - 列表高度 = 7 * 行高 + 6 * 间距 = 400.8px，第 8 条正好从视口
+     底边开始、完全不可见，滚动后可查看其余脚本；
+   - 卡片被同排拉高时不再拉伸列表（避免再次出现半截行），底栏仍沉底。
+   ============================================================ */
+#card-scripts .script-list{
+  --si-row-h:50.4px;
+  --si-row-gap:8px;
+  flex:0 0 auto!important;
+  height:calc(7 * var(--si-row-h) + 6 * var(--si-row-gap))!important;
+  max-height:none!important;
+  margin-top:0!important;
+  min-height:0!important;
+}
+#card-scripts .script-list>.script-item{
+  display:flex!important;
+  align-items:center;
+  height:var(--si-row-h);
+  box-sizing:border-box;
+}
+#card-scripts .script-list .si-top{flex:1 1 auto;min-width:0}
+
+/* ============================================================
+   v4.11 系统信息卡「?」说明改为浮层，卡片高度不变（2026-12-18）
+   用户要求：系统信息卡底部「?」逻辑与执行日志卡一致 —— 点开/收起说明
+   不改变卡片高度（执行日志有可压缩的日志区，系统信息没有，说明文字参与
+   布局会把卡片连同同排卡片一起撑高）。改为浮层：说明绝对定位在问号上方，
+   点问号切换显示，卡片高度始终保持不变，也不再牵动其它卡片。
+   ============================================================ */
+#card-info:has(>.help-fold[open]){position:relative;z-index:6}
+#card-info>.help-fold{position:relative}
+#card-info>.help-fold>.help{
+  position:absolute;
+  left:24px;
+  right:24px;
+  bottom:calc(100% + 6px);
+  margin:0!important;
+  padding:10px 12px;
+  background:var(--a-surface,#fff);
+  border:1px solid var(--a-line,#dce5ef);
+  border-radius:8px;
+  box-shadow:0 8px 22px rgba(15,23,42,.14);
+  color:var(--a-text-2);
+  z-index:20;
+}
+@media(max-width:1500px){
+  #card-info>.help-fold>.help{left:8px;right:8px}
+}
+@media(max-width:760px){
+  #card-info>.help-fold>.help{left:12px;right:12px}
+}
+
+/* ============================================================
+   v4.12 去掉「?」说明按钮点击后的方形焦点框（2026-12-18）
+   问号是 <details><summary>，鼠标点击后仍保持焦点，命中全局
+   `:focus{outline:2px solid var(--accent-soft);...}`，在圆圈外多出一圈
+   圆角方框。鼠标/触屏点击不再画焦点框；键盘 Tab 聚焦（:focus-visible）
+   仍保留可见轮廓，不牺牲可访问性。
+   ============================================================ */
+.help-fold>summary:focus:not(:focus-visible),
+#card-term .run-note>summary:focus:not(:focus-visible),
+#card-patches>details>summary:focus:not(:focus-visible){outline:none!important}
+
+/* ============================================================
+   v4.13 服务状态卡操作栏重排（2026-12-18）
+   用户要求：按钮文案「全部恢复系统」改为「恢复系统」；
+   「一键推荐 / 恢复系统」靠右下，「?」说明按钮靠左下。
+   DOM 顺序仍是 按钮 → 说明，这里用 flex order 把说明提到最前，
+   再用 margin-right:auto 推到左侧，按钮组整体靠右。
+   说明展开时仍按 0.0.7.13 规则独占一行、按钮落到下一行右侧。
+   ============================================================ */
+#card-status .ov-acts{justify-content:flex-end!important}
+#card-status .ovw-help{order:-1!important;margin:0 auto 0 0!important}
+
+/* ============================================================
+   v4.14 服务状态卡「?」说明改为浮层（2026-12-18）
+   用户要求：点开/收起说明时「?」按钮停在同一个位置。
+   此前说明在文档流里：展开时 .ovw-help 被拉成 100% 宽独占一行、
+   把按钮挤到下一行，问号自身也随行高变化上下移动。
+   改为与系统信息卡（v4.11）一致的浮层：.help 绝对定位在操作栏
+   上方，left:0 与问号左缘对齐、宽度占满卡片内容列；
+   点问号只切换浮层显隐，问号、两个按钮、卡片高度都不动。
+   ============================================================ */
+#card-status:has(.ovw-help[open]){position:relative;z-index:6}
+#card-status .ov-acts{position:relative}
+#card-status .ov-acts:has(.ovw-help[open]){flex-wrap:nowrap!important}
+#card-status .ovw-help[open]{flex:0 0 auto!important;margin:0 auto 0 0!important}
+#card-status .ovw-help>.help{
+  position:absolute;
+  left:0;
+  bottom:calc(100% + 8px);
+  width:100%;
+  margin:0!important;
+  padding:10px 12px;
+  background:var(--a-surface,#fff);
+  border:1px solid var(--a-line,#dce5ef);
+  border-radius:8px;
+  box-shadow:0 8px 22px rgba(15,23,42,.14);
+  color:var(--a-text-2);
+  text-align:left;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  z-index:20;
+}
+
+/* ============================================================
+   v4.15 所有卡片的「?」说明统一为浮层（2026-12-18）
+   用户要求：全部卡片的「?」展示方式都改成系统信息卡（v4.11）的样式。
+   系统信息卡的样式 = 说明文字绝对定位成浮层、显示在问号上方，
+   白底 + 边框 + 圆角 + 阴影，不占文档流，点问号只切换显隐，
+   问号位置、卡片高度、同排卡片都不受影响。
+   ------------------------------------------------------------
+   锚定策略：
+   1) 占满卡片内容列的 details（卡片直接子元素、蜂鸣器 .buzzer-foot、
+      端口 .port-block、自定义模块 >details）：details 自身 position:relative，
+      浮层 left:0 right:0 与问号左缘和内容列右缘对齐（系统信息卡保留
+      v4.11 的 24px/8px/12px 内缩，选择器特异性更高）。
+   2) 底栏 flex 行里的说明按钮只有 16/22px 宽（脚本 .scripts-foot、
+      执行日志 .term-foot）：锚定整条底栏，浮层同样占满内容列。
+   3) 服务状态卡 .ovw-help 已由 v4.14 锚定 .ov-acts，不在本块范围内。
+   展开时给所在卡片提 z-index，浮层不被相邻卡片盖住。
+   ============================================================ */
+.card:has(details[open]){z-index:6}
+.card>.help-fold,
+.buzzer-foot>.help-fold,
+.port-block>.help-fold,
+#card-patches>details{position:relative}
+.card>.help-fold>.help,
+.buzzer-foot>.help-fold>.help,
+.port-block>.help-fold>.help,
+#card-patches>details>.help,
+#card-scripts .scripts-foot>.help-fold>.help,
+#card-term .term-foot>.run-note>.help{
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:calc(100% + 6px);
+  width:auto;
+  margin:0!important;
+  padding:10px 12px;
+  background:var(--a-surface,#fff);
+  border:1px solid var(--a-line,#dce5ef);
+  border-radius:8px;
+  box-shadow:0 8px 22px rgba(15,23,42,.14);
+  color:var(--a-text-2);
+  text-align:left;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  z-index:20;
+}
+#card-scripts .scripts-foot,
+#card-term .term-foot{position:relative}
+
+/* ============================================================
+   v4.16 说明浮层宽度适应文字长度（2026-12-18）
+   用户截图：趋势卡浮层被拉成整列宽（886px），文字只有一行，右侧大段空白。
+   浮层改为 width:max-content + max-width 限制：短文字时只占文字宽度，
+   长文字超过内容列宽时仍正常换行、不越出卡片内容列。
+   - 通用浮层（v4.15 组）与服务状态卡（v4.14）：left:0 不变，
+     right:auto，max-width:100%；
+   - 系统信息卡（v4.11）：left:24 不变，max-width:calc(100% - 48px)，
+     窄屏断点（8px / 12px）补对应 max-width。
+   ============================================================ */
+.card>.help-fold>.help,
+.buzzer-foot>.help-fold>.help,
+.port-block>.help-fold>.help,
+#card-patches>details>.help,
+#card-scripts .scripts-foot>.help-fold>.help,
+#card-term .term-foot>.run-note>.help,
+#card-status .ovw-help>.help{
+  right:auto;
+  width:max-content;
+  max-width:100%;
+}
+#card-info>.help-fold>.help{
+  right:auto;
+  width:max-content;
+  max-width:calc(100% - 48px);
+}
+@media(max-width:1500px){
+  #card-info>.help-fold>.help{max-width:calc(100% - 16px)}
+}
+@media(max-width:760px){
+  #card-info>.help-fold>.help{max-width:calc(100% - 24px)}
+}
+
+/* ============================================================
+   v4.17 所有「?」统一：16×16 框 / 左距 16 / 底距 13.3（2026-12-18）
+   用户逐项指定：①问号框统一 16×16；②左距 16（各视口）；
+   ③底距 13.3（各视口）。本块在 v4.9 / v4.11 / v4.16 之后，统一覆盖。
+   左距：抵消卡片边框 + 内容内边距（桌面 1px、621–1100 为 5px、手机 0）；
+   同时取消系统信息卡 v4.9 的 24/8/12px 内缩，让它的问号也落到 16。
+   底距：先用 transform 精调（不改布局、不影响浮层锚点），
+   按分组/断点分别给 --q-shift，目标底距 13.3px。
+   ============================================================ */
+.help-fold>summary,
+#card-term .run-note>summary,
+#card-patches>details>summary{
+  width:16px!important;
+  height:16px!important;
+  min-width:16px!important;
+  min-height:16px!important;
+  padding:0!important;
+  box-sizing:border-box!important;
+  justify-content:center!important;
+  transform:translateY(var(--q-shift,0px))!important;
+}
+.card>.help-fold,
+.buzzer-foot>.help-fold,
+.port-block>.help-fold,
+#card-patches>details,
+#card-status .ovw-help,
+#card-scripts .scripts-foot>.help-fold,
+#card-term .term-foot>.run-note{margin-left:-1px!important}
+@media(min-width:621px) and (max-width:1100px){
+  .card>.help-fold,
+  .buzzer-foot>.help-fold,
+  .port-block>.help-fold,
+  #card-patches>details,
+  #card-status .ovw-help,
+  #card-scripts .scripts-foot>.help-fold,
+  #card-term .term-foot>.run-note{margin-left:-5px!important}
+}
+@media(max-width:620px){
+  .card>.help-fold,
+  .buzzer-foot>.help-fold,
+  .port-block>.help-fold,
+  #card-patches>details,
+  #card-status .ovw-help,
+  #card-scripts .scripts-foot>.help-fold,
+  #card-term .term-foot>.run-note{margin-left:0!important}
+}
+#card-info>.help-fold{padding-inline:0!important}
+#card-info>.help-fold>.help{left:0!important;right:auto!important;max-width:100%!important}
+@media(max-width:1500px){#card-info>.help-fold>.help{max-width:100%!important}}
+@media(max-width:760px){#card-info>.help-fold>.help{max-width:100%!important}}
+
+/* v4.17b 底距统一到 13.3px（16×16 问号框下移量，纯 transform 不改布局/浮层锚点） */
+#card-trend>.help-fold,
+#ov-fan>.help-fold,
+#card-info>.help-fold,
+#card-patches>details,
+#card-scripts .scripts-foot>.help-fold{--q-shift:2px}
+#card-status .ovw-help{--q-shift:8.8px}
+#card-term .term-foot>.run-note{--q-shift:3.7px}
+#card-plug>.help-fold,
+#card-disk>.help-fold,
+#card-buzzer .buzzer-foot>.help-fold,
+#card-port .port-block>.help-fold,
+#sch-card>.help-fold{--q-shift:0px}
+@media(min-width:621px) and (max-width:1100px){
+  #card-trend>.help-fold,
+  #ov-fan>.help-fold,
+  #card-info>.help-fold,
+  #card-patches>details,
+  #card-scripts .scripts-foot>.help-fold{--q-shift:6px}
+  #card-status .ovw-help{--q-shift:12.8px}
+  #card-term .term-foot>.run-note{--q-shift:7.7px}
+}
+
+/* v4.17c 问号下移后，浮层同步校正：保持约 10–16px 间距并与问号左缘对齐 */
+:root{--q-left:-1px}
+@media(min-width:621px) and (max-width:1100px){:root{--q-left:-5px}}
+@media(max-width:620px){:root{--q-left:0px}}
+#card-status .ovw-help>.help{bottom:calc(100% - 22px)!important}
+#card-scripts .scripts-foot>.help-fold>.help{bottom:calc(100% - 2px)!important}
+#card-term .term-foot>.run-note>.help{bottom:calc(100% + 4px)!important}
+#card-scripts .scripts-foot>.help-fold>.help,
+#card-term .term-foot>.run-note>.help{left:var(--q-left,0)}
+
+/* ============================================================
+   v4.18 电源灯 / 硬盘灯「灯光设置」横向对齐（2026-12-18）
+   用户截图：两卡并排时电源灯的分段控件比硬盘灯高约 19px。
+   根因：同为卡片 flex 列，状态文字一行/两行（窄屏三行）导致
+   .state 高度不同，下方 .field 起点随之错位。
+   桌面并排区（≥1101px）把两卡 .state 统一到 75px（≥3 行文字的高度），
+   文字仍从顶部排起，下方 label / 分段控件起点完全一致；
+   1000–1100 两卡上下排列、≤620 已有 54px 等高规则，均不命中。
+   ============================================================ */
+@media(min-width:1101px){
+  .card:has(#p-bulb) .state,
+  .card:has(#d-bulb1) .state{
+    min-height:75px!important;
+    box-sizing:border-box!important;
+    display:flex;
+    align-items:flex-start;
+  }
+}
+
+/* ============================================================
+   v4.19 执行日志「?」圆圈宽度与其它卡一致（2026-12-18）
+   用户截图：执行日志底栏问号看起来比别处窄。
+   index.html 内联 `details.run-note>summary::before{margin-right:6px}`
+   在统一后的 16×16 问号框里额外占了 6px，flex 把 14px 圆圈压缩到 8px。
+   去掉该 margin 并禁止收缩，恢复 14×14 圆圈，与其它卡完全一致。
+   ============================================================ */
+#card-term .run-note>summary::before{
+  margin:0!important;
+  width:14px!important;
+  height:14px!important;
+  flex:none!important;
+}
+
+/* ============================================================
+   v4.20 访问端口卡：当前地址行移到按钮上方，按钮与蜂鸣器「试听」同排（2026-12-18）
+   DOM 顺序改为 输入框 → 当前地址 → 保存并重启应用 → 说明。
+   蜂鸣器卡底部 .buzzer-foot 用 margin-top:auto 把「试听」+说明压到卡片内容底部，
+   端口卡原先按钮紧跟输入框、说明才沉底，两者 y 差 27~108px。
+   这里把端口卡的自动外边距从说明挪到按钮行：按钮+8px 间距+说明同样贴底，
+   两张同高卡片里的两个按钮自然落在同一水平线上。
+   ============================================================ */
+#card-port .port-block .btns{margin-top:auto!important}
+#card-port .port-block>.help-fold{margin-top:8px!important}
+
+/* ============================================================
+   v4.21 手机端卡片间距再收紧一点（2026-12-18）
+   0.0.7.39 把手机端总间距从 28px 降到 16px（row-gap 12 + margin 4）。
+   用户截图仍觉得红框处偏松，这里再减半到 8px：row-gap 8 + margin 0。
+   仅命中概览页 max-width:620px，桌面/平板不变。
+   ============================================================ */
+@media(max-width:620px){
+  .view[data-view="overview"]>.grid{row-gap:8px!important}
+  .view[data-view="overview"]>.grid>.card,
+  .view[data-view="overview"]>.grid>.gbar{margin-bottom:0!important}
+}

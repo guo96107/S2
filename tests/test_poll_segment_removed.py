@@ -55,12 +55,25 @@ class PollSegmentRemovedTest(unittest.TestCase):
                     stack.append((name, lineno))
         self.assertEqual(stack, [], "unclosed tags: %s" % stack)
 
+    def test_port_url_line_above_save_button(self):
+        self.assertLess(
+            self.html.index('class="cur-url-line"'),
+            self.html.index('id="port-save"'),
+        )
+        self.assertIn("#card-port .port-block .btns{margin-top:auto!important}", self.css)
+
+    def test_term_help_circle_matches_other_cards(self):
+        self.assertRegex(
+            self.css,
+            r"#card-term \.run-note>summary::before\{\s*margin:0!important;",
+        )
+
     def test_version_bumps_for_changed_assets(self):
         self.assertIn('href="style.css?v=316"', self.html)
-        self.assertIn('href="wocyber-compat.css?v=314"', self.html)
+        self.assertIn('href="wocyber-compat.css?v=315"', self.html)
         self.assertIn('href="apple-design.css?v=206"', self.html)
-        self.assertIn('href="linear-design.css?v=328"', self.html)
-        self.assertIn('src="app.js?v=397"', self.html)
+        self.assertIn('href="linear-design.css?v=348"', self.html)
+        self.assertIn('src="app.js?v=401"', self.html)
 
 
 if __name__ == "__main__":

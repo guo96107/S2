@@ -380,22 +380,33 @@ def _preview_init():
 
 
 def _preview_scripts():
-    """脚本窗口清单：内置只读项 + %TEMP% 里的测试脚本 / 安装包。"""
+    """脚本窗口清单：内置只读项 + %TEMP% 里的测试脚本 / 安装包。
+
+    install_state 对齐真机 hwctl._script_install_state：00/10 内置为 builtin，
+    20 与自愈包预览按已安装展示，其余外置 .sh/.run 默认未安装
+    （索引里标记 installed 的算已安装），让脚本窗口的「已安装 / 未安装 /
+    内置」状态徽标在预览里也能看到。
+    """
     out = [
-        {"name": "00-硬件自检.sh", "builtin": True},
-        {"name": "10-收集诊断信息.sh", "builtin": True},
-        {"name": "20-开关机声光特效.sh", "builtin": True},
+        {"name": "00-硬件自检.sh", "builtin": True, "install_state": "builtin"},
+        {"name": "10-收集诊断信息.sh", "builtin": True, "install_state": "builtin"},
+        {"name": "20-开关机声光特效.sh", "builtin": True, "install_state": "installed"},
     ]
     with _PREVIEW_LOCK:
         try:
             names = sorted(os.listdir(PREVIEW_SCRIPTS))
         except OSError:
             names = []
+    idx = _preview_index()
     for nm in names:
         if nm.lower().endswith((".sh", ".run")):
             item = {"name": nm, "builtin": False}
             if nm == _HEAL_NAME:
                 item["local_ver"] = "1.1.17"
+            meta = idx.get(nm) or {}
+            item["install_state"] = (
+                "installed" if (nm == _HEAL_NAME or meta.get("installed"))
+                else "not_installed")
             out.append(item)
     return out
 

@@ -80,9 +80,8 @@ for p in python3 /usr/bin/python3 python; do
 done
 
 SCHED_SH="/usr/local/sbin/s2-power-schedule.sh"
-# 开关机声光特效（独立于应用的 systemd 单元，但生命周期是否跟随应用由「固定」标记决定）
+# 开关机声光特效（独立于应用的 systemd 单元，生命周期跟随本应用；卸载后交回系统）
 GLOW_SH="/usr/local/sbin/s2-led-glow.sh"
-GLOW_CONF="/etc/s2hwctl/glow-persist.conf"
 GLOW_MARK="/etc/s2hwctl/glow-installed"
 GLOW_SRC="${VAR_DIR}/scripts/20-开关机声光特效.sh"
 
@@ -182,22 +181,7 @@ arm_schedule() {
     "$SCHED_SH" apply >/dev/null 2>&1 && log_msg "scheduled power-off/wake armed from conf"
 }
 
-glow_persist() {
-    # 1（缺省）= 固定：卸载 / 停用都不动它；0 = 跟随应用：停用即撤、卸载即删
-    v=1
-    [ -f "$GLOW_CONF" ] && v="$(sed -n 's/^GLOW_PERSIST=//p' "$GLOW_CONF" 2>/dev/null | tail -1)"
-    case "$v" in
-        0|off|false|False|OFF|FALSE) echo 0 ;;
-        *) echo 1 ;;
-    esac
-}
-
 arm_glow() {
-    if [ "$(glow_persist)" = "1" ]; then
-        # 固定：只补一次 enable（脚本不在时 enable 会失败，忽略）
-        [ -x "$GLOW_SH" ] && systemctl enable s2-boot-glow.service s2-shutdown-glow.service >/dev/null 2>&1
-        return 0
-    fi
     # 跟随应用：装过才装回（停用撤掉、启用恢复）；没装过就别自作主张
     [ -f "$GLOW_MARK" ] || return 0
     if [ -x "$GLOW_SH" ] && [ -f /etc/systemd/system/s2-boot-glow.service ]; then
@@ -205,9 +189,9 @@ arm_glow() {
     fi
     if [ -f "$GLOW_SRC" ]; then
         if sh "$GLOW_SRC" install >>"$LOG_FILE" 2>&1; then
-            log_msg "glow reinstalled from app scripts (persist=0)"
+            log_msg "glow reinstalled from app scripts"
         else
-            log_msg "glow reinstall failed (persist=0)"
+            log_msg "glow reinstall failed"
         fi
     else
         log_msg "glow not reinstalled: $GLOW_SRC missing"
@@ -216,13 +200,11 @@ arm_glow() {
 }
 
 disarm_glow() {
-    # 固定：一个字都不动
-    [ "$(glow_persist)" = "1" ] && { log_msg "glow kept (persist=1)"; return 0; }
     # 真关机流程里不要删文件：systemd 正在 stopping 时只让 unit 自己收尾
     [ "$(systemctl is-system-running 2>/dev/null)" = "stopping" ] && { log_msg "system stopping; glow left alone"; return 0; }
     [ -x "$GLOW_SH" ] || { log_msg "glow absent, nothing to disarm"; return 0; }
     sh "$GLOW_SH" --revert >>"$LOG_FILE" 2>&1 || true
-    log_msg "glow stopped and removed (persist=0)"
+    log_msg "glow stopped and removed (handed back to system)"
     return 0
 }
 

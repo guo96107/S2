@@ -178,26 +178,13 @@ rm -f /etc/systemd/system/s2-power-shutdown.service \
     [ "$_HAS_SYSTEMD" = "1" ] && systemctl daemon-reload >/dev/null 2>&1
 say "已移除 s2hw-daemon / 定时开关机 unit / CLI；灯与风扇交回内核默认行为"
 
-# ---- 开关机声光特效：按「固定」标记决定留还是撤 ----
-# 固定（缺省 1）：脚本与两个 glow unit 一个都不删，并确保仍 enabled ——
-#   本应用卸载 / 停用后，开机两声 + 快闪、关机橙灯照常生效；
-# 未固定（0）：调 s2-led-glow.sh --revert（disable + 删脚本 + 删 unit），系统回到无美化状态。
-GLOW_PERSIST=1
-if [ -f /etc/s2hwctl/glow-persist.conf ]; then
-    GLOW_PERSIST="$(sed -n 's/^GLOW_PERSIST=//p' /etc/s2hwctl/glow-persist.conf 2>/dev/null | tail -1)"
-fi
-case "$GLOW_PERSIST" in
-    0|off|false|False|OFF|FALSE) GLOW_PERSIST=0 ;;
-    *) GLOW_PERSIST=1 ;;
-esac
+# ---- 开关机声光特效：随卸载交回系统 ----
+# 旧版支持「固定」标记（卸载后仍保留），现已取消：一律调 --revert
+# （disable + 删脚本 + 删 unit），卸载后声光效果交回系统原生行为。
+# 旧配置 glow-persist.conf 即使仍标为「保留」也不再读取。
 if [ -x /usr/local/sbin/s2-led-glow.sh ]; then
-    if [ "$GLOW_PERSIST" = "1" ]; then
-        systemctl enable s2-boot-glow.service s2-shutdown-glow.service >/dev/null 2>&1 || true
-        say "开关机声光特效：已固定，保留 s2-led-glow.sh 与两个 glow unit（卸载后照常生效）"
-    else
-        sh /usr/local/sbin/s2-led-glow.sh --revert >>"$LOG" 2>&1 || true
-        say "开关机声光特效：未固定，已随卸载撤除（s2-led-glow.sh 与两个 glow unit 已删）"
-    fi
+    sh /usr/local/sbin/s2-led-glow.sh --revert >>"$LOG" 2>&1 || true
+    say "开关机声光特效：已随卸载撤除，声光效果交回系统"
 fi
 
 # ---- 历史 immutable 解锁（只解不锁）----
