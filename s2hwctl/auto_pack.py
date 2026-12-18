@@ -169,6 +169,13 @@ def verify_package(fp, version):
             pkg = a.extractfile("server/public/" + rel).read()
             if src != pkg:
                 raise RuntimeError("packaged %s is stale" % rel)
+        # 随包注入的 server/VERSION 必须与 manifest 版本一致（自动升级靠它判断当前版本）
+        try:
+            ver_in_app = a.extractfile("server/VERSION").read().decode("utf-8").strip()
+        except KeyError:
+            raise RuntimeError("packaged server/VERSION missing")
+        if ver_in_app != version:
+            raise RuntimeError("packaged server/VERSION mismatch: %s" % ver_in_app)
     return md5
 
 

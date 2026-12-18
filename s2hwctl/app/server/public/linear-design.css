@@ -528,6 +528,33 @@ body{letter-spacing:-.006em}
   padding:0 5px;
   white-space:nowrap;
 }
+/* 安装状态徽标：已安装 / 未安装 / 内置（随包固化脚本可见） */
+.script-list .si-state{
+  flex:none;
+  font:600 10px/1.6 var(--a-font-num);
+  border:1px solid var(--a-line);
+  border-radius:4px;
+  padding:0 5px;
+  white-space:nowrap;
+}
+.script-list .si-state.on{color:var(--a-green);background:var(--ok-soft)}
+.script-list .si-state.off{color:var(--a-orange);background:var(--warn-soft)}
+.script-list .si-state.bi{color:var(--a-text-2);background:var(--a-surface-2)}
+/* 0.0.7.65 应用更新行：当前版本 + 检查更新 / 下载并升级 + 结果文案 */
+#card-info .info-upd{
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;
+  padding:8px 24px 0;font-size:11.5px;color:var(--a-text-2);
+}
+#card-info .info-upd .upd-cur b{color:var(--a-text);font-weight:600}
+#card-info .info-upd .upd-msg{min-width:0;overflow-wrap:anywhere}
+#card-info .info-upd .upd-msg.ok{color:var(--a-green)}
+#card-info .info-upd .upd-msg.err{color:var(--a-red)}
+@media(max-width:1500px){
+  #card-info .info-upd{padding-inline:8px}
+}
+@media(max-width:760px){
+  #card-info .info-upd{padding-inline:12px}
+}
 /* 0.0.7.31：删除副信息行（大小 · 修改时间），脚本列表改为单行。
    .si-meta 规则随之移除，避免留下无主选择器。 */
 /* 操作区推到右侧，三个独立小按钮 查看/删除/运行 */

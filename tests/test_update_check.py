@@ -1,0 +1,243 @@
+"""0.0.7.65：应用自动升级（GitHub Releases 检查 + 下载校验 + appcenter-cli 安装）。
+
+不联网：GitHub API / 下载 / appcenter-cli 全部用替身验证逻辑与安全边界。
+"""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1] / 's2hwctl'
+
+
+class UpdateCheckTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = Path(cls.tmp.name)
+        cls.base = base
+        env = {
+            'S2_VAR_DIR': str(base),
+            'S2_MOD_STATE': str(base / 'mods'),
+            'S2_CARDS_STATE': str(base / 'cards' / 'active.json'),
+            'S2_APP_VERSION': '0.0.7.64',
+        }
+        modules = {}
+        if sys.platform == 'win32':
+            fcntl = types.ModuleType('fcntl')
+            fcntl.flock = lambda *a: None
+            fcntl.LOCK_EX = 2
+            fcntl.LOCK_UN = 3
+            modules['fcntl'] = fcntl
+        with patch.dict(os.environ, env, clear=False), patch.dict(sys.modules, modules):
+            spec = importlib.util.spec_from_file_location(
+                'hwctl_update_test', ROOT / 'app/server/hwctl.py')
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            cls.hw = mod
+        cls.hw.UPDATE_DIR = str(base / 'updates')
+        cls.hw.UPDATE_LOG = str(base / 'updates' / 'install.log')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        for p in Path(self.hw.UPDATE_DIR).glob('*'):
+            p.unlink()
+        # 固定当前版本为 0.0.7.64，避免随 manifest 版本变化而失配
+        self._env = patch.dict(os.environ, {'S2_APP_VERSION': '0.0.7.64'})
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+
+    def _release(self, tag='v0.0.7.65', assets=None):
+        return {
+            'tag_name': tag,
+            'body': '更新说明',
+            'html_url': 'https://github.com/guo96107/S2/releases/tag/' + tag,
+            'assets': assets if assets is not None else [
+                {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 123,
+                 'browser_download_url':
+                     'https://github.com/guo96107/S2/releases/download/v0.0.7.65/x.fpk'},
+            ],
+        }
+
+    # ---- 版本号 ----
+    def test_app_version_env_and_manifest(self):
+        self.assertEqual(self.hw.app_version(), '0.0.7.64')
+        with patch.dict(os.environ, {'S2_APP_VERSION': '1.2.3.4'}):
+            self.assertEqual(self.hw.app_version(), '1.2.3.4')
+        with patch.dict(os.environ, {'S2_APP_VERSION': ''}):
+            import re
+            self.assertRegex(self.hw.app_version(), r'^\d+\.\d+\.\d+\.\d+$')
+
+    # ---- 检查更新 ----
+    def test_check_reports_newer_and_asset(self):
+        with patch.object(self.hw, '_update_fetch_latest',
+                          lambda *a, **kw: self._release()):
+            r = self.hw.update_check()
+        self.assertTrue(r['ok'])
+        self.assertEqual(r['current'], '0.0.7.64')
+        self.assertEqual(r['latest'], '0.0.7.65')
+        self.assertTrue(r['newer'])
+        self.assertEqual(r['asset']['name'], 'S2-hwctl-0.0.7.65-arm.fpk')
+
+    def test_check_same_version_not_newer(self):
+        with patch.object(self.hw, '_update_fetch_latest',
+                          lambda *a, **kw: self._release('v0.0.7.64')):
+            r = self.hw.update_check()
+        self.assertTrue(r['ok'])
+        self.assertFalse(r['newer'])
+
+    def test_check_prefers_arm_asset(self):
+        assets = [
+            {'name': 'S2-hwctl-0.0.7.65-x86.fpk', 'size': 1,
+             'browser_download_url': 'https://github.com/a/x86.fpk'},
+            {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 2,
+             'browser_download_url': 'https://github.com/a/arm.fpk'},
+        ]
+        with patch.object(self.hw, '_update_fetch_latest',
+                          lambda *a, **kw: self._release(assets=assets)):
+            r = self.hw.update_check()
+        self.assertEqual(r['asset']['name'], 'S2-hwctl-0.0.7.65-arm.fpk')
+
+    def test_check_bad_tag_and_network_error(self):
+        with patch.object(self.hw, '_update_fetch_latest',
+                          lambda *a, **kw: self._release('latest')):
+            r = self.hw.update_check()
+        self.assertFalse(r['ok'])
+        self.assertIn('版本号', r['msg'])
+
+        def boom(*a, **kw):
+            raise OSError('network down')
+        with patch.object(self.hw, '_update_fetch_latest', boom):
+            r = self.hw.update_check()
+        self.assertFalse(r['ok'])
+        self.assertIn('检查更新失败', r['msg'])
+
+    # ---- 升级包校验 ----
+    def _make_fpk(self, path, version='0.0.7.65', bad_checksum=False):
+        os.makedirs(os.path.dirname(str(path)), exist_ok=True)
+        app = io.BytesIO()
+        with tarfile.open(fileobj=app, mode='w:gz') as t:
+            data = b'x'
+            ti = tarfile.TarInfo('server/app.js')
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+        app_bytes = app.getvalue()
+        md5 = hashlib.md5(app_bytes).hexdigest()
+        if bad_checksum:
+            md5 = '0' * 32
+        man = ('appname = wocyber_S2\nversion = %s\nchecksum=%s\n' % (version, md5)).encode()
+        cmd = b'#!/bin/bash\nexit 0\n'
+        with tarfile.open(path, 'w:gz') as t:
+            for name, data in (('manifest', man), ('app.tgz', app_bytes), ('cmd/main', cmd)):
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                t.addfile(ti, io.BytesIO(data))
+        return path
+
+    def test_verify_fpk_ok_and_failures(self):
+        good = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'good.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        self.assertEqual(self.hw._verify_update_fpk(good, '0.0.7.65'), (True, ''))
+        ok, why = self.hw._verify_update_fpk(good, '0.0.7.66')
+        self.assertFalse(ok)
+        self.assertIn('不一致', why)
+        bad = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'bad.fpk', bad_checksum=True)
+        ok, why = self.hw._verify_update_fpk(bad, '0.0.7.65')
+        self.assertFalse(ok)
+        self.assertIn('校验和', why)
+        junk = Path(self.hw.UPDATE_DIR) / 'junk.fpk'
+        junk.write_bytes(b'not a tar')
+        ok, why = self.hw._verify_update_fpk(junk, '0.0.7.65')
+        self.assertFalse(ok)
+
+    def test_download_rejects_bad_url_and_name(self):
+        with self.assertRaises(ValueError):
+            self.hw._update_download({'name': 'x.fpk', 'url': 'http://evil.com/x.fpk'},
+                                     self.hw.UPDATE_DIR)
+        with self.assertRaises(ValueError):
+            self.hw._update_download({'name': 'x.sh',
+                                      'url': 'https://github.com/a/x.sh'},
+                                     self.hw.UPDATE_DIR)
+        with self.assertRaises(ValueError):
+            self.hw._update_download({'name': 'x.fpk',
+                                      'url': 'https://evil.com/a/x.fpk'},
+                                     self.hw.UPDATE_DIR)   # host 不在白名单
+
+    # ---- 安装 ----
+    def test_install_runs_appcenter_cli_detached(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        calls = {}
+
+        def fake_popen(cmd, **kw):
+            calls['cmd'] = cmd
+            calls['kw'] = kw
+            return object()
+
+        with patch.object(self.hw, 'update_check', lambda: {
+                'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
+                'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
+                          'url': 'https://github.com/a/x.fpk'}}), \
+             patch.object(self.hw, '_update_download', lambda a, d: str(fpk)), \
+             patch.object(self.hw, '_update_volume', lambda: '4'), \
+             patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'), \
+             patch('subprocess.Popen', fake_popen):
+            r = self.hw.update_install()
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(calls['cmd'], ['/usr/bin/appcenter-cli', 'install-fpk',
+                                        str(fpk), '-v', '4'])
+        self.assertTrue(calls['kw'].get('start_new_session'))
+
+    def test_install_without_cli_keeps_file_and_reports_path(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        with patch.object(self.hw, 'update_check', lambda: {
+                'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
+                'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
+                          'url': 'https://github.com/a/x.fpk'}}), \
+             patch.object(self.hw, '_update_download', lambda a, d: str(fpk)), \
+             patch('shutil.which', lambda name: None):
+            r = self.hw.update_install()
+        self.assertFalse(r['ok'])
+        self.assertIn('appcenter-cli', r['msg'])
+        self.assertEqual(r['path'], str(fpk))
+
+    def test_install_no_newer_version_refuses(self):
+        with patch.object(self.hw, 'update_check', lambda: {
+                'ok': True, 'current': '0.0.7.65', 'latest': '0.0.7.65', 'newer': False}):
+            r = self.hw.update_install()
+        self.assertFalse(r['ok'])
+        self.assertIn('最新', r['msg'])
+
+    # ---- 静态契约 ----
+    def test_server_routes_and_frontend_contract(self):
+        srv = (ROOT / 'app/server/server.py').read_text(encoding='utf-8')
+        for tok in ('"/api/update/check"', '"/api/update/install"',
+                    '"/api/update/log"', 'hwctl.update_check()',
+                    'hwctl.update_install()'):
+            self.assertIn(tok, srv)
+        js = (ROOT / 'app/server/public/app.js').read_text(encoding='utf-8')
+        for tok in ('function checkUpdate()', 'function installUpdate()',
+                    "'/api/update/check'", "'/api/update/install'",
+                    'syncAppVersion'):
+            self.assertIn(tok, js)
+        html = (ROOT / 'app/server/public/index.html').read_text(encoding='utf-8')
+        for tok in ('id="upd-check"', 'id="upd-go"', 'id="upd-ver"', '检查更新'):
+            self.assertIn(tok, html)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -15,6 +15,7 @@ hwctl —— S2 硬件控制台的硬件控制层
 
 import fcntl
 import glob
+import hashlib
 import json
 import math
 import os
@@ -23,8 +24,12 @@ import re
 import shlex
 import shutil
 import subprocess
+import tarfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from contextlib import contextmanager
 
@@ -46,6 +51,9 @@ SCHED_LEGACY_KEYS = ("WEEKDAYS", "SKIP_DATES", "MAINTENANCE_UNTIL")
 # （--status 的口径：文件存在即装过，VER 行是安装那一刻记下的版本）。
 HEAL_PKG_NAME = "S2自愈包-1.1.17-r10.run"
 HEAL_STATE = "/var/lib/s2-dtb-guard/install.state"
+# 内置脚本 20-开关机声光特效.sh 的安装标记（脚本 install 时写入、--revert 时删除）。
+# 脚本窗口据此显示该脚本「已安装 / 未安装」。
+GLOW_INSTALLED_MARK = os.path.join(APP_CONF_DIR, "glow-installed")
 
 VAR_DIR = os.environ.get("S2_VAR_DIR", "/var/apps/wocyber_S2/var")
 SCRIPTS_DIR = os.path.join(VAR_DIR, "scripts")
@@ -87,6 +95,24 @@ def pkg_modules_dir():
 
 
 PKG_MODULES = pkg_modules_dir()
+
+
+def pkg_scripts_dir():
+    """随包 app/scripts 目录（00/10/20 与 S2自愈包.run 的源）。
+
+    与 pkg_modules_dir 同口径；S2_SCRIPTS_SRC 可覆盖（测试用）。
+    """
+    env = os.environ.get("S2_SCRIPTS_SRC", "")
+    if env:
+        return env
+    base = os.path.dirname(VAR_DIR)
+    for c in (os.path.join(base, "target", "scripts"), os.path.join(base, "scripts")):
+        if os.path.isdir(c):
+            return c
+    return os.path.join(base, "target", "scripts")
+
+
+PKG_SCRIPTS = pkg_scripts_dir()
 
 _S2PKG_VER_RE = re.compile(r"#S2PKG:.*ver=([0-9][0-9A-Za-z.]*)")
 
@@ -134,16 +160,21 @@ CARDS_LIVE = os.environ.get("S2_CARDS_DIR", "/usr/local/share/s2-cards")
 # ---------------- 脚本/模块三态 ----------------
 # 同一个模块只允许出现在下面三者之一，否则清单里会冒出「安装包」「待安装」两个同名条目：
 #   未装：外置脚本区里的 .run 安装包（清单里 🧩，左键装）
-#   已装：安装跑成功（退出码 0）后，安装包搬到 MOD_INSTALLED，清单里自动消失；
-#         模块本体由它自己的位置代表（卡片位 / 自定义模块区）
+#   已装：模块本体在位（卡片位 / 自定义模块区），安装包**留在清单里**标「已安装」
+#         （0.0.7.64 起装完不再自动搬进 MOD_INSTALLED；MOD_INSTALLED 只放历史归档
+#          与待安装区去重存档，界面归到回收站）
 #   待装：清单里删 .run → 搬到 MOD_PENDING（不真删）；自定义模块区「删除」→
 #         模块目录整体搬到同一处。清单里 📦，左键装回、右键丢弃
 MOD_HOME = os.environ.get("S2_MOD_STATE", "/var/lib/s2-modules")
 MOD_INSTALLED = os.path.join(MOD_HOME, "installed")
 MOD_PENDING = os.path.join(MOD_HOME, "pending")
 # 0.0.7.42：用户主动删掉的 .sh / .run 进这里，不直接 os.remove。
-# 与 installed（装完自动收走）语义不同：这里是「删了但能还回来」，可还原、可彻底删除。
+# 与 installed（历史归档/去重存档）语义不同：这里是「删了但能还回来」，可还原、可彻底删除。
 SCRIPT_TRASH = os.path.join(MOD_HOME, "trash")
+# 0.0.7.64：用户自己拖入的外置 .sh / .run 默认「未安装」，运行成功（rc==0）后
+# 记下 文件名 → 大小:mtime 指纹，清单里转「已安装」；文件被替换/改动后指纹失配，
+# 自动回到「未安装」，需要重新运行。
+RUN_STATE_FILE = os.path.join(MOD_HOME, "run-state.json")
 
 # 内置一键脚本判定只认名字，不看目录（见文件末尾 BUILTIN_SCRIPT_NAMES）
 
@@ -1373,6 +1404,7 @@ def collect_sensor():
     return {
         "root": is_root(),
         "uid": os.geteuid(),
+        "app_version": app_version(),
         "hostname": sysfs_read("/proc/sys/kernel/hostname", ""),
         "arch": sys_arch(),
         "kernel": sys_kernel(),
@@ -1418,6 +1450,225 @@ def collect_sensor():
     }
 
 
+# ---------------- 应用自动升级（GitHub Releases） ----------------
+# 0.0.7.65：手动检查 + 手动升级。GitHub 仓库公开后匿名拉 latest Release，
+# 选其中的 arm .fpk 附件下载到 VAR_DIR/updates，校验 manifest 版本与 checksum，
+# 再用 appcenter-cli install-fpk 后台安装（脱离服务会话，升级重启不会打断安装）。
+UPDATE_REPO = os.environ.get("S2_UPDATE_REPO", "guo96107/S2")
+UPDATE_API = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
+UPDATE_DIR = os.path.join(VAR_DIR, "updates")
+UPDATE_LOG = os.path.join(UPDATE_DIR, "install.log")
+UPDATE_TIMEOUT = 15
+UPDATE_MAX_BYTES = 200 * 1024 * 1024      # 升级包上限，防异常响应写满盘
+_UPDATE_HOSTS = ("github.com", "api.github.com",
+                 "objects.githubusercontent.com",
+                 "github-releases.githubusercontent.com")
+
+
+def app_version():
+    """应用自身版本：随包注入的 server/VERSION 优先；开发树回退读 pkg/manifest。"""
+    env = os.environ.get("S2_APP_VERSION", "").strip()
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "VERSION"),
+              os.path.join(here, "..", "..", "pkg", "manifest")):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+        if p.endswith("VERSION"):
+            v = (text.strip().splitlines() or [""])[0].strip()
+            if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", v):
+                return v
+        else:
+            m = re.search(r"(?m)^version\s*=\s*(\d+\.\d+\.\d+\.\d+)\s*$", text)
+            if m:
+                return m.group(1)
+    return "0.0.0.0"
+
+
+def _update_err_text(e):
+    """网络错误转人话：GitHub 私有/限流/超时分别提示。"""
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 404:
+            return "GitHub 上找不到该仓库的 Release（仓库需设为公开）"
+        if e.code in (403, 429):
+            return "GitHub API 限流或拒绝访问（HTTP %d）" % e.code
+        return "GitHub 返回 HTTP %d" % e.code
+    if isinstance(e, urllib.error.URLError):
+        return "连不上 GitHub：%s" % (e.reason,)
+    if isinstance(e, ValueError):
+        return "GitHub 返回内容无法解析"
+    return str(e) or "未知错误"
+
+
+def _update_fetch_latest(timeout=UPDATE_TIMEOUT):
+    req = urllib.request.Request(UPDATE_API, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "S2-Console/" + app_version(),
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8", errors="replace"))
+    return data if isinstance(data, dict) else {}
+
+
+def update_check():
+    """检查 GitHub 最新 Release 是否有新版（只读，不下载）。"""
+    cur = app_version()
+    try:
+        data = _update_fetch_latest()
+    except Exception as e:  # noqa
+        return {"ok": False, "current": cur, "msg": "检查更新失败：%s" % _update_err_text(e)}
+    tag = str(data.get("tag_name") or "").strip()
+    latest = tag.lstrip("vV")
+    if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", latest):
+        return {"ok": False, "current": cur,
+                "msg": "远端版本号无法识别：%s" % (tag or "空")}
+    asset = None
+    for a in data.get("assets") or []:
+        nm = str(a.get("name") or "")
+        if not nm.lower().endswith(".fpk"):
+            continue
+        cand = {"name": nm, "size": int(a.get("size") or 0),
+                "url": str(a.get("browser_download_url") or "")}
+        if asset is None or ("arm" in nm.lower() and "arm" not in asset["name"].lower()):
+            asset = cand
+    return {"ok": True, "current": cur, "latest": latest,
+            "newer": s2ver_cmp(latest, cur) > 0, "tag": tag,
+            "notes": str(data.get("body") or "")[:2000],
+            "published_at": str(data.get("published_at") or ""),
+            "html_url": str(data.get("html_url") or ""),
+            "asset": asset}
+
+
+def _update_download(asset, dest_dir):
+    """下载 Release 附件到 dest_dir（先 .part 再改名，避免半截文件被当成品）。"""
+    nm = os.path.basename(str(asset.get("name") or ""))
+    url = str(asset.get("url") or "")
+    if not nm.lower().endswith(".fpk") or ".." in nm:
+        raise ValueError("附件名不合法")
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or u.hostname not in _UPDATE_HOSTS:
+        raise ValueError("附件下载地址不合法")
+    os.makedirs(dest_dir, exist_ok=True)
+    dst = os.path.join(dest_dir, nm)
+    tmp = dst + ".part"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "S2-Console/" + app_version(),
+        "Accept": "application/octet-stream",
+    })
+    total = 0
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r, open(tmp, "wb") as f:
+            while True:
+                chunk = r.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > UPDATE_MAX_BYTES:
+                    raise ValueError("升级包超过大小上限")
+                f.write(chunk)
+        if total < 1024:
+            raise ValueError("下载内容过小，不是有效安装包")
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return dst
+
+
+def _verify_update_fpk(path, version):
+    """校验升级包：结构完整、manifest 版本与远端一致、checksum = app.tgz md5。"""
+    try:
+        with tarfile.open(path, "r:gz") as t:
+            names = set(t.getnames())
+            for req in ("manifest", "app.tgz", "cmd/main"):
+                if req not in names:
+                    return False, "安装包缺少 %s" % req
+            man = t.extractfile("manifest").read().decode("utf-8", errors="replace")
+            app = t.extractfile("app.tgz").read()
+    except Exception as e:  # noqa
+        return False, "不是有效的 fpk 安装包（%s）" % e
+    m = re.search(r"(?m)^version\s*=\s*(\S+)\s*$", man)
+    if not m:
+        return False, "安装包 manifest 缺版本号"
+    if version and m.group(1) != version:
+        return False, "安装包版本（%s）与发布版本（%s）不一致" % (m.group(1), version)
+    c = re.search(r"(?m)^checksum=(\S+)", man)
+    if c and c.group(1) != hashlib.md5(app).hexdigest():
+        return False, "安装包校验和不一致"
+    return True, ""
+
+
+def _update_volume():
+    """推断应用所在数据卷号（/volN/...），用于 appcenter-cli -v 参数；猜不到返回空。"""
+    for p in (VAR_DIR, os.path.abspath(__file__)):
+        m = re.search(r"/vol(\d+)/", p.replace("\\", "/"))
+        if m:
+            return m.group(1)
+    return ""
+
+
+def update_log_tail(limit=4000):
+    """安装日志尾部（诊断用）。"""
+    try:
+        with open(UPDATE_LOG, "r", encoding="utf-8", errors="replace") as f:
+            data = f.read()
+        return data[-limit:]
+    except OSError:
+        return ""
+
+
+def update_install():
+    """下载最新 Release 的 .fpk 并调用 appcenter-cli 后台安装。"""
+    chk = update_check()
+    if not chk.get("ok"):
+        return chk
+    if not chk.get("newer"):
+        return {"ok": False, "msg": "当前已是最新版本（v%s）" % chk.get("current", "")}
+    asset = chk.get("asset")
+    if not asset or not asset.get("url"):
+        return {"ok": False, "msg": "最新 Release 里没有找到 .fpk 附件"}
+    latest = chk["latest"]
+    try:
+        fpk = _update_download(asset, UPDATE_DIR)
+    except Exception as e:  # noqa
+        return {"ok": False, "msg": "下载失败：%s" % _update_err_text(e)}
+    ok, why = _verify_update_fpk(fpk, latest)
+    if not ok:
+        try:
+            os.remove(fpk)
+        except OSError:
+            pass
+        return {"ok": False, "msg": "升级包校验失败：%s" % why}
+    cli = shutil.which("appcenter-cli")
+    if not cli:
+        return {"ok": False, "path": fpk,
+                "msg": "设备上没有 appcenter-cli，无法自动安装；升级包已下载到 %s，请到 fnOS 应用中心手动安装" % fpk}
+    cmd = [cli, "install-fpk", fpk]
+    vol = _update_volume()
+    if vol:
+        cmd += ["-v", vol]
+    try:
+        os.makedirs(UPDATE_DIR, exist_ok=True)
+        with open(UPDATE_LOG, "w", encoding="utf-8") as lf:
+            lf.write("$ %s\n" % " ".join(cmd))
+            lf.flush()
+            # 脱离服务会话：安装会停掉/重启本应用，子进程必须活下来把安装做完。
+            subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, start_new_session=True,
+                             close_fds=True, cwd=UPDATE_DIR)
+    except Exception as e:  # noqa
+        return {"ok": False, "msg": "启动安装失败：%s" % e, "path": fpk}
+    return {"ok": True, "version": latest, "path": fpk, "log": UPDATE_LOG,
+            "msg": "已下载 v%s，正在后台安装升级，完成后应用会自动重启" % latest}
+
+
 def collect_status():
     fs = read_fan_status()
     mp, mu, mt = mem_info()
@@ -1425,6 +1676,7 @@ def collect_status():
     st = {
         "root": is_root(),
         "uid": os.geteuid(),
+        "app_version": app_version(),
         "hostname": sysfs_read("/proc/sys/kernel/hostname", ""),
         "arch": sys_arch(),
         "kernel": sys_kernel(),
@@ -1502,6 +1754,209 @@ BUILTIN_SCRIPT_NAMES = (
     "20-开关机声光特效.sh",
     "_common.sh",
 )
+
+# 随包固化名单：这些随包脚本 / 安装包在脚本窗口不可删除，缺失时自动从随包目录补回。
+# 00/10/20/_common 已由 BUILTIN_SCRIPT_NAMES 保护；这里补齐随包的 .run
+# （自愈包 + SATA/USB 模块安装包）。自愈包按前缀匹配，版本升级后同样生效。
+PINNED_SCRIPT_NAMES = (
+    "00-硬件自检.sh",
+    "10-收集诊断信息.sh",
+    "20-开关机声光特效.sh",
+    "_common.sh",
+    HEAL_PKG_NAME,
+    "SATA兼容.run",
+    "USB兼容.run",
+)
+
+
+def _is_pinned_name(nm):
+    """随包固化脚本判定：静态名单 + 自愈包前缀 + 随包目录实际文件。"""
+    nm = os.path.basename(str(nm or ""))
+    if not nm:
+        return False
+    if nm in PINNED_SCRIPT_NAMES or _is_heal_pkg_name(nm):
+        return True
+    for d in (PKG_SCRIPTS, PKG_MODULES):
+        if d and os.path.isfile(os.path.join(d, nm)):
+            return True
+    return False
+
+
+def _module_installed_info(nm):
+    """模块 .run 对应的模块本体是否在位，及已装版本。
+
+    0.0.7.64 起装完不再把安装包搬进 MOD_INSTALLED（安装包留在清单里标「已安装」），
+    所以「已装」首先看模块本体：patches.d 里的补丁模块（按标题/ID 归一化匹配）或
+    卡片位目录；MOD_INSTALLED 里的同名历史存档只作兜底。
+    返回 (found, version)。
+    """
+    key = _norm_mod_name(nm)
+    if key:
+        try:
+            idx = _module_title_index(include_pending=False)
+        except Exception:
+            idx = {}
+        if key in idx:
+            return True, idx.get(key) or ""
+        try:
+            for d in os.listdir(CARDS_LIVE):
+                if os.path.isdir(os.path.join(CARDS_LIVE, d)) and \
+                        _norm_mod_name(d) == key:
+                    return True, ""
+        except OSError:
+            pass
+    if os.path.isfile(os.path.join(MOD_INSTALLED, _mod_basename(nm))):
+        return True, installed_module_ver(nm)
+    return False, ""
+
+
+def _script_file_sig(path):
+    """脚本文件指纹：大小 + mtime_ns。文件被替换/改动后指纹变化。"""
+    try:
+        st = os.stat(path)
+        return "%d:%d" % (st.st_size, int(st.st_mtime_ns))
+    except OSError:
+        return ""
+
+
+def _run_state_index():
+    """已运行脚本记录：文件名 → 运行成功那一刻的文件指纹。坏了当作空。"""
+    try:
+        with open(RUN_STATE_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+_RUN_STATE_LOCK = threading.Lock()
+
+
+def mark_script_installed(path):
+    """脚本运行成功（rc==0）后记下「已安装」状态。
+
+    只记 .sh / .run；按文件名 → 指纹存，写入失败不影响主流程。
+    """
+    nm = os.path.basename(str(path or ""))
+    if not nm.lower().endswith((".sh", ".run")):
+        return False
+    sig = _script_file_sig(path)
+    if not sig:
+        return False
+    try:
+        with _RUN_STATE_LOCK:
+            idx = _run_state_index()
+            idx[nm] = sig
+            _atomic_write(RUN_STATE_FILE,
+                          json.dumps(idx, ensure_ascii=False, indent=2))
+        return True
+    except OSError:
+        return False
+
+
+def _script_ran_ok(nm, path):
+    """这个文件（当前指纹）是否成功运行过 —— 外置 .sh / .run 的安装态判据。"""
+    sig = _script_file_sig(path) if path else ""
+    if not nm or not sig:
+        return False
+    return _run_state_index().get(nm) == sig
+
+
+def _script_install_state(nm, path=""):
+    """脚本窗口条目的安装状态：installed / not_installed / builtin / none。
+
+    - 20-开关机声光特效.sh：看 /etc/s2hwctl/glow-installed 安装标记
+    - 自愈包（S2自愈包-*.run）：看 /var/lib/s2-dtb-guard/install.state
+    - 其他 .run 安装包（模块）：运行成功记录 或 模块本体在位（版本不低于包）；
+      清单里这份比已装的更新且没跑过时算「未安装」（升级包还没跑）
+    - 用户拖入的外置 .sh：默认「未安装」，运行成功后转「已安装」
+    - 00/10 等只读诊断内置脚本：builtin（无需安装）
+    """
+    nm = os.path.basename(str(nm or ""))
+    if nm == "20-开关机声光特效.sh":
+        return "installed" if os.path.isfile(GLOW_INSTALLED_MARK) else "not_installed"
+    if _is_heal_pkg_name(nm):
+        return "installed" if os.path.isfile(HEAL_STATE) else "not_installed"
+    if nm.lower().endswith(".run"):
+        if _script_ran_ok(nm, path):
+            return "installed"
+        found, iv = _module_installed_info(nm)
+        if not found:
+            return "not_installed"
+        lv = ""
+        try:
+            if path and os.path.isfile(path):
+                lv = s2pkg_ver(path)
+        except Exception:
+            lv = ""
+        if iv and lv and s2ver_cmp(lv, iv) > 0:
+            return "not_installed"
+        return "installed"
+    if nm in BUILTIN_SCRIPT_NAMES:
+        return "builtin"
+    # 用户自己拖入的外置 .sh：默认未安装，跑成功过才算已安装
+    if nm.lower().endswith(".sh"):
+        return "installed" if _script_ran_ok(nm, path) else "not_installed"
+    return "none"
+
+
+def _restore_pinned_scripts():
+    """随包固化脚本缺失时从随包目录补回（不可删除的兜底）。
+
+    只补「清单里该出现且确实缺失」的文件：
+      - 内置区 00/10/20/_common：缺失即补；
+      - 自愈包：四处（内置区/外置区/已装区/待安装区）都不在时才补到内置区；
+      - 模块 .run：外置区缺失、且未装（已装区无）、不在待安装区时才补回外置区。
+    返回本次补回的文件名列表。
+    """
+    restored = []
+    # 1) 内置区随包 .sh
+    if PKG_SCRIPTS and os.path.isdir(PKG_SCRIPTS) and \
+            os.path.abspath(PKG_SCRIPTS) != os.path.abspath(SCRIPTS_DIR):
+        for nm in ("00-硬件自检.sh", "10-收集诊断信息.sh",
+                   "20-开关机声光特效.sh", "_common.sh"):
+            src = os.path.join(PKG_SCRIPTS, nm)
+            dst = os.path.join(SCRIPTS_DIR, nm)
+            if os.path.isfile(src) and not os.path.exists(dst):
+                try:
+                    os.makedirs(SCRIPTS_DIR, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    os.chmod(dst, 0o755)
+                    restored.append(nm)
+                except OSError:
+                    pass
+        # 2) 自愈包：四处都没有时才补
+        heal_src = os.path.join(PKG_SCRIPTS, HEAL_PKG_NAME)
+        if os.path.isfile(heal_src) and not heal_pkg_path():
+            try:
+                os.makedirs(SCRIPTS_DIR, exist_ok=True)
+                dst = os.path.join(SCRIPTS_DIR, HEAL_PKG_NAME)
+                shutil.copy2(heal_src, dst)
+                os.chmod(dst, 0o755)
+                restored.append(HEAL_PKG_NAME)
+            except OSError:
+                pass
+    # 3) 随包模块 .run：外置区缺失、未装、不在待安装区时补回
+    if PKG_MODULES and os.path.isdir(PKG_MODULES):
+        dst_dir = SHARE_SCRIPTS or SCRIPTS_DIR
+        if dst_dir and os.path.abspath(PKG_MODULES) != os.path.abspath(dst_dir):
+            for nm in ("SATA兼容.run", "USB兼容.run"):
+                src = os.path.join(PKG_MODULES, nm)
+                dst = os.path.join(dst_dir, nm)
+                if not os.path.isfile(src) or os.path.exists(dst):
+                    continue
+                if os.path.exists(os.path.join(MOD_INSTALLED, nm)):
+                    continue          # 已装归档：不铺回清单，免得出现重复条目
+                if os.path.exists(os.path.join(MOD_PENDING, nm)):
+                    continue          # 待安装区已有：尊重当前状态
+                try:
+                    os.makedirs(dst_dir, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    os.chmod(dst, 0o755)
+                    restored.append(nm)
+                except OSError:
+                    pass
+    return restored
 
 
 def pending_card_items():
@@ -1592,6 +2047,7 @@ def pending_module_items(store=True):
             except OSError:
                 pass
             out.append({"name": nm, "path": p, "builtin": False, "ext": True,
+                        "pinned": _is_pinned_name(nm),
                         "size": size, "mtime": mtime, "kind": "patchmod",
                         "title": kv.get("TITLE", nm),
                         "version": kv.get("MODULE_VER", "")})
@@ -1602,6 +2058,7 @@ def pending_module_items(store=True):
                 os.path.isfile(os.path.join(SCRIPTS_DIR, nm)):
             continue                          # 又放回清单了，别再重复列
         out.append({"name": nm, "path": p, "builtin": False, "ext": True,
+                    "pinned": _is_pinned_name(nm),
                     "size": os.path.getsize(p), "mtime": int(os.path.getmtime(p)),
                     "kind": "module", "title": _strip_tail_ver(nm[:-4]),
                     "version": s2pkg_ver(p)})
@@ -1711,11 +2168,11 @@ def mod_state_snapshot():
 
 
 def park_installed(path):
-    """安装跑成功 → 把安装包从外置脚本区搬到「已装」区，清单里自动消失。
+    """把外置 .run 安装包搬进「已装」区存档。
 
-    只处理外置 .run；内置脚本和 .sh 不动。模块本体已经落在它自己的位置
-    （卡片位 / patches.d），所以清单里不需要再留一份安装包 —— 留着就会出现
-    「一个安装包 + 一个待安装」两个同名条目。
+    0.0.7.64 起安装成功后**不再自动调用**：安装包留在脚本清单里标「已安装」，
+    只有用户手动删除才会进回收站。本函数保留作低层搬运工具（把 .run 从外置
+    脚本区移到 MOD_INSTALLED），仅处理外置 .run；内置脚本和 .sh 不动。
     """
     nm = os.path.basename(str(path or ""))
     if not nm.endswith(".run") or nm in BUILTIN_SCRIPT_NAMES:
@@ -1804,6 +2261,8 @@ def restore_pending(name, kind="module"):
 def discard_pending(name):
     """丢弃待安装区里的条目 —— 只有用户明确要丢才真删。"""
     name = _mod_basename(name)
+    if _is_pinned_name(name):
+        return False, "随包内置脚本不可丢弃：%s" % name
     p = os.path.join(MOD_PENDING, name)
     if not os.path.exists(p):
         return False, "待安装区里没有 %s" % name
@@ -1818,10 +2277,10 @@ def discard_pending(name):
 
 
 def installed_items():
-    """回收站内容：已装区里被收走的安装包 / 模块整体。
+    """回收站内容：已装区里的历史归档安装包 / 模块整体。
 
-    清单里装完就自动收走（见 park_installed / _dedupe_pending / reconcile_installers），
-    收走的东西放这儿，能还回去、也能真删 —— 不然这里就是个看不见的垃圾场。
+    0.0.7.64 起安装成功不再自动收走（安装包留在清单标「已安装」），这里只剩
+    旧版本留下的历史归档与待安装区去重存档；能还原、也能真删。
     """
     out = []
     try:
@@ -2193,56 +2652,15 @@ def _module_title_index(include_pending=True):
     return idx
 
 
-def reconcile_installers():
-    """把"已经装过、版本不比它旧"的安装包收进「已装」区。
-
-    从旧版本升级上来时，清单里会留着上次装完没搬走的 .run；模块在位（或已被
-    用户移进待安装区），于是清单里同时出现「🧩 安装包」和「📦 待安装」两个同名
-    条目。这里在列清单前把这类安装包收进「已装」区；版本比模块新的包不动，
-    那是更新包，要留给用户跑。
-    """
-    moved = []
-    dirs = [d for d in (SCRIPTS_DIR, SHARE_SCRIPTS) if d and os.path.isdir(d)]
-    idx = _module_title_index()
-    if not dirs:
-        return moved
-    # 待安装区里还躺着的安装包：清单里这份不比它新就算重复，收进已装区存档；
-    # 反过来（清单这份更新）由 _dedupe_pending 把待安装区那份收走。
-    pend = {}
-    for it in pending_module_items(store=False):
-        if it.get("kind") != "module":
-            continue
-        pend.setdefault(_norm_mod_name(it.get("title") or it.get("name")),
-                        it.get("version") or "")
-    for d in dirs:
-        for f in sorted(glob.glob(os.path.join(d, "*.run"))):
-            nm = os.path.basename(f)
-            if nm in BUILTIN_SCRIPT_NAMES:
-                continue
-            key = _norm_mod_name(nm)
-            lv = s2pkg_ver(f)
-            pv = pend.get(key)
-            if pv is not None:
-                if not (lv and pv and s2ver_cmp(lv, pv) > 0):
-                    ok, _msg = park_installed(f)
-                    if ok:
-                        moved.append(nm)
-                continue
-            iv = idx.get(key)
-            if iv is None:
-                continue                  # 没装过这个模块
-            if iv and lv and s2ver_cmp(lv, iv) > 0:
-                continue                  # 更新的安装包：留着让用户跑
-            ok, _msg = park_installed(f)
-            if ok:
-                moved.append(nm)
-    return moved
-
-
 def list_scripts():
     out = []
     seen = set()
-    reconcile_installers()      # 老包遗留：装过的安装包先从清单里收走，免得两个同名
+    try:
+        _restore_pinned_scripts()   # 随包固化脚本缺失时先补回（不可删除的兜底）
+    except Exception:
+        pass
+    # 0.0.7.64：不再在列清单前把已装过的 .run 自动收进已装区 —— 安装成功的脚本 /
+    # 安装包留在清单里显示「已安装」，只有用户手动删除才会进回收站。
     for d in [SCRIPTS_DIR, SHARE_SCRIPTS]:
         if not d or not os.path.isdir(d):
             continue
@@ -2254,16 +2672,18 @@ def list_scripts():
                 seen.add(nm)
                 item = {"name": nm, "path": f,
                         "builtin": nm in BUILTIN_SCRIPT_NAMES,
+                        "pinned": _is_pinned_name(nm),
+                        "install_state": _script_install_state(nm, f),
                         "ext": d != SCRIPTS_DIR,
                         "size": os.path.getsize(f),
                         "mtime": int(os.path.getmtime(f))}
                 if item["ext"] and nm.endswith(".run"):
                     # 清单里这份 / 随包那份 / 已装那份的版本，据此标「⬆ 有新版」：
                     # 已装更旧、随包更新 —— 左键运行（或装回后再运行）就是升级。
-                    # 已装那份被收进 MOD_INSTALLED，不在清单里，所以要单独读。
                     item["local_ver"] = s2pkg_ver(f)
                     item["pkg_ver"] = s2pkg_ver(os.path.join(PKG_MODULES, nm))
-                    item["installed_ver"] = installed_module_ver(nm)
+                    _found, iv = _module_installed_info(nm)
+                    item["installed_ver"] = iv or installed_module_ver(nm)
                     best = item["pkg_ver"] or item["local_ver"]
                     ref = item["installed_ver"] or item["local_ver"]
                     item["newer"] = bool(best) and s2ver_cmp(best, ref) > 0
@@ -2285,9 +2705,10 @@ def heal_pkg_paths():
     0.0.7.1：0.0.7.0 只查 SCRIPTS_DIR，但脚本窗口「跑成功就收进已装区」——
     server.py 的 run 流程会调 park_installed() 把 .run 从外置脚本区搬到
     MOD_INSTALLED。结果用户一旦装了自愈包（正是要展示记录的场景），包就不在
-    SCRIPTS_DIR 了，present 变 False，记录反而消失。这里把三态位置全查一遍：
+    SCRIPTS_DIR 了，present 变 False，记录反而消失。这里把三态位置全查一遍
+    （0.0.7.64 起装完不再自动搬走，四处里的 MOD_INSTALLED 只兜底旧版本归档）：
       未装：外置脚本区 SCRIPTS_DIR / SHARE_SCRIPTS
-      已装：MOD_INSTALLED（park_installed 的落点）
+      已装：MOD_INSTALLED（旧版本 park_installed 的落点）
       待装：MOD_PENDING（清单里删过、等装回）
     """
     return [os.path.join(d, HEAL_PKG_NAME)

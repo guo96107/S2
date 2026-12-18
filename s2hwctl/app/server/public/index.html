@@ -46,7 +46,7 @@
 <link rel="stylesheet" href="cards.css?v=304">
 <link rel="stylesheet" href="wocyber-compat.css?v=314">
 <link rel="stylesheet" href="apple-design.css?v=206">
-<link rel="stylesheet" href="linear-design.css?v=326">
+<link rel="stylesheet" href="linear-design.css?v=328">
 <style>
 /* 提权确认卡（run confirm）：点「运行」后翻到脚本卡背面的一条确认，
    要求输入 yes 才以 root 执行。命名统一用「提权确认卡」，勿再叫弹窗。
@@ -372,7 +372,14 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
              跨度由 infoCellClass() 打的类名决定（6 列基础栅格），
              数据全部取自 /api/state 现有字段，由 infoRows() 统一生成。 -->
         <div class="info-grid" id="info-grid"><span class="muted">正在读取设备信息…</span></div>
-        <details class="help-fold"><summary>说明</summary><p class="help">只读展示，每 2 秒刷新；端口可点击跳转到访问端口卡。</p></details>
+        <!-- 0.0.7.65：应用更新行 —— 当前版本 + 手动检查更新 / 下载并升级（GitHub Releases） -->
+        <div class="info-upd" id="upd-row">
+          <span class="upd-cur">应用版本 <b id="upd-ver">—</b></span>
+          <button class="btn sm" id="upd-check" type="button">检查更新</button>
+          <button class="btn sm primary" id="upd-go" type="button" hidden>下载并升级</button>
+          <span class="upd-msg" id="upd-msg"></span>
+        </div>
+        <details class="help-fold"><summary>说明</summary><p class="help">只读展示，每 2 秒刷新；端口可点击跳转到访问端口卡。升级从 GitHub Releases 下载最新安装包并调用应用中心安装。</p></details>
       </section>
 
       <section class="card col-4 zone-mark" data-zone="ops" id="card-scripts" style="--zone:#888780;grid-column:1 / span 15;grid-row:4">
@@ -530,7 +537,7 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
   </div>
 </div>
 
-<script src="app.js?v=395"></script>
+<script src="app.js?v=397"></script>
 <script src="cards.js?v=303"></script>
 </body>
 </html>

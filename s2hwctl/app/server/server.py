@@ -416,6 +416,9 @@ SCRIPTS_DIR = os.path.join(VAR_DIR, "scripts")
 # 结果加了 20-开关机声光特效.sh 只改了 hwctl，server.py 这份还是旧的三项：
 # 脚本列表显示"内置"，执行 / 网关 / 删除三处却按外来脚本处理，照样弹危险确认。
 BUILTIN_SCRIPT_NAMES = hwctl.BUILTIN_SCRIPT_NAMES
+# 随包固化名单（含自愈包与 SATA/USB 模块安装包）：不可删除。mock hwctl 的测试
+# 没有这两个属性，统一用 getattr 兜底，保持老测试不受影响。
+PINNED_SCRIPT_NAMES = getattr(hwctl, "PINNED_SCRIPT_NAMES", ())
 
 # 用户脚本落点：直接复用 hwctl 的解析结果，不在这一层另写一份 ——
 # 两处各写一份是上一版的坑：server.py 算对了、hwctl.list_scripts() 还是空，
@@ -429,6 +432,17 @@ def script_target_dir():
 
 def _is_builtin_script(path):
     return os.path.basename(path) in BUILTIN_SCRIPT_NAMES
+
+
+def _is_pinned_script(name_or_path):
+    """随包固化脚本：内置白名单 + 随包 .run（自愈包/模块）。不可删除。"""
+    nm = os.path.basename(str(name_or_path or ""))
+    if not nm:
+        return False
+    if nm in PINNED_SCRIPT_NAMES:
+        return True
+    fn = getattr(hwctl, "_is_pinned_name", None)
+    return bool(fn(nm)) if callable(fn) else False
 
 
 
@@ -1191,46 +1205,21 @@ def start_job(path, builtin=False, remote="", session="", sudo=1):
                      "builtin": bool(builtin) or _is_builtin_script(path)}
     def run():
         try:
-            # .run 安装包：跑之前先记下"在位模块"，跑完后拿它判断到底装没装成。
-            is_run = str(path).endswith(".run")
-            before = set()
-            if is_run:
-                try:
-                    before = hwctl.mod_state_snapshot()
-                except Exception:  # noqa
-                    before = set()
             run_as = "降权身份" if _sudo_requires_drop(sudo) else "控制台服务权限"
             with JOB_LOCK:
                 JOBS[job]["buf"].extend(
                     (u"\n[脚本启动] 以%s执行\n\n" % run_as).encode("utf-8"))
             rc = _pty_run(job, ["/bin/bash", path], os.path.dirname(path), sudo=sudo)
-            # 装成功了就把安装包收进「已装」区：清单里不再留一个已经装完的安装包，
-            # 否则待安装条目一出现就有两个同名（一个安装包 + 一个待安装）。
-            # 判据①退出码 0；判据②退出码非 0、但模块确实落位了（有的安装器收尾语句
-            # 的返回码不是 0，只看 rc 会把装好的包又赖在清单里）。
-            parked = ("", False)
-            if is_run:
-                ok_run = (rc == 0)
-                if not ok_run:
-                    try:
-                        landed = hwctl.mod_state_snapshot() - before
-                    except Exception:      # noqa
-                        landed = set()
-                    if landed:
-                        ok_run = True
-                        names = u"、".join(sorted(x.split(":", 1)[1] for x in landed))
-                        with JOB_LOCK:
-                            JOBS[job]["buf"].extend(
-                                (u"\n[三态] 返回码 %s，但模块已落位（%s），按装成处理\n"
-                                 % (rc, names)).encode("utf-8"))
-                if ok_run:
-                    try:
-                        parked = hwctl.park_installed(path)
-                    except Exception:          # noqa
-                        parked = (False, "搬到已装区失败（异常）")
+            # 0.0.7.64：运行成功记下「已安装」状态（外置 .sh / .run 默认未安装，
+            # 跑成功后清单里转已安装；文件被替换后指纹失配自动回到未安装）。
+            if rc == 0:
+                try:
+                    hwctl.mark_script_installed(path)
+                except Exception:          # noqa
+                    pass
+            # 0.0.7.64：安装成功后不再把 .run 自动搬进已装区/回收站 —— 脚本和
+            # 安装包留在清单里显示「已安装」，只有用户手动删除才会进回收站。
             with JOB_LOCK:
-                if parked[1]:
-                    JOBS[job]["buf"].extend((u"\n[三态] %s\n" % parked[1]).encode("utf-8"))
                 JOBS[job]["rc"] = rc
                 JOBS[job]["done"] = True
                 JOBS[job]["t_end"] = time.time()   # 回收计时起点（见 _prune_jobs）
@@ -6419,6 +6408,9 @@ void main() {
                         "builtin": _is_builtin_script(p)})
         elif path == "/api/cards":
             self._json(cards_payload())
+        elif path == "/api/update/log":
+            # 升级安装日志尾部（诊断用）
+            self._json({"ok": True, "log": hwctl.update_log_tail()})
         elif path == "/api/script/gate":
             # 脚本网关状态：开关、领证表、日志尾巴（脚本网关-1.0.0）
             base = script_target_dir()
@@ -6905,19 +6897,13 @@ void main() {
 
         elif path == "/api/script/delete":
             name = os.path.basename(str(body.get("name", ""))).replace("..", "")
-            # 0.0.7.1：自愈包装完后会被 park_installed() 收进 MOD_INSTALLED，
-            # 不在 list_scripts() 清单里，script_by_name 找不到。自定义模块卡片那条
-            # 「删除记录」要能把它从三态任一位置真删掉，所以先走专用全口径定位。
-            if name == hwctl.HEAL_PKG_NAME:
-                hp = hwctl.heal_pkg_path()
-                if not hp:
-                    self._json({"ok": False, "msg": "自愈包安装包不存在（可能已删除）"})
-                    return
-                ok, msg = hwctl.trash_script(hp)
-                self._json({"ok": ok,
-                            "msg": msg if ok else "移入回收站失败：%s" % msg,
-                            "items": hwctl.all_trash_items(),
-                            "scripts": hwctl.list_scripts()})
+            # 随包固化脚本（00/10/20、自愈包、SATA/USB 安装包）不可删除：
+            # 服务端兜底拒绝，防止绕过前端禁用的删除按钮。
+            if _is_pinned_script(name):
+                code = "builtin" if name in BUILTIN_SCRIPT_NAMES else "pinned"
+                msg = ("内置脚本不可删除（只允许删外置脚本）" if code == "builtin"
+                       else "随包内置脚本不可删除（随包自带）")
+                self._json({"ok": False, "code": code, "msg": msg}, 403)
                 return
             p = script_by_name(name)
             if not p:
@@ -6961,7 +6947,7 @@ void main() {
         elif path in ("/api/installed/list", "/api/installed/restore",
                       "/api/installed/discard", "/api/installed/restore_all",
                       "/api/installed/discard_all"):
-            # 回收站：装完自动收走的安装包/模块整体 + 用户主动删掉的 .sh / .run。
+            # 回收站：已装区历史归档 + 用户主动删掉的 .sh / .run。
             # 四个手势：单项还原、单项删除、全部还原、全部清空。删是真删，只由用户点。
             if path.endswith("/list"):
                 self._json({"ok": True, "items": hwctl.all_trash_items()})
@@ -6989,6 +6975,14 @@ void main() {
                            else hwctl.discard_installed(name))
             self._json({"ok": ok, "msg": msg, "items": hwctl.all_trash_items(),
                         "scripts": hwctl.list_scripts()})
+
+        elif path == "/api/update/check":
+            # 手动检查 GitHub 最新 Release（只读，不下载）
+            self._json(hwctl.update_check())
+
+        elif path == "/api/update/install":
+            # 下载最新 .fpk 并调用 appcenter-cli 后台安装（会重启应用）
+            self._json(hwctl.update_install())
 
         elif path == "/api/restart":
             port = body.get("port")

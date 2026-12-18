@@ -173,7 +173,7 @@ class UiConsistencyTests(unittest.TestCase):
         # 守卫本身不能给 .grid 写任何内联样式（否则会与样式表打架）
         guard = self.js.split("function guardOverviewGrid()", 1)[1]
         self.assertNotIn("setProperty(", guard.split("})();", 1)[0])
-        self.assertIn('src="app.js?v=395"', self.html)
+        self.assertIn('src="app.js?v=397"', self.html)
 
     def test_web_root_escalation_ui_and_server(self):
         """普通「运行」→ 输入 yes → 以 root 跑；两个按钮统一收尾并恢复窗口状态。"""

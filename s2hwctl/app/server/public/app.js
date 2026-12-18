@@ -1634,11 +1634,12 @@ function scriptActions(row, s, key) {
     wrap.appendChild(x);
     return x;
   };
+  const pinned = !!(s.builtin || s.pinned);
   mk('act-view', '查看', s.builtin ? '只读查看内置脚本' : isRun ? '只读查看安装包' : '查看并编辑脚本',
      () => editScript(s, !!s.builtin || isRun));
-  const dl = mk('act-del', '删除', s.builtin ? '内置脚本不可删除（随包自带）' : '移入回收站，可还原',
+  const dl = mk('act-del', '删除', pinned ? '随包内置脚本不可删除（随包自带）' : '移入回收站，可还原',
                 () => delScript(s));
-  if (s.builtin) { dl.disabled = true; dl.classList.add('is-disabled'); }
+  if (pinned) { dl.disabled = true; dl.classList.add('is-disabled'); }
   if (!row.classList.contains('pend')) {
     mk('act-run', '运行', '执行此脚本', () => runScript(s.name));
   }
@@ -1677,6 +1678,10 @@ function renderScripts(list) {
       box.appendChild(row);
     }
     row.dataset.name = s.name;
+    if (isCard || isMod) {
+      const oldSt = row.querySelector('.si-state');
+      if (oldSt) oldSt.remove();
+    }
     const b = row.querySelector('button');
     const kind = row.querySelector('.si-kind');
     b.dataset.key = key;
@@ -1710,6 +1715,27 @@ function renderScripts(list) {
       setIconText(b, icon, s.name + (s.newer ? ' ↑' : ''));
       b.className = s.builtin ? 'bi' : (s.newer ? 'up' : '');
       if (kind) kind.textContent = /\.run$/i.test(s.name) ? '安装包' : '脚本';
+      /* 安装状态徽标：已安装 / 未安装 / 内置；外置普通脚本无安装概念不显示。 */
+      let st = row.querySelector('.si-state');
+      const stMap = {
+        installed: ['on', '已安装', '已安装'],
+        not_installed: ['off', '未安装', '尚未安装：点「运行」安装'],
+        builtin: ['bi', '内置', '随包内置脚本，无需安装'],
+      };
+      const sm = stMap[s.install_state];
+      if (sm) {
+        if (!st) {
+          st = document.createElement('span');
+          st.className = 'si-state';
+          if (kind && kind.parentNode) kind.parentNode.insertBefore(st, kind.nextSibling);
+          else row.querySelector('.si-top').appendChild(st);
+        }
+        st.className = 'si-state ' + sm[0];
+        st.textContent = sm[1];
+        st.title = sm[2];
+      } else if (st) {
+        st.remove();
+      }
       const vtxt = (s.pkg_ver || s.local_ver || s.installed_ver)
         ? ' · 已装 v' + (s.installed_ver || '—') + ' / 清单 v' + (s.local_ver || '—')
           + ' / 随包 v' + (s.pkg_ver || '—')
@@ -1780,16 +1806,19 @@ function showPendingMenu(e, s) {
     : '安装到卡片位');
   ins.onclick = () => { hideMenu(); isMod ? restoreModule(s) : installCard(s); };
   ctxMenu.appendChild(ins);
-  const del = document.createElement('button');
-  setIconText(del, 'trash', '丢弃（删除本体）');
-  del.className = 'danger';
-  del.onclick = () => { hideMenu(); isMod ? discardPendingModule(s) : discardCard(s); };
-  ctxMenu.appendChild(del);
+  if (!s.pinned) {
+    const del = document.createElement('button');
+    setIconText(del, 'trash', '丢弃（删除本体）');
+    del.className = 'danger';
+    del.onclick = () => { hideMenu(); isMod ? discardPendingModule(s) : discardCard(s); };
+    ctxMenu.appendChild(del);
+  }
   const vis = document.createElement('div');
   vis.className = 'ctx-info';
   vis.textContent = (isMod
     ? (s.kind === 'patchmod' ? '待安装模块 · ' : '待安装安装包 · ') + (s.title || s.name)
-    : '待安装卡片 · ' + s.name) + (s.version ? ' · v' + s.version : '');
+    : '待安装卡片 · ' + s.name) + (s.version ? ' · v' + s.version : '')
+    + (s.pinned ? ' · 随包内置不可丢弃' : '');
   ctxMenu.appendChild(vis);
   ctxMenu.style.display = 'block';
   const r = ctxMenu.getBoundingClientRect();
@@ -1797,7 +1826,7 @@ function showPendingMenu(e, s) {
   ctxMenu.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - r.height - 8)) + 'px';
 }
 
-/* ---------- 回收站（已装区）：装完自动从清单收走的安装包 / 模块整体 ---------- */
+/* ---------- 回收站（已装区历史归档 + 用户主动删除的脚本） ---------- */
 let trashItems = [];
 
 async function loadTrash() {
@@ -2024,7 +2053,8 @@ document.body.appendChild(ctxMenu);
 function showScriptMenu(e, s) {
   ctxMenu.innerHTML = '';
   const isRun = /\.run$/i.test(s.name);
-  if (s.builtin) {                                // 内置一键脚本：只读查看
+  const pinned = !!(s.builtin || s.pinned);
+  if (pinned) {                                   // 内置 / 随包固化脚本：只读查看
     const vw = document.createElement('button');
     setIconText(vw, 'eye', '查看');
     vw.onclick = () => { hideMenu(); editScript(s, true); };
@@ -2044,7 +2074,7 @@ function showScriptMenu(e, s) {
   }
   const vis = document.createElement('div');
   vis.className = 'ctx-info';
-  vis.textContent = (s.builtin ? '内置脚本（只读）' : isRun ? '安装包' : '脚本') + ' · ' + s.name;
+  vis.textContent = (s.builtin ? '内置脚本（只读）' : s.pinned ? '随包脚本（只读）' : isRun ? '安装包' : '脚本') + ' · ' + s.name;
   ctxMenu.appendChild(vis);
   ctxMenu.style.display = 'block';
   const r = ctxMenu.getBoundingClientRect();
@@ -2178,7 +2208,7 @@ function renderPatches(list, warnings, heal) {
       '<pre class="pc-text">' + (stateOn ? '系统已装（install.state 存在）' : '系统未装（无 install.state）') + '</pre>' +
       '</details>' +
       '<div class="pc-ops">' +
-      '<button type="button" data-act="heal_del" title="安装包移入回收站，这条记录随之隐藏，不动系统已装状态">删除记录</button>' +
+      '<button type="button" data-act="heal_del" disabled title="随包固化脚本不可删除（随包自带）">随包内置</button>' +
       '<span class="pc-svc">安装包：' + heal.name + '</span>' +
       '</div>';
     box.appendChild(hc);
@@ -2870,6 +2900,12 @@ function bind() {
     }
   };
 
+  // 应用更新：检查 GitHub 最新 Release / 下载并升级
+  const updCheck = $('#upd-check');
+  if (updCheck) updCheck.onclick = checkUpdate;
+  const updGo = $('#upd-go');
+  if (updGo) updGo.onclick = installUpdate;
+
   // 拖放上传
   const drop = $('#drop');
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => {
@@ -3279,6 +3315,65 @@ function renderInfo(d) {
   }).join('');
 }
 
+function syncAppVersion(v) {
+  var el = document.getElementById('upd-ver');
+  if (el && v && el.textContent !== String(v)) el.textContent = String(v);
+}
+
+/* ---------- 应用更新：手动检查 GitHub 最新 Release + 下载安装 ---------- */
+var updLatest = null;
+
+async function checkUpdate() {
+  var btn = document.getElementById('upd-check');
+  var msg = document.getElementById('upd-msg');
+  var go = document.getElementById('upd-go');
+  if (btn) { btn.disabled = true; btn.textContent = '检查中…'; }
+  if (msg) { msg.className = 'upd-msg'; msg.textContent = '正在连接 GitHub 检查更新…'; }
+  var r = await api('/api/update/check', {});
+  if (btn) { btn.disabled = false; btn.textContent = '检查更新'; }
+  if (!r || !r.ok) {
+    updLatest = null;
+    if (go) go.hidden = true;
+    if (msg) { msg.className = 'upd-msg err'; msg.textContent = (r && r.msg) || '检查更新失败'; }
+    return;
+  }
+  if (r.newer) {
+    updLatest = r;
+    if (msg) {
+      msg.className = 'upd-msg ok';
+      msg.textContent = '发现新版本 v' + r.latest + '（当前 v' + r.current + '）';
+      msg.title = r.notes || '';
+    }
+    if (go) { go.hidden = false; go.disabled = false; go.textContent = '下载并升级'; }
+  } else {
+    updLatest = null;
+    if (go) go.hidden = true;
+    if (msg) { msg.className = 'upd-msg ok'; msg.textContent = '已是最新版本（v' + r.current + '）'; }
+  }
+}
+
+async function installUpdate() {
+  if (!updLatest) return;
+  if (!(await askConfirm(
+      '升级到 v' + updLatest.latest + '？\n将下载升级包并调用 fnOS 应用中心安装，完成后应用会自动重启。',
+      { title: '应用升级', ok: '下载并升级' }))) return;
+  var go = document.getElementById('upd-go');
+  var msg = document.getElementById('upd-msg');
+  if (go) { go.disabled = true; go.textContent = '升级中…'; }
+  if (msg) { msg.className = 'upd-msg'; msg.textContent = '正在下载升级包并校验…'; }
+  var r = await api('/api/update/install', {});
+  if (go) { go.textContent = '下载并升级'; }
+  if (r && r.ok) {
+    if (go) { go.hidden = true; }
+    if (msg) { msg.className = 'upd-msg ok'; msg.textContent = r.msg || '已开始安装升级'; }
+    toast(r.msg || '已开始安装升级', true);
+    return;
+  }
+  if (go) go.disabled = false;
+  if (msg) { msg.className = 'upd-msg err'; msg.textContent = (r && r.msg) || '升级失败'; }
+  toast((r && r.msg) || '升级失败', false);
+}
+
 async function refreshFull() {
   try {
     const r = await api('/api/state');
@@ -3291,6 +3386,7 @@ async function refreshFull() {
       renderPatches(r.data.patches || [], r.data.patch_warnings || [], r.data.heal_record);
       updateModuleRows(r.data.patches || []);
       renderInfo(r.data);
+      syncAppVersion(r.data.app_version);
     } else toast(r.msg || '读取状态失败，请重试', false);
   } catch (e) {
     if (window.console) console.warn('[refreshFull]', e);

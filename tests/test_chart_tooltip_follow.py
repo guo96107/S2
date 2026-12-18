@@ -87,7 +87,7 @@ class ChartTooltipFollowTest(unittest.TestCase):
     def test_mobile_branch_untouched(self):
         self.assertIn("chartShowReadout(best)", self.tip_fn)
         self.assertIn("tip.classList.remove('on')", self.tip_fn)
-        self.assertIn('src="app.js?v=395"', self.html)
+        self.assertIn('src="app.js?v=397"', self.html)
 
 
 if __name__ == "__main__":

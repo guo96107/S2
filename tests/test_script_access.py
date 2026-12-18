@@ -347,6 +347,16 @@ class ScriptAccessTests(unittest.TestCase):
         trash.assert_called_once_with(str(self.script))
         self.assertTrue(self.script.is_file())
 
+    def test_pinned_script_delete_is_rejected(self):
+        """随包固化脚本不可删除：服务端 403 兜底，不能绕过前端禁用。"""
+        cookie = self.login()
+        with patch.object(self.s, 'PINNED_SCRIPT_NAMES', ('sample.sh',)):
+            status, _, data = self.request('/api/script/delete',
+                                           {'name': 'sample.sh'}, cookie)
+        self.assertEqual(status, 403)
+        self.assertFalse(data['ok'])
+        self.assertEqual(data['code'], 'pinned')
+
     def test_installed_restore_dispatches_by_kind(self):
         """回收站还原按 kind 分流；老前端不带 kind 时按文件所在区兜底。"""
         cookie = self.login()

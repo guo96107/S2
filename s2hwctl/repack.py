@@ -64,7 +64,7 @@ for p in list(APP_REPL.values()) + list(PKG_REPL.values()):
         sys.exit(f"CRLF found in {p}")
 
 
-def rebuild(src_bytes: bytes, repl: dict, extra=None) -> bytes:
+def rebuild(src_bytes: bytes, repl: dict, extra=None, add=None) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(src_bytes), mode="r:*") as tin, \
          tarfile.open(fileobj=buf, mode="w", format=tin.format, encoding="utf-8") as tout:
@@ -87,6 +87,15 @@ def rebuild(src_bytes: bytes, repl: dict, extra=None) -> bytes:
         missing = (set(repl) | set(extra or {})) - seen
         if missing:
             sys.exit(f"members not found: {missing}")
+        # 新增成员：旧版 app.tgz 里没有的文件（如随包注入的 server/VERSION）
+        for name, data in (add or {}).items():
+            if name in seen:
+                continue
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            ti.mode = 0o644
+            ti.mtime = NOW
+            tout.addfile(ti, io.BytesIO(data))
     return buf.getvalue()
 
 
@@ -101,10 +110,16 @@ outer = SRC.read_bytes()
 with tarfile.open(fileobj=io.BytesIO(outer), mode="r:*") as t:
     app_tgz = t.extractfile("app.tgz").read()
 
-new_app = gz(rebuild(app_tgz, {k: v.read_bytes() for k, v in APP_REPL.items()}))
+manifest = PKG_REPL["manifest"].read_bytes().decode("utf-8")
+m_ver = re.search(r"(?m)^version\s*=\s*(\S+)\s*$", manifest)
+if not m_ver:
+    sys.exit("manifest has no version")
+APP_VERSION = m_ver.group(1)
+
+new_app = gz(rebuild(app_tgz, {k: v.read_bytes() for k, v in APP_REPL.items()},
+                     add={"server/VERSION": (APP_VERSION + "\n").encode("utf-8")}))
 md5 = hashlib.md5(new_app).hexdigest()
 
-manifest = PKG_REPL["manifest"].read_bytes().decode("utf-8")
 manifest = re.sub(r"(?m)^checksum=.*$", f"checksum={md5}", manifest)
 PKG_REPL["manifest"].write_bytes(manifest.encode("utf-8"))
 
