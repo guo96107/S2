@@ -93,6 +93,33 @@ class FirstScreenPreloadTests(unittest.TestCase):
         self.assertIsNone(headers2.get("Content-Encoding"))
         self.assertEqual(body2, raw)
 
+    def test_index_html_precompressed_and_still_no_cache(self):
+        """登录后首屏的 index.html 走预压缩（39KB→约 12KB），但缓存策略不变。
+
+        未登录时 /index.html 会重定向到登录页，无法直接走 HTTP 验证，
+        因此直接检查服务端预压缩缓存与 _static 的 gzip 判定源码。
+        """
+        import gzip
+        raw = (SERVER_DIR / "public" / "index.html").read_bytes()
+        packed = self.s.GZIP_STATIC.get("index.html")
+        self.assertTrue(packed, "index.html 应在启动时预压缩进 GZIP_STATIC")
+        self.assertEqual(gzip.decompress(packed), raw)
+        self.assertLess(len(packed), len(raw) * 0.5, "gzip 后应小于原始一半")
+        src = (SERVER_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn('"index.html"):', src)          # 纳入预压缩清单
+        self.assertIn('gzip_ok = (versioned_asset or rel == "index.html")', src)
+        self.assertIn("no-cache", src)                 # HTML 缓存策略不变
+
+    def test_startup_io_warmup_is_async_and_gzip_prewarm_present(self):
+        """启动预热不得阻塞监听：IO 预热放进后台线程；登录页 gzip 有自预热。"""
+        src = (SERVER_DIR / "server.py").read_text(encoding="utf-8")
+        # IO 预热的 sleep 在后台线程里，不在监听建立前同步执行。
+        self.assertIn("threading.Thread(target=_warm_io_async", src)
+        self.assertIn("def _warm_io_async():", src)
+        # 登录页 gzip 预热线程存在，覆盖桌面页与手机页两种。
+        self.assertIn("threading.Thread(target=_warm_login_gzip", src)
+        self.assertIn('for path in ("/login", "/login?mobile=1")', src)
+
     def test_login_page_contains_preload_tags_for_first_screen(self):
         status, body, _ = self._get("/login")
         self.assertEqual(status, 200)

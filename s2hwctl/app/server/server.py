@@ -56,7 +56,8 @@ PUBLIC = os.path.join(HERE, "public")
 # 7 个首屏资源合计约 407KB，gzip 后约 131KB（32%），对手机弱网收益最大。
 GZIP_STATIC = {}
 for _name in ("app.js", "cards.js", "style.css", "cards.css",
-              "wocyber-compat.css", "apple-design.css", "linear-design.css"):
+              "wocyber-compat.css", "apple-design.css", "linear-design.css",
+              "index.html"):
     try:
         with open(os.path.join(PUBLIC, _name), "rb") as _f:
             GZIP_STATIC[_name] = gzip.compress(_f.read(), 9)
@@ -6249,7 +6250,10 @@ void main() {
             os.path.splitext(full)[1] in (".js", ".css")
             and re.search(r"(?:^|&)v=[0-9A-Za-z._-]+(?:&|$)", urllib.parse.urlsplit(self.path).query)
         )
-        use_gzip = (versioned_asset and rel in GZIP_STATIC
+        # index.html 无版本号但每次都由服务端读取，39KB 预压缩后约 12KB，
+        # 登录后首屏少传三分之二；缓存策略仍是 no-cache，升级照样即时生效。
+        gzip_ok = (versioned_asset or rel == "index.html")
+        use_gzip = (gzip_ok and rel in GZIP_STATIC
                     and "gzip" in self.headers.get("Accept-Encoding", "").lower())
         if use_gzip:
             data = GZIP_STATIC[rel]
@@ -7024,14 +7028,18 @@ def main():
         sys.stderr.flush()
     # 预热网络/磁盘速率基线：io_rates 首帧只建基线返回 None，前端首帧
     # /api/sensor 与 /api/state 又会连着命中 0.5s 最小间隔，导致这两块读数
-    # 首屏空 2 秒。监听前先采两次把 _IO_LAST 填上，首屏直接出数。
-    try:
-        hwctl.warmup_io_rates()
-        sys.stderr.write("IO 速率基线已预热\n")
-        sys.stderr.flush()
-    except Exception as e:
-        sys.stderr.write("IO 速率预热跳过：%r\n" % (e,))
-        sys.stderr.flush()
+    # 首屏空 2 秒。原先在监听前同步采两次（warmup_io_rates 内含 0.58s sleep），
+    # 真机上让「启动」命令白白多等 0.58s；改到后台线程，监听立即建立。
+    # 登录页阶段还有 _warm_login_snapshot 会再采一轮，基线照样填得上。
+    def _warm_io_async():
+        try:
+            hwctl.warmup_io_rates()
+            sys.stderr.write("IO 速率基线已预热\n")
+            sys.stderr.flush()
+        except Exception as e:
+            sys.stderr.write("IO 速率预热跳过：%r\n" % (e,))
+            sys.stderr.flush()
+    threading.Thread(target=_warm_io_async, daemon=True).start()
     # 没有访问口令时只监听本机：口令是唯一挡住局域网调用 root 脚本的东西，
     # 缺失时必须 fail-closed（本机可用、局域网不可达），不能静默 0.0.0.0 放行。
     bind_host = "0.0.0.0" if ACCESS_TOKEN else "127.0.0.1"
@@ -7060,6 +7068,25 @@ def main():
         sys.stderr.write("警告：未设置访问口令，已限制为仅本机访问（127.0.0.1）。"
                          "请在应用设置里重新设置口令后重启。\n")
     sys.stderr.flush()
+    # 登录页 gzip 预热：桌面页内联 three.js 约 1MB，A55 上 gzip(level 6) 要
+    # 150~350ms。_gzip_login_html 已用 lru_cache 缓存，但只有第一个真实用户
+    # 才触发压缩、被迫等这几百毫秒。监听建立后后台自己请求两种登录页，把
+    # 压缩结果提前填进缓存，首个用户直接命中。失败不影响功能（退化为按需压缩）。
+    def _warm_login_gzip():
+        try:
+            time.sleep(0.1)  # 等 serve_forever 真正开始接受连接
+            for path in ("/login", "/login?mobile=1"):
+                try:
+                    req = urllib.request.Request(
+                        "http://127.0.0.1:%d%s" % (PORT, path),
+                        headers={"Accept-Encoding": "gzip"})
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        resp.read()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    threading.Thread(target=_warm_login_gzip, daemon=True, name="s2-gzip-warm").start()
     srv.serve_forever()
 
 

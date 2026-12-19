@@ -3358,7 +3358,7 @@ async function watchUpdate() {
   var sawDown = false;
   var donePolls = 0;
   while (Date.now() < deadline) {
-    await new Promise(function (r) { setTimeout(r, 1500); });
+    await new Promise(function (r) { setTimeout(r, 1000); });
     var resp = null, data = null;
     try { resp = await fetch('/api/update/log', { cache: 'no-store' }); } catch (e) { resp = null; }
     if (!resp) {
