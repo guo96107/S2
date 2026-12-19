@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import sys
 import tarfile
@@ -53,7 +54,10 @@ class UpdateCheckTests(unittest.TestCase):
 
     def setUp(self):
         for p in Path(self.hw.UPDATE_DIR).glob('*'):
-            p.unlink()
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
         # 固定当前版本为 0.0.7.64，避免随 manifest 版本变化而失配
         self._env = patch.dict(os.environ, {'S2_APP_VERSION': '0.0.7.64'})
         self._env.start()
@@ -278,14 +282,16 @@ class UpdateCheckTests(unittest.TestCase):
              patch('subprocess.Popen', fake_popen):
             r = self.hw.update_install()
         self.assertTrue(r['ok'], r)
-        # 包装脚本以独立会话跑：install-fpk（带 -e 向导文件、-v 卷号、选项在前）
+        # 包装脚本以独立会话跑：install-local（带 -d 解包目录、-e 向导文件、-v 卷号）
         # → 删向导文件 → 成功则 appcenter-cli start → 写结束标记。
         self.assertEqual(calls['cmd'][0:2], ['/bin/sh', '-c'])
         script = calls['cmd'][2]
-        self.assertIn('install-fpk -e', script)
+        self.assertIn('install-local -d', script)
+        self.assertIn(os.path.join(self.hw.UPDATE_DIR, 'unpacked'), script)
+        self.assertIn('-e', script)
         self.assertIn('-v 4', script)
         self.assertIn('wizard.env', script)
-        self.assertIn('S2-hwctl-0.0.7.65-arm.fpk', script)
+        self.assertIn('-a yes', script)
         self.assertIn("rm -f ", script)
         self.assertIn("start wocyber_S2", script)
         self.assertIn(self.hw.UPDATE_MARK_INSTALL, script)
@@ -293,12 +299,33 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIn(self.hw.UPDATE_MARK_DONE, script)
         self.assertTrue(calls['kw'].get('start_new_session'))
 
+    def test_unpack_fpk_for_install_local_and_reject_path_traversal(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'unpack.fpk')
+        dest = self.hw._update_unpack(str(fpk), '0.0.7.65')
+        self.assertEqual(dest, os.path.join(self.hw.UPDATE_DIR, 'unpacked'))
+        for req in ('manifest', 'app.tgz', 'cmd/main'):
+            self.assertTrue((Path(dest) / req).is_file(), req)
+        # 旧解包目录会被覆盖，不残留旧版本文件
+        (Path(dest) / 'stale').write_text('old', encoding='utf-8')
+        self.hw._update_unpack(str(fpk), '0.0.7.65')
+        self.assertFalse((Path(dest) / 'stale').exists())
+
+        evil = Path(self.hw.UPDATE_DIR) / 'evil.fpk'
+        with tarfile.open(evil, 'w:gz') as t:
+            ti = tarfile.TarInfo('../../escape.txt')
+            data = b'bad'
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+        with self.assertRaises(ValueError):
+            self.hw._update_unpack(str(evil), '0.0.7.65')
+        self.assertFalse((Path(self.hw.UPDATE_DIR).parent / 'escape.txt').exists())
+
     def test_install_script_without_volume_or_env(self):
         fpk = '/tmp/updates/S2-hwctl-0.0.7.65-arm.fpk'
         script = self.hw._update_install_script(
-            ['/usr/bin/appcenter-cli', 'install-fpk', fpk],
+            ['/usr/bin/appcenter-cli', 'install-local', '-d', fpk],
             ['/usr/bin/appcenter-cli', 'start', 'wocyber_S2'], '')
-        self.assertIn("install-fpk %s" % fpk, script)
+        self.assertIn("install-local -d %s" % fpk, script)
         self.assertNotIn(" -e ", script)
         self.assertNotIn(" -v ", script)
         self.assertNotIn("rm -f", script)

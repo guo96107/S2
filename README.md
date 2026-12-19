@@ -2,7 +2,7 @@
 
 飞牛 fnOS 硬件控制台（`wocyber_S2`），适配 arm 平台、fnOS ≥ 0.9.0，默认端口 18899。
 
-当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.70）。
+当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.71）。
 
 ![S2 3D 登录页](docs/screenshot-login-3d.png)
 
@@ -17,12 +17,19 @@
 
 手机端按 UA 分流成纯密码页，不加载 3D 模型；密码显隐用「显示 / 隐藏」文字按钮，输入口令后点「进入控制台」或按回车提交（不再自动登录），登录成功后卡片淡出再跳转。未登录手机访问 `/` 直接返回密码页，首屏资源等密码框渲染后的空闲时段再预取。
 
-## 本次更新（0.0.7.70）
+## 本次更新（0.0.7.71）
+
+- 修复自动升级不生效的真机根因：fnOS 的 `appcenter-cli install-fpk` 对已安装应用只打印 `Application [wocyber_S2] is installed.` 并以 0 退出，不会替换任何文件（此前界面一直停在「已下载，正在后台安装升级」）
+- 升级改用 `appcenter-cli install-local -d <解包目录> -e <向导文件> -v <卷号> -a yes`：真机验证会依次停止旧版 → 卸载 → 安装新版 → 启动，配置与脚本均保留；升级包先解包到 `updates/unpacked` 并做路径穿越/链接防护
+- 前端升级等待从 120 秒放宽到 300 秒，文案说明「停止旧版→安装→启动约需 1–2 分钟」，避免慢盘时误报超时
+- 已安装 0.0.7.70 的设备可直接点「检查更新」升级到本版；升级完成后需重新输入访问口令登录
+
+## 上一版（0.0.7.70）
 
 - 验证版：源码与 0.0.7.69 完全一致，仅版本号 +1，用于在真机上端到端验证修复后的 GitHub 自动升级链路（检查更新 → 下载并升级 → 带向导环境变量安装 → 自动拉起应用 → 前端轮询显示重启与结果）
 - 已安装 0.0.7.69 的设备可直接点「检查更新」升级到本版；升级完成后需重新输入访问口令登录
 
-## 上一版（0.0.7.69）
+## 更早版本（0.0.7.69）
 
 - 修复 GitHub 自动升级卡在「已下载，正在后台安装升级」：`appcenter-cli install-fpk` 补齐向导环境变量文件（`-e wizard.env`，由 `settings.conf` 生成、权限 0600、装完即删），选项放在 `.fpk` 之前；安装命令退出码为 0 后自动执行 `appcenter-cli start wocyber_S2`，把升级期间被停掉的应用重新拉起
 - 卷号识别改用 `realpath` 解析 `/var/apps/<app>` 这类软链接，避免旧布局下漏传 `-v` 导致只解包不替换
@@ -109,7 +116,7 @@
 在 fnOS 应用中心上传 [Releases](https://github.com/guo96107/S2/releases) 里的 `.fpk` 安装包，或在设备上执行：
 
 ```bash
-sudo appcenter-cli install-fpk -e <env文件> -v <卷号> wocyber_S2-0.0.7.70.fpk
+sudo appcenter-cli install-local -d <解包目录> -e <env文件> -v <卷号> -a yes
 sudo appcenter-cli start wocyber_S2
 ```
 

@@ -3353,7 +3353,8 @@ async function watchUpdate() {
     if (chk) chk.disabled = false;
     toast(text, false);
   }
-  var deadline = Date.now() + 120000;
+  /* 真机 install-local 升级实测约 1 分钟（停止→卸载→安装→启动），慢盘更久；留 5 分钟。 */
+  var deadline = Date.now() + 300000;
   var sawDown = false;
   var donePolls = 0;
   while (Date.now() < deadline) {
@@ -3374,7 +3375,7 @@ async function watchUpdate() {
     try { data = await resp.json(); } catch (e) { data = null; }
     if (!data || !data.ok) continue;
     if (!data.done) {
-      setMsg('', sawDown ? '应用正在重启，等待重新连接…' : '正在后台安装升级…');
+      setMsg('', sawDown ? '应用正在重启，等待重新连接…' : '正在安装升级（停止旧版→安装→启动，约需 1–2 分钟）…');
       continue;
     }
     if (data.install_rc !== 0) {
@@ -3395,7 +3396,7 @@ async function watchUpdate() {
 async function installUpdate() {
   if (!updLatest) return;
   if (!(await askConfirm(
-      '升级到 v' + updLatest.latest + '？\n将下载升级包并调用 fnOS 应用中心安装，完成后应用会自动重启。',
+      '升级到 v' + updLatest.latest + '？\n将下载升级包并调用 fnOS 应用中心安装（会先停止并卸载旧版再装新版，配置会保留），约需 1–2 分钟，完成后页面自动刷新。',
       { title: '应用升级', ok: '下载并升级' }))) return;
   var go = document.getElementById('upd-go');
   var msg = document.getElementById('upd-msg');

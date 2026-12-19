@@ -1674,6 +1674,52 @@ def _verify_update_fpk(path, version):
     return True, ""
 
 
+def _update_unpack(fpk, version):
+    """把校验通过的 fpk 解包到固定目录，供 appcenter-cli install-local 使用。
+
+    真机验证（0.0.7.69→0.0.7.70）：install-fpk 对已安装应用只打印
+    "Application [wocyber_S2] is installed." 并退出 0，不会替换应用；
+    install-local 才会走停止→卸载→安装→启动的完整升级流程。
+    install-local 的 -d 接收 fpk 解包后的目录（内含 manifest / app.tgz / cmd / wizard）。
+    fpk 内容与 checksum 已在 _verify_update_fpk 校验过，这里只做路径穿越防护。
+    """
+    dest = os.path.join(UPDATE_DIR, "unpacked")
+    base = os.path.realpath(dest)
+    try:
+        if os.path.exists(dest):
+            shutil.rmtree(dest)
+        os.makedirs(dest, exist_ok=True)
+        with tarfile.open(fpk, "r:gz") as t:
+            for m in t.getmembers():
+                target = os.path.realpath(os.path.join(base, m.name))
+                if target != base and not target.startswith(base + os.sep):
+                    raise ValueError("升级包含非法路径：%s" % m.name)
+                # 自己写文件内容：不用 tarfile.extract，避开跨平台 chown 行为，
+                # 同时只接受普通文件/目录（fpk 里本来也只有这两类）。
+                path = os.path.join(dest, m.name)
+                if m.isdir():
+                    os.makedirs(path, exist_ok=True)
+                elif m.isfile():
+                    src = t.extractfile(m)
+                    if src is None:
+                        raise ValueError("升级包成员无法读取：%s" % m.name)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with src, open(path, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                else:
+                    raise ValueError("升级包含不支持的文件类型：%s" % m.name)
+        for req in ("manifest", "app.tgz", "cmd/main"):
+            if not os.path.isfile(os.path.join(dest, req)):
+                raise ValueError("升级包解包后缺少 %s" % req)
+    except Exception:
+        try:
+            shutil.rmtree(dest)
+        except OSError:
+            pass
+        raise
+    return dest
+
+
 def _update_volume():
     """推断应用所在数据卷号（/volN/...），用于 appcenter-cli -v 参数；猜不到返回空。
 
@@ -1802,15 +1848,20 @@ def update_install():
     if not cli:
         return {"ok": False, "path": fpk,
                 "msg": "设备上没有 appcenter-cli，无法自动安装；升级包已下载到 %s，请到 fnOS 应用中心手动安装" % fpk}
+    try:
+        unpacked = _update_unpack(fpk, latest)
+    except Exception as e:  # noqa
+        return {"ok": False, "msg": "升级包解包失败：%s" % (e,)}
     env_path = _update_wizard_env()
     vol = _update_volume()
-    # 参数顺序与真机唯一成功过的调用一致：选项在前、fpk 在最后。
-    cmd = [cli, "install-fpk"]
+    # 真机验证：install-fpk 对已安装应用只提示 is installed 并退出 0，不升级。
+    # install-local 才走「停止→卸载→安装→启动」，是设备上可用的升级入口。
+    cmd = [cli, "install-local", "-d", unpacked]
     if env_path:
         cmd += ["-e", env_path]
     if vol:
         cmd += ["-v", vol]
-    cmd += [fpk]
+    cmd += ["-a", "yes"]
     app_name = os.environ.get("S2_APP_NAME", "wocyber_S2")
     start_cmd = [cli, "start", app_name]
     script = _update_install_script(cmd, start_cmd, env_path)
@@ -1826,7 +1877,7 @@ def update_install():
     except Exception as e:  # noqa
         return {"ok": False, "msg": "启动安装失败：%s" % e, "path": fpk}
     return {"ok": True, "version": latest, "path": fpk, "log": UPDATE_LOG,
-            "msg": "已下载 v%s，正在后台安装升级，完成后应用会自动重启" % latest}
+            "msg": "已下载 v%s，正在安装升级（停止旧版→安装→启动需 1–2 分钟），完成后会自动刷新" % latest}
 
 
 def collect_status():
