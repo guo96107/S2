@@ -38,7 +38,7 @@ class LoginViewerTests(unittest.TestCase):
         self.assertIn('color-scheme:light', SRC)
         self.assertNotIn('background:#182334', SRC)
         self.assertNotIn('background:#0e1725', SRC)
-        # 自动登录是主路径，按钮降级为次级样式，不再用蓝色主按钮
+        # 按钮是描边次级样式，不再用蓝色主按钮
         self.assertNotIn('background:linear-gradient(180deg,#5b95ff,#4b8cff)', SRC)
         self.assertIn('<form id="f">', SRC)
         self.assertIn('id="t"', SRC)
@@ -55,13 +55,14 @@ class LoginViewerTests(unittest.TestCase):
         self.assertIn("err.textContent = '请输入密码'; shake(); t.focus();", SRC)
         self.assertNotIn('autocomplete="current-password" required', SRC)
 
-    def test_desktop_login_auto_submits_with_caps(self):
-        """停止输入后自动登录，但自动尝试有上限，避免撞上服务端 5 分钟锁定。"""
-        self.assertIn('AUTO_DELAY = 700', SRC)
-        self.assertIn('AUTO_MAX = 2', SRC)
-        self.assertIn('scheduleAuto()', SRC)
-        self.assertIn("btn.textContent = auto ? '正在自动登录…' : '正在验证…'", SRC)
-        self.assertIn("r.status === 429", SRC)
+    def test_desktop_login_manual_submit_only_with_caps(self):
+        """0.0.7.68：取消自动登录——输完密码必须点按钮/回车提交；大写锁定提示保留。"""
+        for gone in ('AUTO_DELAY', 'AUTO_MAX', 'autoTries', 'lastAuto',
+                     'scheduleAuto', 'autoTimer', 'refreshHint', '正在自动登录'):
+            self.assertNotIn(gone, SRC, '不应再有自动登录逻辑: %s' % gone)
+        self.assertNotIn('submit(true)', SRC)
+        self.assertIn("btn.textContent = '正在验证…'", SRC)
+        self.assertIn('r.status !== 429', SRC)
         self.assertIn("'大写锁定已开启'", SRC)
         self.assertIn('enterkeyhint="go"', SRC)
         self.assertIn('id="hint"', SRC)

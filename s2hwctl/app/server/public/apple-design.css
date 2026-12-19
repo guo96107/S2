@@ -148,10 +148,6 @@ h1,h2,h3{letter-spacing:-.01em}
 /* ---- 9. 趋势图：更轻的网格与标题 ---- */
 .chart .gridline{stroke:var(--a-line)}
 .chart .axis{fill:var(--a-text-3)}
-.chart-stats b{background:var(--a-surface-2);border:1px solid var(--a-line);border-radius:999px;
-  padding:2px 9px;font-weight:600;color:var(--a-text)}
-.legend{color:var(--a-text-2);font-weight:500}
-.legend i{border-radius:999px}
 
 /* ---- 10. 风扇卡：读数带更聚焦 ---- */
 /* v2.0 修正：v1.4.91 让 .fan-read 独占 flex:1，行高变高后全部留白堆到主读数上方形成空洞。

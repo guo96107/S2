@@ -115,26 +115,38 @@ def _warm_login_snapshot():
         pass
 
 
-def _first_screen_preloads():
-    """从 index.html 解析首屏版本化资源，生成 <link rel=preload> 注入登录页。
+def _first_screen_assets():
+    """从 index.html 解析首屏版本化资源（as 类型 + URL）。
 
     版本号只在 index.html 维护；这里解析而非硬编码，避免升级时两处漂移。
-    解析失败时安全返回空串（登录页退化为不预取，不影响功能）。
+    解析失败时安全返回空列表（登录页退化为不预取，不影响功能）。
     """
     try:
         with open(os.path.join(PUBLIC, "index.html"), encoding="utf-8") as f:
             html = f.read()
     except OSError:
-        return ""
-    tags = []
+        return []
+    out = []
     for m in re.finditer(r'<(link|script)[^>]+(?:href|src)="([^"]+\.(?:css|js)\?v=[^"]+)"', html):
         url = m.group(2)
-        as_type = "style" if ".css" in url else "script"
-        tags.append('<link rel="preload" as="%s" href="%s">' % (as_type, url))
-    return "".join(tags)
+        out.append(("style" if ".css" in url else "script", url))
+    return out
 
 
+def _first_screen_preloads():
+    """桌面登录页直接写在 <head> 里的首屏 preload 标签。"""
+    return "".join(
+        '<link rel="preload" as="%s" href="%s">' % (as_type, url)
+        for as_type, url in FIRST_SCREEN_ASSETS
+    )
+
+
+FIRST_SCREEN_ASSETS = _first_screen_assets()
 FIRST_SCREEN_PRELOADS = _first_screen_preloads()
+FIRST_SCREEN_PRELOAD_JSON = json.dumps(
+    [{"as": as_type, "href": url} for as_type, url in FIRST_SCREEN_ASSETS],
+    ensure_ascii=False,
+)
 
 
 def _is_mobile_login(headers):
@@ -156,8 +168,9 @@ def _mobile_login_html():
     """手机端登录页：只有密码输入框，零 3D / WebGL 代码。
 
     与桌面 3D 页共用同一套登录契约（POST /api/access/login、X-S2-Request:1、
-    成功 location.replace('/')、空值前端提示、登录框配色），并保留首屏预加载，
-    让输入口令的几秒里主控制台资源先到位。
+    成功 location.replace('/')、空值前端提示、登录框配色）。首屏资源不再写在
+    <head> 里静态预取（会和登录页本身抢带宽），改为密码框渲染后空闲时动态注入，
+    输入口令的几秒里主控制台资源照样能到位。
     """
     return (r'''<!doctype html>
 <html lang="zh-CN">
@@ -165,7 +178,7 @@ def _mobile_login_html():
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<title>S2 硬件控制台验证</title>''' + FIRST_SCREEN_PRELOADS + r'''
+<title>S2 硬件控制台验证</title>''' + r'''
 <style>
 :root { color-scheme:light; font:14px "Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif; }
 *,*::before,*::after { box-sizing:border-box; }
@@ -198,7 +211,7 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
 .eye { position:absolute; top:50%; right:6px; transform:translateY(-50%); min-width:48px; height:34px;
   border:0; border-radius:7px; background:transparent; color:#6b7686; font-size:12px; font-weight:500; cursor:pointer; }
 .eye:hover,.eye:focus-visible { color:#16202c; background:rgba(31,39,51,.06); outline:0; }
-/* 主路径是自动登录，按钮退成次级兜底：描边样式，和填充灰的输入框区分开 */
+/* 按钮是唯一提交入口（输入不再自动登录）：描边样式，和填充灰的输入框区分开 */
 .login-box button[type=submit] { width:100%; min-height:44px; padding:11px; margin-top:14px;
   display:flex; align-items:center; justify-content:center; gap:8px;
   border:1px solid #cfd9e4; border-radius:9px; background:#fff; color:#3a4453;
@@ -219,7 +232,7 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
 .login-box #err:empty { display:none; }
 .login-box #err.shake { animation:s2shake .28s ease-in-out; }
 @keyframes s2shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-4px)} 75%{transform:translateX(4px)} }
-/* 提示行默认不显示，只在有实际意义时出现（大写锁定、自动尝试用尽） */
+/* 提示行默认不显示，只在有实际意义时出现（大写锁定） */
 .login-box #hint { margin:8px 0 0; font-size:12px; line-height:1.4;
   color:#8b96a5; text-align:left; transition:color .2s; }
 .login-box #hint:empty { display:none; }
@@ -279,22 +292,16 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
     t.focus();
   });
 
-  /* ---- 自动登录 ----
-     停止输入 700ms 后自动提交一次，不用点按钮。服务端 5 分钟内 8 次失败会锁 5 分钟，
-     所以自动尝试最多 2 次，之后必须手动点「进入控制台」，避免打字过程中把配额烧光。
-     同一个值不重复提交；请求进行中不排队；页面不可见时不提交。 */
-  var AUTO_DELAY = 700, AUTO_MIN = 4, AUTO_MAX = 2;
-  var autoTries = 0, autoTimer = 0, lastAuto = '', busy = false, navigated = false;
+  /* ---- 仅手动提交 ----
+     输入密码不再自动提交：必须点「进入控制台」或按回车确认，避免打字过程中
+     误触发登录、消耗服务端失败配额。 */
+  var busy = false, navigated = false;
 
   var hint = document.getElementById('hint');
   function setHint(text, warn) {
     if (!hint) return;
     hint.textContent = text;
     hint.className = warn ? 'warn' : '';
-  }
-  function refreshHint() {
-    if (autoTries >= AUTO_MAX) setHint('请点击「进入控制台」继续', true);
-    else setHint('', false);
   }
 
   function shake() {
@@ -303,47 +310,31 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
     err.classList.add('shake');
   }
 
-  function scheduleAuto() {
-    clearTimeout(autoTimer);
-    if (navigated || autoTries >= AUTO_MAX) return;
-    var v = t.value;
-    if (v.length < AUTO_MIN || v === lastAuto) return;
-    autoTimer = setTimeout(function () {
-      if (busy || document.hidden || t.value !== v) return;
-      lastAuto = v;
-      autoTries++;
-      submit(true);
-    }, AUTO_DELAY);
-  }
-
   /* 大写锁定是密码输错的常见原因，直接提示比让用户盲试划算 */
   function capsCheck(e) {
     var on = false;
     try { on = e.getModifierState && e.getModifierState('CapsLock'); } catch (_) {}
-    if (!on) { refreshHint(); return; }
-    setHint('大写锁定已开启', true);
+    setHint(on ? '大写锁定已开启' : '', on);
   }
   t.addEventListener('keydown', capsCheck);
   t.addEventListener('keyup', capsCheck);
 
   t.addEventListener('input', function () {
     if (err.textContent) err.textContent = '';
-    scheduleAuto();
   });
 
-  async function submit(auto) {
+  async function submit() {
     if (busy) return;
     var v = t.value;
     if (!v) {
-      if (!auto) { err.textContent = '请输入密码'; shake(); t.focus(); }
+      err.textContent = '请输入密码'; shake(); t.focus();
       return;
     }
     busy = true;
-    clearTimeout(autoTimer);
     err.textContent = '';
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');
-    btn.textContent = auto ? '正在自动登录…' : '正在验证…';
+    btn.textContent = '正在验证…';
     try {
       var r = await fetch('/api/access/login', {
         method: 'POST',
@@ -357,7 +348,6 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
            被 finally 改回「进入控制台」闪一下，也避免旧页直接切成白屏。
            reduced-motion 用户不等待动画。 */
         navigated = true;
-        clearTimeout(autoTimer);
         body.classList.add('leaving');
         var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         setTimeout(function () { location.replace('/'); }, reduce ? 0 : 150);
@@ -365,12 +355,7 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
       }
       err.textContent = d.msg || '验证失败';
       shake();
-      if (r.status === 429) {
-        autoTries = AUTO_MAX;      /* 已被限流，别再自动试 */
-        refreshHint();
-      } else if (!auto) {
-        t.value = ''; t.focus(); t.select();
-      }
+      if (r.status !== 429) { t.value = ''; t.focus(); t.select(); }
     } catch (_) {
       err.textContent = '连接失败，请重试';
       shake();
@@ -381,18 +366,35 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
         btn.disabled = false;
         btn.removeAttribute('aria-busy');
         btn.textContent = '进入控制台';
-        refreshHint();
       }
     }
   }
 
   f.onsubmit = function (e) {
     e.preventDefault();
-    submit(false);
+    submit();
   };
 
   t.focus();
-  refreshHint();
+  setHint('', false);
+
+  /* 首屏资源预取挪到密码框渲染完成之后：先让用户看到输入框，等页面空闲再
+     下载控制台 CSS/JS，避免和登录页抢带宽。登录成功后这些资源已进缓存。 */
+  (function warmFirstScreen() {
+    var assets = ''' + FIRST_SCREEN_PRELOAD_JSON + r''';
+    if (!assets || !assets.length) return;
+    function warm() {
+      assets.forEach(function (a) {
+        var l = document.createElement('link');
+        l.rel = 'preload';
+        l.as = a.as;
+        l.href = a.href;
+        document.head.appendChild(l);
+      });
+    }
+    if (window.requestIdleCallback) requestIdleCallback(warm, {timeout: 1200});
+    else setTimeout(warm, 260);
+  })();
 })();
 </script>
 </body>
@@ -400,7 +402,8 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
 ''').encode("utf-8")
 
 
-PORT = int(os.environ.get("PORT", "18899"))
+DEFAULT_PORT = 18899      # manifest 的 service_port：应用中心入口/旧书签都指向它
+PORT = int(os.environ.get("PORT", str(DEFAULT_PORT)))
 ACCESS_TOKEN = os.environ.get("ACCESS_TOKEN", "").strip()
 AGENT = os.environ.get("S2_AGENT_URL", "http://127.0.0.1:8899")
 VAR_DIR = os.environ.get("S2_VAR_DIR", "/var/apps/wocyber_S2/var")
@@ -1492,10 +1495,6 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def _access_login_page(self):
-        # 登录页一到，后台先采一份传感器/状态快照：用户输入口令的这几秒
-        # 正好用来预热数据，登录后首帧 /api/sensor 与 /api/state 直接命中。
-        # 起线程这一步本身也节流（见 _warm_login_snapshot），绝不阻塞登录页响应。
-        _warm_login_snapshot()
         # 手机端直接显示密码输入框：连 3D 查看器代码都不下发（约 1MB three.js），
         # 桌面端保持原有 3D 登录页。?mobile=1 / ?desktop=1 供人工切换与验收。
         mobile = _is_mobile_login(self.headers)
@@ -1505,8 +1504,15 @@ class Handler(BaseHTTPRequestHandler):
         elif re.search(r"(?:^|&)desktop=1(?:&|$)", q):
             mobile = False
         if mobile:
+            # 先把只有几 KB 的手机密码页发出去，再起后台线程预热传感器/状态快照：
+            # 快照采集要跑 hwctl（A55 上要抢 CPU），排在响应之后手机首屏更快出框。
             self._send_login_html(_mobile_login_html())
+            _warm_login_snapshot()
             return
+        # 登录页一到，后台先采一份传感器/状态快照：用户输入口令的这几秒
+        # 正好用来预热数据，登录后首帧 /api/sensor 与 /api/state 直接命中。
+        # 起线程这一步本身也节流（见 _warm_login_snapshot），绝不阻塞登录页响应。
+        _warm_login_snapshot()
         html = (r'''<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1720,7 +1726,7 @@ body{overflow:hidden}
 .login-box input::placeholder{color:#8b96a5}
 .login-box input:focus-visible{outline:2px solid #4b8cff;outline-offset:2px;background:#fff}
 .login-box input:-webkit-autofill,.login-box input:-webkit-autofill:focus{-webkit-text-fill-color:#1f2733;-webkit-box-shadow:0 0 0 1000px #f4f7fb inset;box-shadow:0 0 0 1000px #f4f7fb inset;caret-color:#1f2733}
-/* 主路径是自动登录，按钮退成次级兜底：描边样式 */
+/* 按钮是唯一提交入口（输入不再自动登录）：描边样式 */
 .login-box button[type=submit]{width:100%;min-height:42px;padding:11px;margin-top:14px;border:1px solid #cfd9e4;border-radius:9px;background:#fff;color:#3a4453;font-weight:600;font-size:14px;display:flex;align-items:center;justify-content:center;gap:8px;transition:background .15s,border-color .15s,opacity .12s}
 .login-box button[type=submit]:hover:not(:disabled){background:#f1f5fa;border-color:#b9c6d6}
 .login-box button[type=submit]:disabled{opacity:.6;cursor:default}
@@ -5982,20 +5988,14 @@ void main() {
       t = document.getElementById('t'), err = document.getElementById('err'),
       btn = document.getElementById('login-btn'), hint = document.getElementById('hint');
 
-  /* ---- 自动登录 ----
-     停止输入 700ms 后自动提交一次，不用点按钮。服务端 5 分钟内 8 次失败会锁 5 分钟，
-     所以自动尝试最多 2 次，之后必须手动点「进入控制台」。每次打开弹窗重置计数。 */
-  var AUTO_DELAY = 700, AUTO_MIN = 4, AUTO_MAX = 2;
-  var autoTries = 0, autoTimer = 0, lastAuto = '', busy = false;
+  /* ---- 仅手动提交 ----
+     输入密码不再自动提交：必须点「进入控制台」或按回车确认。 */
+  var busy = false;
 
   function setHint(text, warn) {
     if (!hint) return;
     hint.textContent = text;
     hint.className = warn ? 'warn' : '';
-  }
-  function refreshHint() {
-    if (autoTries >= AUTO_MAX) setHint('请点击「进入控制台」继续', true);
-    else setHint('', false);
   }
   function shake() {
     err.classList.remove('shake');
@@ -6003,46 +6003,30 @@ void main() {
     err.classList.add('shake');
   }
   function resetState() {
-    clearTimeout(autoTimer);
-    autoTries = 0; lastAuto = ''; busy = false;
+    busy = false;
     err.textContent = '';
     err.classList.remove('shake');
-    refreshHint();
-  }
-
-  function scheduleAuto() {
-    clearTimeout(autoTimer);
-    if (autoTries >= AUTO_MAX) return;
-    var v = t.value;
-    if (v.length < AUTO_MIN || v === lastAuto) return;
-    autoTimer = setTimeout(function () {
-      if (busy || modal.hidden || t.value !== v) return;
-      lastAuto = v;
-      autoTries++;
-      submit(true);
-    }, AUTO_DELAY);
+    setHint('', false);
   }
 
   function capsCheck(e) {
     var on = false;
     try { on = e.getModifierState && e.getModifierState('CapsLock'); } catch (_) {}
-    if (!on) { refreshHint(); return; }
-    setHint('大写锁定已开启', true);
+    setHint(on ? '大写锁定已开启' : '', on);
   }
 
-  async function submit(auto) {
+  async function submit() {
     if (busy) return;
     var v = t.value;
     if (!v) {
-      if (!auto) { err.textContent = '请输入密码'; shake(); t.focus(); }
+      err.textContent = '请输入密码'; shake(); t.focus();
       return;
     }
     busy = true;
-    clearTimeout(autoTimer);
     err.textContent = '';
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');
-    btn.textContent = auto ? '正在自动登录…' : '正在验证…';
+    btn.textContent = '正在验证…';
     try {
       var r = await fetch('/api/access/login', {
         method: 'POST',
@@ -6054,12 +6038,7 @@ void main() {
       if (d.ok) { location.replace('/'); return; }
       err.textContent = d.msg || '验证失败';
       shake();
-      if (r.status === 429) {
-        autoTries = AUTO_MAX;
-        refreshHint();
-      } else if (!auto) {
-        t.value = ''; t.focus(); t.select();
-      }
+      if (r.status !== 429) { t.value = ''; t.focus(); t.select(); }
     } catch (_) {
       err.textContent = '连接失败，请重试';
       shake();
@@ -6068,7 +6047,6 @@ void main() {
       btn.disabled = false;
       btn.removeAttribute('aria-busy');
       btn.textContent = '进入控制台';
-      refreshHint();
     }
   }
 
@@ -6086,14 +6064,12 @@ void main() {
   t.addEventListener('keyup', capsCheck);
   t.addEventListener('input', function () {
     if (err.textContent) err.textContent = '';
-    scheduleAuto();
   });
 
   f.onsubmit = function (e) {
     e.preventDefault();
-    submit(false);
+    submit();
   };
-  refreshHint();
 })();
 </script></body>
 </html>
@@ -6350,6 +6326,13 @@ void main() {
         if path == "/login":
             self._access_login_page()
             return
+        if path == "/favicon.ico" and not self._access_ok():
+            # 未登录时浏览器自动请求的 favicon：直接 204。原来会 302 到 /login，
+            # 让浏览器白下载一遍整张登录页当图标，手机上白白多花一个来回。
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if path == "/api/access/state":
             self._json({"ok": True, "enabled": bool(ACCESS_TOKEN),
                         "authenticated": self._access_ok()})
@@ -6360,6 +6343,12 @@ void main() {
         preloadable = (re.search(r"(?:^|&)v=[0-9A-Za-z._-]+(?:&|$)", urllib.parse.urlsplit(self.path).query)
                        and os.path.splitext(path)[1].lower() in (".css", ".js", ".png", ".svg"))
         if not self._access_ok() and not preloadable:
+            # 手机端首访首页：直接把只有几 KB 的密码页当首页返回（200），
+            # 省掉 302 → /login 的一次完整往返——弱网/远程访问下这一步常是几百毫秒。
+            # 桌面端仍走 302（3D 页较大，保持原跳转语义与测试口径）。
+            if path in ("/", "/index.html") and _is_mobile_login(self.headers):
+                self._access_login_page()
+                return
             self._access_denied()
             return
         if not path.startswith("/api/"):
@@ -7045,6 +7034,24 @@ def main():
     srv = BoundedHTTPServer((bind_host, PORT), Handler)
     sys.stderr.write("S2 硬件控制台 监听 %s:%d (root=%s) 网页访问口令保护=%s\n"
                      % (bind_host, PORT, hwctl.is_root(), bool(ACCESS_TOKEN)))
+    # 改过端口时再兼容监听一次默认端口 18899：
+    #   - manifest 的 service_port 是安装时固定的 18899，应用中心「打开」/反向代理、
+    #     旧书签、手机桌面快捷方式都还指着 18899，主进程改到 18898 后这些入口全落空
+    #     （手机端最常见：入口来自应用中心/快捷方式，电脑是手输新地址所以没事）；
+    #   - 兼容端口与主端口共用同一套 Handler、会话表、失败计数（Cookie 不区分端口，
+    #     在任一端口登录的会话两边都认），旧入口照常可用；
+    #   - 18899 被别的程序占着就跳过（OSError），不影响主端口。
+    if PORT != DEFAULT_PORT:
+        compat = None
+        try:
+            compat = BoundedHTTPServer((bind_host, DEFAULT_PORT), Handler)
+        except OSError as e:
+            sys.stderr.write("默认端口 %d 不可用，未启用兼容监听：%r\n" % (DEFAULT_PORT, e))
+        if compat is not None:
+            threading.Thread(target=compat.serve_forever, kwargs={"poll_interval": 0.5},
+                             daemon=True, name="s2-compat-port").start()
+            sys.stderr.write("兼容监听 %s:%d（原默认端口，旧入口/应用中心入口仍可用）\n"
+                             % (bind_host, DEFAULT_PORT))
     if not ACCESS_TOKEN:
         sys.stderr.write("警告：未设置访问口令，已限制为仅本机访问（127.0.0.1）。"
                          "请在应用设置里重新设置口令后重启。\n")

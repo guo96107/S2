@@ -792,6 +792,7 @@ function drawChart(force) {
   if (!TREND.length) {
     if (lastChartSig !== 'empty') { chartSvg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); chartSvg.innerHTML = ''; lastChartSig = 'empty'; }
     CHART_GEO = null;
+    chartPaintLive(null);
     return;
   }
   var sig = W + 'x' + H + '@' + TREND.length + ':' + TREND[TREND.length - 1].t;
@@ -935,25 +936,10 @@ function drawChart(force) {
     if (sparse) txt += ' · 采样较少';
     if (sub.textContent !== txt) sub.textContent = txt;
   }
-  /* v1.4.87：卡头数值徽标——当前 / 窗口峰值。数据极少时给引导，避免空网格。
-     徽标 DOM 由 JS 注入到卡头 sub 之后，不改静态结构。 */
-  var statsEl = document.getElementById('chart-stats');
-  if (statsEl) {
-    var cpuOnly = [], hddOnly = [];
-    TREND.forEach(function (p) {
-      if (p.t < winStart || p.t > winEnd) return;
-      if (chartHas(p.cpu)) cpuOnly.push(p.cpu);
-      if (chartHas(p.hdd)) hddOnly.push(p.hdd);
-    });
-    if (cpuOnly.length < 2) {
-      statsEl.textContent = '采样中…';
-    } else if (sparse) {
-      statsEl.textContent = '采样较少 · 趋势参考';
-    } else {
-      var peak = Math.max.apply(null, cpuOnly.concat(hddOnly));
-      statsEl.innerHTML = '<b>CPU ' + Math.round(last.cpu) + '°</b><b>硬盘 ' + Math.round(last.hdd) + '°</b><b>峰值 ' + Math.round(peak) + '°</b>';
-    }
-  }
+  /* 0.0.7.68：卡头读数条 = 常驻实时值（CPU / 硬盘 / 转速，带彩色圆点，右对齐）。
+     原来卡头的「CPU / 硬盘 / 峰值」数值徽标和右侧线条图例已按用户要求删除；
+     每个采样点重绘时由 chartPaintLive 同步刷新最新值（真·实时，非首屏快照）。 */
+  chartPaintLive(last);
   // 参考线激活时，按本帧新快照把它重新定位到锁定时间点，
   // 保证鼠标静止、曲线滚动时参考线仍钉在同一数据点上，不产生视觉漂移。
   if (chartCrossT !== null) {
@@ -1013,13 +999,26 @@ function seedPreviewTrend() {
 function chartClamp01(v) { return Math.max(0, Math.min(1, v)); }
 function chartAt(v, unit) { return chartHas(v) ? Math.round(v) + unit : '—'; }
 
-/* 点按查看读数：数值写进卡头独立读数条，不跟随手指；抬手后保留 3 秒。 */
+/* 卡头读数条（0.0.7.68）：
+   - 默认常驻显示实时值：彩色圆点 + CPU / 硬盘 / 转速 最新采样（右对齐），
+     每次 drawChart（每个新采样点）刷新一次，保证和曲线/仪表同源同步；
+   - 手机端触摸某点查看时临时切成「时间 + 该点数值」，抬手 3 秒后恢复实时值。
+   原来卡头的「CPU/硬盘/峰值」徽标和右侧线条图例已删除。 */
 var chartReadoutTimer = 0;
-function chartSetLegendHidden(on) {
-  var app = document.querySelector('.app');
-  if (!app) return;
-  if (on) app.classList.add('chart-readout-active');
-  else app.classList.remove('chart-readout-active');
+var chartLiveSig = '';
+function chartLiveHtml(p) {
+  return '<span><i style="background:var(--d-cpu)"></i>CPU <b>' + chartAt(p ? p.cpu : null, '°') + '</b></span>' +
+    '<span><i style="background:var(--d-hdd)"></i>硬盘 <b>' + chartAt(p ? p.hdd : null, '°') + '</b></span>' +
+    '<span><i style="background:var(--d-fan)"></i>转速 <b>' + chartAt(p ? p.fan : null, '%') + '</b></span>';
+}
+function chartPaintLive(p) {
+  var el = document.getElementById('chart-readout');
+  if (!el) return;
+  if (chartReadoutTimer) return;          /* 点按查看激活中：别覆盖该点的历史读数 */
+  var html = chartLiveHtml(p);
+  if (html === chartLiveSig) return;      /* 数值没变不写 DOM，避免无谓重排 */
+  chartLiveSig = html;
+  el.innerHTML = html;
 }
 function chartCrossOff() {
   var cross = document.getElementById('chart-cross');
@@ -1036,21 +1035,22 @@ function chartRows(best) {
 }
 function chartReadoutOff() {
   var el = document.getElementById('chart-readout');
-  if (el) { el.classList.remove('on'); el.innerHTML = ''; }
-  chartSetLegendHidden(false);
-  chartCrossOff();   /* 读数消失时竖线一并消失，不留下悬空参考线。 */
   if (chartReadoutTimer) { clearTimeout(chartReadoutTimer); chartReadoutTimer = 0; }
+  chartCrossOff();   /* 读数消失时竖线一并消失，不留下悬空参考线。 */
+  if (!el) return;
+  el.classList.remove('on');
+  chartLiveSig = '';
+  chartPaintLive(TREND.length ? TREND[TREND.length - 1] : null);   /* 回到实时值 */
 }
 function chartShowReadout(best) {
   var el = document.getElementById('chart-readout');
-  chartSetLegendHidden(true);
   if (!el) return;
   var d = new Date(best.t);
   var p2 = function (n) { return String(n).padStart(2, '0'); };
   el.innerHTML =
     '<span class="k">' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '</span>' +
-    '<span><i style="background:var(--d-cpu)"></i>CPU <b>' + chartAt(best.cpu, '°C') + '</b></span>' +
-    '<span><i style="background:var(--d-hdd)"></i>硬盘 <b>' + chartAt(best.hdd, '°C') + '</b></span>' +
+    '<span><i style="background:var(--d-cpu)"></i>CPU <b>' + chartAt(best.cpu, '°') + '</b></span>' +
+    '<span><i style="background:var(--d-hdd)"></i>硬盘 <b>' + chartAt(best.hdd, '°') + '</b></span>' +
     '<span><i style="background:var(--d-fan)"></i>转速 <b>' + chartAt(best.fan, '%') + '</b></span>';
   el.classList.add('on');
   if (chartReadoutTimer) clearTimeout(chartReadoutTimer);

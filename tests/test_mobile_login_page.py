@@ -68,13 +68,13 @@ class MobileLoginTests(unittest.TestCase):
             self.assertIn(need, html, '手机页缺少登录契约: %s' % need)
         # 无原生 required 气泡
         self.assertNotIn('autocomplete="current-password" required', html)
-        # 登录框浅色配色（白卡片 + 浅灰输入框 + 次级兜底按钮）
+        # 登录框浅色配色（白卡片 + 浅灰输入框 + 描边提交按钮）
         for color in ('background:#fff', 'border:1px solid rgba(31,39,51,.10)',
                       'background:#f4f7fb', 'color-scheme:light', '-webkit-autofill'):
             self.assertIn(color, html)
         self.assertNotIn('background:#182334', html)
         self.assertNotIn('background:#0e1725', html)
-        # 自动登录是主路径，按钮降级为次级样式
+        # 按钮是描边次级样式，不再用蓝色主按钮
         self.assertNotIn('background:linear-gradient(180deg,#5b95ff,#4b8cff)', html)
         # 说明文字已移除，卡片只剩标题 + 输入框 + 兜底按钮 + 提示
         self.assertNotIn('请输入安装时设置的访问口令', html)
@@ -88,7 +88,7 @@ class MobileLoginTests(unittest.TestCase):
         # UX：密码显隐切换、输入即清错误、提交态文案
         self.assertIn('id="eye"', html)
         self.assertIn("setPwdVisible(t.type === 'password')", html)
-        self.assertIn("btn.textContent = auto ? '正在自动登录…' : '正在验证…'", html)
+        self.assertIn("btn.textContent = '正在验证…'", html)
         # 显隐用「显示 / 隐藏」文字切换（已取消 SVG 眼睛图标方案）
         self.assertIn('id="eye" class="eye" type="button" aria-label="显示密码" aria-pressed="false">显示</button>', html)
         self.assertIn("eye.textContent = on ? '隐藏' : '显示'", html)
@@ -97,23 +97,38 @@ class MobileLoginTests(unittest.TestCase):
         # 登录成功先淡出再跳首页，成功路径不再把按钮文字闪回原样
         self.assertIn("body.classList.add('leaving')", html)
         self.assertIn("if (!navigated) {", html)
-        self.assertIn("if (navigated || autoTries >= AUTO_MAX) return;", html)
         self.assertIn("prefers-reduced-motion: reduce", html)
         self.assertIn('body.leaving .login-box', html)
-        # 自动登录：防抖 + 自动次数上限 + 限流后停手
-        self.assertIn('AUTO_DELAY = 700', html)
-        self.assertIn('AUTO_MIN = 4', html)
-        self.assertIn('AUTO_MAX = 2', html)
-        self.assertIn('scheduleAuto()', html)
-        self.assertIn('r.status === 429', html)
+        # 0.0.7.68：取消「输入密码后不点确定自动登录」——只能手动点按钮或回车提交
+        for gone in ('AUTO_DELAY', 'AUTO_MIN', 'AUTO_MAX', 'autoTries', 'lastAuto',
+                     'scheduleAuto', 'autoTimer', 'refreshHint', '正在自动登录'):
+            self.assertNotIn(gone, html, '手机页不应再有自动登录逻辑: %s' % gone)
+        self.assertNotIn('submit(true)', html)
+        self.assertIn("f.onsubmit = function (e) {\n    e.preventDefault();\n    submit();", html)
+        self.assertIn('r.status !== 429', html)
         self.assertIn('id="hint"', html)
         # 提示行默认空，不再常驻说明文字
         self.assertNotIn('输入完成后自动登录', html)
         self.assertIn('#hint:empty', html)
         self.assertIn('enterkeyhint="go"', html)
         self.assertIn("'大写锁定已开启'", html)
-        # 首屏预加载保留
-        self.assertIn('rel="preload"', html)
+        # 首屏预加载改为密码框渲染后空闲时动态注入：<head> 里不再有静态 preload
+        # （静态 preload 会和登录页本身抢带宽，手机弱网首屏更慢）
+        self.assertNotIn('rel="preload"', html)
+        self.assertIn('warmFirstScreen', html)
+        self.assertIn("l.rel = 'preload'", html)
+        self.assertIn('requestIdleCallback', html)
+        self.assertIn('"as": "style"', html)
+
+    def test_mobile_login_page_sends_html_before_warming_snapshot(self):
+        """手机页先把几 KB 的 HTML 发出去，再起后台预热线程（快照采集不抢首屏 CPU）。"""
+        src = pathlib.Path(SERVER_DIR / 'server.py').read_text(encoding='utf-8')
+        start = src.index('def _access_login_page(self):')
+        end = src.index('\n    def ', start + 10)
+        body = src[start:end]
+        send = body.index('self._send_login_html(_mobile_login_html())')
+        warm = body.index('_warm_login_snapshot()')
+        self.assertLess(send, warm, '手机页应先发响应再预热快照')
 
     def test_desktop_page_still_has_full_viewer(self):
         src = pathlib.Path(SERVER_DIR / 'server.py').read_text(encoding='utf-8')

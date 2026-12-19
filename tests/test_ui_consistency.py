@@ -96,14 +96,15 @@ class UiConsistencyTests(unittest.TestCase):
         self.assertIn(".gauge.warn .arc{stroke:var(--warn)}", self.style)
 
     def test_chart_uses_the_same_data_colors(self):
-        # 趋势图线、面积、图例、tooltip 全部引用同一组 --d-* 数据色；仪表不跟随
+        # 趋势图线、面积、卡头读数条圆点、tooltip 全部引用同一组 --d-* 数据色；仪表不跟随。
+        # 0.0.7.68：线条图例已删，卡头读数条的圆点改由 app.js 的 chartLiveHtml 渲染。
         self.assertIn('stop-color="var(--d-cpu)"', self.js)
         self.assertIn('stop-color="var(--d-hdd)"', self.js)
         self.assertIn("['cpu', 'var(--d-cpu)', y, true]", self.js)
         self.assertIn("['hdd', 'var(--d-hdd)', y, true]", self.js)
         self.assertIn("['fan', 'var(--d-fan)', yDuty, false]", self.js)
         for tok in ("var(--d-cpu)", "var(--d-hdd)", "var(--d-fan)"):
-            self.assertIn('<i style="background:%s"></i>' % tok, self.html)
+            self.assertIn('<i style="background:%s"></i>' % tok, self.js)
 
     def test_fan_gauge_uses_fan_control_levels(self):
         # 风扇仪表与「风扇温控」卡同一口径：<60 绿 / 60–89 橙 / >=90 红。
@@ -173,7 +174,7 @@ class UiConsistencyTests(unittest.TestCase):
         # 守卫本身不能给 .grid 写任何内联样式（否则会与样式表打架）
         guard = self.js.split("function guardOverviewGrid()", 1)[1]
         self.assertNotIn("setProperty(", guard.split("})();", 1)[0])
-        self.assertIn('src="app.js?v=401"', self.html)
+        self.assertIn('src="app.js?v=402"', self.html)
 
     def test_web_root_escalation_ui_and_server(self):
         """普通「运行」→ 输入 yes → 以 root 跑；两个按钮统一收尾并恢复窗口状态。"""

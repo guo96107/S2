@@ -1,10 +1,11 @@
-"""Guard the 0.0.7.24 desktop restore plus unchanged mobile readout behavior.
+"""温度趋势卡头读数条（0.0.7.68 起）布局与交互守卫。
 
-Desktop must match 0.0.7.21: no side readout card, no side-card branch, and
-the in-chart tooltip is pinned at the chart's top-right again.
+需求：删掉卡头「CPU / 硬盘 / 峰值」数值徽标与右侧线条图例，只保留一行
+带彩色圆点的实时读数「● CPU 56°  ● 硬盘 43°  ● 转速 45%」，右对齐、圆点加大，
+数值随每个采样点实时刷新。手机端触摸查看某点时仍临时切成「时间 + 该点数值」，
+3 秒后恢复实时值并清掉十字线。
 
-Mobile must stay at 0.0.7.23 behavior: readout and legend share one slot,
-swap in place, clear the crosshair on expiry, and stay for 3 seconds.
+桌面端约束沿用 0.0.7.21：没有侧边读数卡，浮层提示框跟随指针。
 """
 import pathlib
 import re
@@ -21,6 +22,8 @@ class ChartReadoutLayoutTests(unittest.TestCase):
         cls.html = (PUBLIC / "index.html").read_text(encoding="utf-8")
         cls.base_css = (PUBLIC / "style.css").read_text(encoding="utf-8")
         cls.linear_css = (PUBLIC / "linear-design.css").read_text(encoding="utf-8")
+        cls.compat_css = (PUBLIC / "wocyber-compat.css").read_text(encoding="utf-8")
+        cls.apple_css = (PUBLIC / "apple-design.css").read_text(encoding="utf-8")
         cls.js = (PUBLIC / "app.js").read_text(encoding="utf-8")
 
     def _fn_body(self, name):
@@ -50,36 +53,72 @@ class ChartReadoutLayoutTests(unittest.TestCase):
         self.assertIn("tip.classList.add('on')", self.js)
         self.assertNotIn("tip.style.top = '8px'", self.js)
 
-    def test_mobile_readout_and_legend_still_share_one_cell(self):
+    def test_chips_and_line_legend_are_removed(self):
+        """0.0.7.68：删掉「CPU/硬盘/峰值」数值徽标与右侧线条图例。"""
+        self.assertNotIn('id="chart-stats"', self.html)
+        self.assertNotIn('class="chart-stats"', self.html)
+        self.assertNotIn('class="legend"', self.html)
+        self.assertNotIn('峰值', self.html)
+        self.assertNotIn('id="chart-stats"', self.js)
+        self.assertNotIn('statsEl', self.js)
+        self.assertNotIn("'<b>峰值 '", self.js)
+        self.assertNotIn('.chart-stats', self.base_css + self.compat_css + self.apple_css)
+        self.assertNotIn('.legend{', self.base_css)
+        self.assertNotIn('.legend i', self.base_css)
+        self.assertNotIn('.legend{', self.apple_css)
+
+    def test_readout_is_single_right_aligned_live_strip(self):
+        """读数条是卡头唯一元素：右对齐，带彩色圆点。"""
         m = re.search(
             r'<div class="chart-legend-slot">\s*'
-            r'<span class="chart-readout" id="chart-readout".*?'
-            r'<div class="legend">',
+            r'<span class="chart-readout" id="chart-readout" aria-live="polite"></span>\s*'
+            r'</div>',
             self.html, re.S,
         )
-        self.assertIsNotNone(m, "readout and legend are not in the same slot")
-        self.assertIn("#card-trend .chart-legend-slot{flex:1 1 100%;order:4;min-height:22px}", self.base_css)
+        self.assertIsNotNone(m, "readout must be the only child of the header slot")
         self.assertIn(
-            "#card-trend .chart-legend-slot .chart-readout{position:absolute;left:0;right:0;top:0;bottom:0;gap:8px;justify-content:flex-start}",
-            self.base_css,
-        )
-        self.assertIn(
-            "#card-trend .chart-legend-slot .legend{width:100%;transition:opacity .14s ease,visibility .14s}",
+            ".chart-legend-slot{position:relative;display:flex;align-items:center;"
+            "justify-content:flex-end;gap:8px;min-width:0;margin-left:auto}",
             self.base_css,
         )
         self.assertIn(
-            ".app.chart-readout-active #card-trend .legend{opacity:0;visibility:hidden;pointer-events:none}",
+            ".chart-readout{display:inline-flex;align-items:center;gap:12px;font-size:12px;color:var(--fg);",
             self.base_css,
         )
-        self.assertNotIn(
-            ".app.chart-readout-active #card-trend .legend{display:none}",
+        # 圆点加大：9×9 实心圆（原来是 9×3 的小横条），手机端 8×8 省宽度
+        self.assertIn(
+            ".chart-readout i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;flex:none}",
             self.base_css,
         )
+        self.assertIn(
+            ".chart-readout i{width:8px;height:8px;margin-right:4px}",
+            self.base_css,
+        )
+        # 旧的「读数与图例互斥切换」规则已随图例一起移除
+        self.assertNotIn("chart-readout-active", self.base_css)
+        self.assertNotIn("chart-readout-active", self.js)
+        self.assertNotIn("#card-trend .chart-legend-slot .legend", self.base_css)
 
-    def test_mobile_readout_stays_three_seconds_and_clears_crosshair(self):
+    def test_live_values_update_on_every_sample(self):
+        """读数条默认就是实时值：每个采样点 drawChart 刷新一次，不再是只在触摸时出现。"""
+        self.assertIn("chartPaintLive(last)", self.js)
+        self.assertIn("chartPaintLive(null)", self.js)
+        live = self._fn_body("chartLiveHtml")
+        for need in ("var(--d-cpu)", "var(--d-hdd)", "var(--d-fan)",
+                     "CPU ", "硬盘 ", "转速 ",
+                     "chartAt(p ? p.cpu : null, '°')",
+                     "chartAt(p ? p.hdd : null, '°')",
+                     "chartAt(p ? p.fan : null, '%')"):
+            self.assertIn(need, live, "chartLiveHtml missing %r" % need)
+        paint = self._fn_body("chartPaintLive")
+        self.assertIn("if (chartReadoutTimer) return;", paint)   # 点按查看激活时不覆盖历史读数
+        self.assertIn("if (html === chartLiveSig) return;", paint)
+        self.assertNotIn("chartSetLegendHidden", self.js)
+
+    def test_mobile_readout_stays_three_seconds_then_restores_live(self):
         off = self._fn_body("chartReadoutOff")
-        self.assertIn("chartSetLegendHidden(false)", off)
         self.assertIn("chartCrossOff()", off)
+        self.assertIn("chartPaintLive(TREND.length ? TREND[TREND.length - 1] : null)", off)
         self.assertIn("setTimeout(chartReadoutOff, 3000)", self.js)
         self.assertNotIn("setTimeout(chartReadoutOff, 5000)", self.js)
 
@@ -88,21 +127,16 @@ class ChartReadoutLayoutTests(unittest.TestCase):
         self.assertIsNotNone(touch, "touch branch must switch to the header readout")
         self.assertIn("tip.classList.remove('on')", touch.group(0))
         show = self._fn_body("chartShowReadout")
-        self.assertIn("chartSetLegendHidden(true)", show)
+        self.assertIn("el.classList.add('on')", show)
         self.assertLess(
-            show.index("chartSetLegendHidden(true)"),
+            show.index("el.classList.add('on')"),
             show.index("setTimeout(chartReadoutOff, 3000)"),
         )
-        # Lifting the finger must not cut the 3s readout short.
+        # 抬手不能把 3 秒读数提前收掉
         self.assertNotIn("chartReadoutOff()", self._fn_body("chartTipOff"))
 
-    def test_legend_state_toggle_unchanged(self):
-        toggle = self._fn_body("chartSetLegendHidden")
-        self.assertIn("classList.add('chart-readout-active')", toggle)
-        self.assertIn("classList.remove('chart-readout-active')", toggle)
-
     def test_css_braces_balanced(self):
-        for css in (self.base_css, self.linear_css):
+        for css in (self.base_css, self.linear_css, self.compat_css, self.apple_css):
             self.assertEqual(css.count("{"), css.count("}"))
 
 

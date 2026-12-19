@@ -42,10 +42,10 @@
   };
 })();
 </script>
-<link rel="stylesheet" href="style.css?v=316">
+<link rel="stylesheet" href="style.css?v=317">
 <link rel="stylesheet" href="cards.css?v=304">
-<link rel="stylesheet" href="wocyber-compat.css?v=315">
-<link rel="stylesheet" href="apple-design.css?v=206">
+<link rel="stylesheet" href="wocyber-compat.css?v=316">
+<link rel="stylesheet" href="apple-design.css?v=207">
 <link rel="stylesheet" href="linear-design.css?v=348">
 <style>
 /* 提权确认卡（run confirm）：点「运行」后翻到脚本卡背面的一条确认，
@@ -175,15 +175,9 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
       <div class="card col-8" id="card-trend" data-zone="judge" style="grid-column:16 / span 30;grid-row:2">
         <div class="card-hd">
           <h2>温度趋势</h2><span class="sub" id="chart-sub">近 20 分钟 · 每 10 秒采样</span>
-          <span class="chart-stats" id="chart-stats" aria-live="polite"></span>
           <div class="spacer"></div>
           <div class="chart-legend-slot">
             <span class="chart-readout" id="chart-readout" aria-live="polite"></span>
-            <div class="legend">
-              <span><i style="background:var(--d-cpu)"></i>CPU</span>
-              <span><i style="background:var(--d-hdd)"></i>硬盘</span>
-              <span title="风扇转速：按右侧百分比轴读数"><i style="background:var(--d-fan)"></i>转速</span>
-            </div>
           </div>
         </div>
         <div class="chart" id="chart">
@@ -538,7 +532,7 @@ label.row>input[type=text],label.row>input[type=password],label.row>select{flex:
   </div>
 </div>
 
-<script src="app.js?v=401"></script>
+<script src="app.js?v=402"></script>
 <script src="cards.js?v=303"></script>
 </body>
 </html>

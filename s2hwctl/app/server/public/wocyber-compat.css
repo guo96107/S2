@@ -552,11 +552,7 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
 }
 
 /* ==================== v1.4.87 UI/UX 优化 ==================== */
-/* V1 趋势图：卡头数值徽标 + 网格留白微调 */
-.chart-stats{display:inline-flex;align-items:center;gap:6px;margin-left:10px;white-space:nowrap}
-.chart-stats b{font:600 11px/1.4 var(--f-mono);color:var(--fg);
-  background:var(--card-2);border:1px solid var(--line);border-radius:3px;padding:2px 6px}
-.chart-stats:empty{display:none}
+/* V1 趋势图：卡头数值徽标已移除（0.0.7.68 改由常驻实时读数条显示），仅保留网格留白微调 */
 
 /* V2 服务状态行动化：待处理 chip 变按钮、异常行淡红底 + 启用按钮、推荐说明折叠 */
 #svc-sum.actionable{cursor:pointer;color:var(--crit);border-color:var(--crit);background:var(--crit-soft)}
@@ -682,7 +678,6 @@ html.lite .fan-svg .blade{animation-duration:var(--spin)!important}
 
 /* 5) 数值排版：仪表大数收紧字距、去掉多余小数抖动感 */
 .gauge .gv{letter-spacing:-.02em;font-feature-settings:"tnum"}
-.chart-stats b{letter-spacing:-.01em}
 
 /* 6) 服务卡头部降噪：异常时"服务异常"文字标签与红色角标/行动 chip 重复，
      把 hd-tag 收敛为低调文字，让"N 项待处理 →"成为唯一醒目行动入口 */

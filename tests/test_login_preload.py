@@ -128,10 +128,51 @@ class LoginGzipAndWiringTests(unittest.TestCase):
         self.assertIsNone(headers.get('Content-Encoding'))
         self.assertIn(b'class="login-box"', body)
 
-    def test_login_page_still_has_first_screen_preloads(self):
+    def test_mobile_login_defers_first_screen_preloads(self):
+        """0.0.7.68：手机页不在 <head> 里静态 preload（会和登录页抢带宽），
+        改为密码框渲染后由 warmFirstScreen 在空闲时动态注入首屏资源。"""
         _, _, body = self._get('/login?mobile=1')
         html = body.decode('utf-8')
+        self.assertEqual(html.count('rel="preload"'), 0)
+        self.assertIn('warmFirstScreen', html)
+        self.assertIn("l.rel = 'preload'", html)
+        self.assertIn('requestIdleCallback', html)
+        # 资源清单仍是运行时从 index.html 解析出来的 7 个首屏版本化资源
+        self.assertGreaterEqual(html.count('"as": "'), 7)
+
+    def test_desktop_login_keeps_static_first_screen_preloads(self):
+        """桌面 3D 页仍保留静态 preload（1MB 内联脚本，早预取收益大）。"""
+        _, _, body = self._get('/login?desktop=1')
+        html = body.decode('utf-8')
         self.assertGreaterEqual(html.count('rel="preload"'), 7)
+
+    def test_mobile_root_serves_login_page_directly_without_redirect(self):
+        """手机端首访首页直接给密码页（200），省掉 302 → /login 一次往返。"""
+        import urllib.request
+        req = urllib.request.Request(
+            self.base + '/',
+            headers={'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
+                                   'AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            html = r.read().decode('utf-8')
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.geturl(), self.base + '/', '手机端首页不应再 302 到 /login')
+        self.assertIn('class="login-box"', html)
+        self.assertNotIn('WebGLRenderer', html)
+
+    def test_desktop_root_still_redirects_to_login(self):
+        import urllib.request
+        req = urllib.request.Request(
+            self.base + '/',
+            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120'})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            self.assertTrue(r.geturl().endswith('/login'))
+
+    def test_unauthenticated_favicon_returns_204(self):
+        """未登录时浏览器自动要的 favicon 直接 204，不再 302 去白下整张登录页。"""
+        status, headers, body = self._get('/favicon.ico')
+        self.assertEqual(status, 204)
+        self.assertEqual(body, b'')
 
     def test_boot_snapshot_wired_into_login_and_hw_call(self):
         src = (SERVER_DIR / 'server.py').read_text(encoding='utf-8')

@@ -158,7 +158,7 @@ button:focus:not(:focus-visible),.seg button:focus:not(:focus-visible),.nav-item
 /* 卡头按 baseline 排是为了标题和副标题文字对齐；但按钮、分段控件、开关这些控件按 baseline 排时，
    带图标的按钮和纯文字按钮基线不同，会一高一低（「复制」「清空」错位）。控件一律垂直居中、高度一致。 */
 .card-hd{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--line);min-height:41px}
-.card-hd>.btn,.card-hd>.seg,.card-hd>.switch,.card-hd>.chip,.card-hd>.count,.card-hd>.legend,.card-hd>.icon-btn{align-self:center}
+.card-hd>.btn,.card-hd>.seg,.card-hd>.switch,.card-hd>.chip,.card-hd>.count,.card-hd>.icon-btn{align-self:center}
 .card-hd>.btn+.btn{margin-left:-4px}
 .card-hd h2{font-size:14px;font-weight:600}
 .card-hd .sub{color:var(--muted);font-size:12px;min-width:0;overflow-wrap:anywhere}
@@ -168,25 +168,19 @@ button:focus:not(:focus-visible),.seg button:focus:not(:focus-visible),.nav-item
 .big{font:600 32px/1 var(--f-num);font-variant-numeric:tabular-nums}.big small{font-size:14px;color:var(--muted);font-weight:500;margin-left:3px}
 .bar{height:6px;border-radius:2px;background:var(--track);overflow:hidden}
 .bar>.fill{display:block;height:100%;background:var(--accent);transition:width .6s}
-.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted)}
-.legend span{display:inline-flex;align-items:center;gap:6px}
-.legend i{width:12px;height:3px;border-radius:2px}
-/* 趋势卡「点按查看」读数条：与三条图示共用同一格，手机端互斥切换、桌面端同行紧凑显示。
-   slot 是相对定位容器：手机端读数绝对覆盖在图示原位，因此两者天然同一行且不叠加。 */
-.chart-legend-slot{position:relative;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
-.chart-readout{display:none;align-items:center;gap:10px;font-size:11.5px;color:var(--fg);
+/* 趋势卡头读数条（0.0.7.68）：CPU / 硬盘 / 转速 实时值常驻右对齐，彩色圆点打头。
+   触屏点按曲线时临时切成该点数值 + 时间，3 秒后自动回到实时值；不再有右侧线条图例。 */
+.chart-legend-slot{position:relative;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;margin-left:auto}
+.chart-readout{display:inline-flex;align-items:center;gap:12px;font-size:12px;color:var(--fg);
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .chart-readout.on{display:inline-flex}
 .chart-readout .k{color:var(--faint)}
-.chart-readout i{display:inline-block;width:9px;height:3px;border-radius:2px;margin-right:4px;vertical-align:2px}
-.chart-readout b{font-weight:600}
+.chart-readout span{display:inline-flex;align-items:center}
+.chart-readout i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;flex:none}
+.chart-readout b{font-weight:600;margin-left:4px}
 @media(max-width:620px){
-  #card-trend .chart-legend-slot{flex:1 1 100%;order:4;min-height:22px}
-  #card-trend .chart-legend-slot .legend{width:100%;transition:opacity .14s ease,visibility .14s}
-  #card-trend .chart-legend-slot .chart-readout{position:absolute;left:0;right:0;top:0;bottom:0;gap:8px;justify-content:flex-start}
-  /* 读数出现时隐藏三条图示；用 visibility+opacity 而不是 display:none，
-     保留占位，读数消失后图示原地淡入，不产生卡头跳动。 */
-  .app.chart-readout-active #card-trend .legend{opacity:0;visibility:hidden;pointer-events:none}
+  .chart-readout{gap:9px;font-size:11.5px}
+  .chart-readout i{width:8px;height:8px;margin-right:4px}
 }
 .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;padding:2px 8px;border-radius:999px;
   background:var(--track);color:var(--muted);white-space:nowrap}
@@ -232,9 +226,6 @@ button:focus:not(:focus-visible),.seg button:focus:not(:focus-visible),.nav-item
 
 /* 切档请求在路上时：分段控件变淡、不能再点，免得连点两档 */
 .seg.is-busy{opacity:.6;pointer-events:none;transition:opacity .15s}
-@media(max-width:620px){
-  .card-hd .legend{order:4;flex:1 1 100%}
-}
 
 /* ---- kv ---- */
 .kv{display:flex;flex-direction:column;margin:12px 0 0;font-size:13px}
