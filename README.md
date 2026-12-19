@@ -2,7 +2,7 @@
 
 飞牛 fnOS 硬件控制台（`wocyber_S2`），适配 arm 平台、fnOS ≥ 0.9.0，默认端口 18899。
 
-当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.71）。
+当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.72）。
 
 ![S2 3D 登录页](docs/screenshot-login-3d.png)
 
