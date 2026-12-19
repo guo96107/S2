@@ -16,6 +16,7 @@ hwctl —— S2 硬件控制台的硬件控制层
 import fcntl
 import glob
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -24,6 +25,7 @@ import re
 import shlex
 import shutil
 import socket
+import ssl
 import subprocess
 import tarfile
 import threading
@@ -1461,6 +1463,10 @@ UPDATE_TIMEOUT = 15
 # 逐次放宽读超时并重试，避免家宽慢速/中间节点抖动导致一次失败就放弃。
 UPDATE_DL_TIMEOUTS = (30, 90, 120)
 UPDATE_MAX_BYTES = 200 * 1024 * 1024      # 升级包上限，防异常响应写满盘
+# 安装子进程写进 install.log 的阶段标记：前端轮询 /api/update/log 据此判断成功/失败。
+UPDATE_MARK_INSTALL = "__S2_INSTALL_RC__="
+UPDATE_MARK_START = "__S2_START_RC__="
+UPDATE_MARK_DONE = "__S2_DONE__=1"
 _UPDATE_HOSTS = ("github.com", "api.github.com",
                  "objects.githubusercontent.com",
                  "github-releases.githubusercontent.com")
@@ -1510,8 +1516,33 @@ def _update_is_timeout(e):
     return False
 
 
+def _update_is_transient(e):
+    """可重试的网络抖动：超时、连接被重置/断开、SSL EOF、读不完整。
+
+    真机家宽到 GitHub 附件 CDN（release-assets.githubusercontent.com）除了超时，
+    还常见 Connection reset / Remote end closed / IncompleteRead；这些和超时一样
+    重试一次往往就能成功，不能一次失败就放弃。
+    """
+    if _update_is_timeout(e):
+        return True
+    kinds = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+             http.client.IncompleteRead, http.client.RemoteDisconnected, ssl.SSLError)
+    if isinstance(e, kinds):
+        return True
+    reason = getattr(e, "reason", None)
+    if isinstance(reason, kinds):
+        return True
+    for text in (reason, e):
+        s = str(text or "").lower()
+        if any(k in s for k in ("connection reset", "connection aborted",
+                                "remote end closed", "incomplete read",
+                                "unexpected eof", "eof occurred")):
+            return True
+    return False
+
+
 def _update_err_text(e):
-    """网络错误转人话：GitHub 私有/限流/超时分别提示。"""
+    """网络错误转人话：GitHub 私有/限流/超时/连接中断分别提示。"""
     if _update_is_timeout(e):
         return "下载超时：网络长时间无响应，请重试；或到 GitHub Release 手动下载 .fpk 后在应用中心安装"
     if isinstance(e, urllib.error.HTTPError):
@@ -1520,6 +1551,8 @@ def _update_err_text(e):
         if e.code in (403, 429):
             return "GitHub API 限流或拒绝访问（HTTP %d）" % e.code
         return "GitHub 返回 HTTP %d" % e.code
+    if _update_is_transient(e):
+        return "下载中断：%s（连接被重置或中途断开，请重试；或到 GitHub Release 手动下载 .fpk 后在应用中心安装）" % (getattr(e, "reason", None) or e,)
     if isinstance(e, urllib.error.URLError):
         return "连不上 GitHub：%s" % (e.reason,)
     if isinstance(e, ValueError):
@@ -1611,7 +1644,7 @@ def _update_download(asset, dest_dir):
                     os.remove(tmp)
                 except OSError:
                     pass
-            if _update_is_timeout(e) and attempt < len(UPDATE_DL_TIMEOUTS):
+            if _update_is_transient(e) and attempt < len(UPDATE_DL_TIMEOUTS):
                 time.sleep(min(attempt, 2))
                 continue
             raise
@@ -1642,12 +1675,56 @@ def _verify_update_fpk(path, version):
 
 
 def _update_volume():
-    """推断应用所在数据卷号（/volN/...），用于 appcenter-cli -v 参数；猜不到返回空。"""
-    for p in (VAR_DIR, os.path.abspath(__file__)):
-        m = re.search(r"/vol(\d+)/", p.replace("\\", "/"))
+    """推断应用所在数据卷号（/volN/...），用于 appcenter-cli -v 参数；猜不到返回空。
+
+    必须用 realpath 解析软链接：fnOS 旧布局下 /var/apps/<app> 是指向
+    /volN/@appcenter/<app> 的软链接，abspath 不解析软链接会拿不到卷号，
+    导致 install-fpk 缺 -v（真机表现：只解包不替换已装应用）。
+    """
+    cands = (VAR_DIR, os.path.abspath(__file__),
+             os.environ.get("S2_APP_DEST", ""),
+             os.environ.get("S2_ETC_DIR", ""),
+             os.environ.get("S2_APP_CMD", ""))
+    for p in cands:
+        if not p:
+            continue
+        real = os.path.realpath(p).replace("\\", "/")
+        m = re.search(r"/vol(\d+)/", real)
         if m:
             return m.group(1)
     return ""
+
+
+def _update_wizard_env():
+    """生成 install-fpk 的向导环境变量文件（-e），返回路径；生成不了返回空串。
+
+    真机验证：本应用带必填安装向导，直接 ``install-fpk <fpk>`` 只会校验解包、
+    不替换已安装应用（0.0.7.25 仍在）；带上向导变量（端口/访问口令/开机自启）
+    再执行才会真正升级。文件含访问口令，权限 0600，安装命令结束后由包装脚本删除。
+    """
+    etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
+    kv = read_kv(os.path.join(etc, "settings.conf"))
+    port = str(kv.get("PORT", "")).strip()
+    token = str(kv.get("ACCESS_TOKEN", "")).strip()
+    boot = str(kv.get("INSTALL_BOOT_SERVICE", "true")).strip().lower()
+    lines = []
+    if re.fullmatch(r"\d{1,5}", port) and 1 <= int(port) <= 65535:
+        lines.append("wizard_port=%s" % port)
+    if re.fullmatch(r"[A-Za-z0-9_-]{6,64}", token):
+        lines.append("wizard_enable_token=true")
+        lines.append("wizard_token=%s" % token)
+        lines.append("wizard_install_boot_service=%s" % ("true" if boot == "true" else "false"))
+    if not lines:
+        return ""
+    try:
+        os.makedirs(UPDATE_DIR, exist_ok=True)
+        path = os.path.join(UPDATE_DIR, "wizard.env")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        os.chmod(path, 0o600)
+    except OSError:
+        return ""
+    return path
 
 
 def update_log_tail(limit=4000):
@@ -1658,6 +1735,45 @@ def update_log_tail(limit=4000):
         return data[-limit:]
     except OSError:
         return ""
+
+
+def update_log_info(limit=4000):
+    """解析安装日志：尾部文本 + 阶段标记（安装退出码 / 启动退出码 / 是否结束）。"""
+    info = {"log": "", "done": False, "install_rc": None, "start_rc": None}
+    try:
+        with open(UPDATE_LOG, "r", encoding="utf-8", errors="replace") as f:
+            data = f.read()
+    except OSError:
+        return info
+    info["log"] = data[-limit:]
+    m = re.findall(r"(?m)^%s(-?\d+)\s*$" % re.escape(UPDATE_MARK_INSTALL), data)
+    if m:
+        info["install_rc"] = int(m[-1])
+    m = re.findall(r"(?m)^%s(-?\d+)\s*$" % re.escape(UPDATE_MARK_START), data)
+    if m:
+        info["start_rc"] = int(m[-1])
+    info["done"] = UPDATE_MARK_DONE in data
+    return info
+
+
+def _update_install_script(cmd, start_cmd, env_path):
+    """生成后台安装包装脚本：跑 install-fpk → 记录退出码 → 成功则拉起应用。
+
+    由 /bin/sh 以独立会话执行：install-fpk 升级时会停掉本应用（cmd/main stop
+    只杀服务端 PID），包装脚本必须活到安装结束并执行 appcenter-cli start，
+    否则升级后应用一直停着。
+    """
+    q = lambda parts: " ".join(shlex.quote(str(x)) for x in parts)
+    parts = [
+        "%s; rc=$?" % q(cmd),
+        'echo "%s$rc"' % UPDATE_MARK_INSTALL,
+    ]
+    if env_path:
+        parts.append("rm -f %s" % shlex.quote(env_path))
+    parts.append('if [ "$rc" -eq 0 ]; then echo %s; %s; echo "%s$?"; fi'
+                 % (shlex.quote("$ " + q(start_cmd)), q(start_cmd), UPDATE_MARK_START))
+    parts.append('echo "%s"' % UPDATE_MARK_DONE)
+    return "; ".join(parts)
 
 
 def update_install():
@@ -1686,17 +1802,25 @@ def update_install():
     if not cli:
         return {"ok": False, "path": fpk,
                 "msg": "设备上没有 appcenter-cli，无法自动安装；升级包已下载到 %s，请到 fnOS 应用中心手动安装" % fpk}
-    cmd = [cli, "install-fpk", fpk]
+    env_path = _update_wizard_env()
     vol = _update_volume()
+    # 参数顺序与真机唯一成功过的调用一致：选项在前、fpk 在最后。
+    cmd = [cli, "install-fpk"]
+    if env_path:
+        cmd += ["-e", env_path]
     if vol:
         cmd += ["-v", vol]
+    cmd += [fpk]
+    app_name = os.environ.get("S2_APP_NAME", "wocyber_S2")
+    start_cmd = [cli, "start", app_name]
+    script = _update_install_script(cmd, start_cmd, env_path)
     try:
         os.makedirs(UPDATE_DIR, exist_ok=True)
         with open(UPDATE_LOG, "w", encoding="utf-8") as lf:
-            lf.write("$ %s\n" % " ".join(cmd))
+            lf.write("$ %s\n" % " ".join(shlex.quote(x) for x in cmd))
             lf.flush()
             # 脱离服务会话：安装会停掉/重启本应用，子进程必须活下来把安装做完。
-            subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+            subprocess.Popen(["/bin/sh", "-c", script], stdout=lf, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True,
                              close_fds=True, cwd=UPDATE_DIR)
     except Exception as e:  # noqa

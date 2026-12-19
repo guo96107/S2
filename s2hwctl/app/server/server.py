@@ -6398,8 +6398,12 @@ void main() {
         elif path == "/api/cards":
             self._json(cards_payload())
         elif path == "/api/update/log":
-            # 升级安装日志尾部（诊断用）
-            self._json({"ok": True, "log": hwctl.update_log_tail()})
+            # 升级安装日志尾部 + 阶段标记（安装/启动退出码、是否结束），前端轮询据此显示真实结果
+            info = hwctl.update_log_info()
+            self._json({"ok": True, "log": info.get("log", ""),
+                        "done": bool(info.get("done")),
+                        "install_rc": info.get("install_rc"),
+                        "start_rc": info.get("start_rc")})
         elif path == "/api/script/gate":
             # 脚本网关状态：开关、领证表、日志尾巴（脚本网关-1.0.0）
             base = script_target_dir()

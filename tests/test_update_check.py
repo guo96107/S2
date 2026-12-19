@@ -266,19 +266,128 @@ class UpdateCheckTests(unittest.TestCase):
             calls['kw'] = kw
             return object()
 
+        env_file = str(Path(self.hw.UPDATE_DIR) / 'wizard.env')
         with patch.object(self.hw, 'update_check', lambda: {
                 'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
                 'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
                           'url': 'https://github.com/a/x.fpk'}}), \
              patch.object(self.hw, '_update_download', lambda a, d: str(fpk)), \
              patch.object(self.hw, '_update_volume', lambda: '4'), \
+             patch.object(self.hw, '_update_wizard_env', lambda: env_file), \
              patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'), \
              patch('subprocess.Popen', fake_popen):
             r = self.hw.update_install()
         self.assertTrue(r['ok'], r)
-        self.assertEqual(calls['cmd'], ['/usr/bin/appcenter-cli', 'install-fpk',
-                                        str(fpk), '-v', '4'])
+        # 包装脚本以独立会话跑：install-fpk（带 -e 向导文件、-v 卷号、选项在前）
+        # → 删向导文件 → 成功则 appcenter-cli start → 写结束标记。
+        self.assertEqual(calls['cmd'][0:2], ['/bin/sh', '-c'])
+        script = calls['cmd'][2]
+        self.assertIn('install-fpk -e', script)
+        self.assertIn('-v 4', script)
+        self.assertIn('wizard.env', script)
+        self.assertIn('S2-hwctl-0.0.7.65-arm.fpk', script)
+        self.assertIn("rm -f ", script)
+        self.assertIn("start wocyber_S2", script)
+        self.assertIn(self.hw.UPDATE_MARK_INSTALL, script)
+        self.assertIn(self.hw.UPDATE_MARK_START, script)
+        self.assertIn(self.hw.UPDATE_MARK_DONE, script)
         self.assertTrue(calls['kw'].get('start_new_session'))
+
+    def test_install_script_without_volume_or_env(self):
+        fpk = '/tmp/updates/S2-hwctl-0.0.7.65-arm.fpk'
+        script = self.hw._update_install_script(
+            ['/usr/bin/appcenter-cli', 'install-fpk', fpk],
+            ['/usr/bin/appcenter-cli', 'start', 'wocyber_S2'], '')
+        self.assertIn("install-fpk %s" % fpk, script)
+        self.assertNotIn(" -e ", script)
+        self.assertNotIn(" -v ", script)
+        self.assertNotIn("rm -f", script)
+        self.assertIn("start wocyber_S2", script)
+
+    def test_wizard_env_written_from_settings(self):
+        etc = self.base / 'etc'
+        etc.mkdir(exist_ok=True)
+        (etc / 'settings.conf').write_text(
+            '# comment\nPORT=18898\nINSTALL_BOOT_SERVICE=true\nACCESS_TOKEN=abc_123-XYZ\n',
+            encoding='utf-8')
+        with patch.dict(os.environ, {'S2_ETC_DIR': str(etc)}):
+            p = self.hw._update_wizard_env()
+        self.assertTrue(p)
+        text = Path(p).read_text(encoding='utf-8')
+        self.assertIn('wizard_port=18898', text)
+        self.assertIn('wizard_enable_token=true', text)
+        self.assertIn('wizard_token=abc_123-XYZ', text)
+        self.assertIn('wizard_install_boot_service=true', text)
+        # 口令缺失/不合法时不写 wizard_token，文件不存在时返回空
+        with patch.dict(os.environ, {'S2_ETC_DIR': str(self.base / 'no_such_etc')}):
+            self.assertEqual(self.hw._update_wizard_env(), '')
+
+    def test_update_volume_resolves_symlinks(self):
+        with patch.object(self.hw.os.path, 'realpath',
+                          lambda p: '/vol1/@appcenter/wocyber_S2/server/hwctl.py'):
+            self.assertEqual(self.hw._update_volume(), '1')
+        with patch.object(self.hw.os.path, 'realpath', lambda p: '/var/apps/wocyber_S2/var'):
+            self.assertEqual(self.hw._update_volume(), '')
+
+    def test_download_retries_on_connection_reset(self):
+        class ResetOnce:
+            def __init__(self, fail):
+                self.fail = fail
+                self.buf = io.BytesIO(b"y" * 2048)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                if self.fail:
+                    self.fail = False
+                    raise ConnectionResetError(104, 'Connection reset by peer')
+                return self.buf.read(n)
+
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            calls.append(timeout)
+            return ResetOnce(len(calls) == 1)
+
+        dst = Path(self.hw.UPDATE_DIR) / "reset.fpk"
+        with patch.object(self.hw.urllib.request, "urlopen", fake_urlopen), \
+             patch.object(self.hw.time, "sleep", lambda *a: None):
+            got = self.hw._update_download(
+                {"name": "reset.fpk", "url": "https://github.com/a/reset.fpk"},
+                self.hw.UPDATE_DIR)
+        self.assertEqual(got, str(dst))
+        self.assertEqual(dst.read_bytes(), b"y" * 2048)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("下载中断", self.hw._update_err_text(
+            ConnectionResetError(104, 'Connection reset by peer')))
+        self.assertIn("手动下载", self.hw._update_err_text(
+            ConnectionResetError(104, 'Connection reset by peer')))
+
+    def test_log_info_parses_markers(self):
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        Path(self.hw.UPDATE_LOG).write_text(
+            "$ cli install-fpk x.fpk\nboom\n%s1\n%s\n" % (
+                self.hw.UPDATE_MARK_INSTALL, self.hw.UPDATE_MARK_DONE),
+            encoding='utf-8')
+        info = self.hw.update_log_info()
+        self.assertTrue(info['done'])
+        self.assertEqual(info['install_rc'], 1)
+        self.assertIsNone(info['start_rc'])
+        self.assertIn('boom', info['log'])
+        Path(self.hw.UPDATE_LOG).write_text(
+            "$ cli install-fpk x.fpk\nok\n%s0\n%s0\n%s\n" % (
+                self.hw.UPDATE_MARK_INSTALL, self.hw.UPDATE_MARK_START,
+                self.hw.UPDATE_MARK_DONE),
+            encoding='utf-8')
+        info = self.hw.update_log_info()
+        self.assertEqual((info['done'], info['install_rc'], info['start_rc']), (True, 0, 0))
+        Path(self.hw.UPDATE_LOG).unlink()
+        info = self.hw.update_log_info()
+        self.assertEqual((info['done'], info['install_rc'], info['log']), (False, None, ''))
 
     def test_install_without_cli_keeps_file_and_reports_path(self):
         fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
@@ -306,12 +415,12 @@ class UpdateCheckTests(unittest.TestCase):
         srv = (ROOT / 'app/server/server.py').read_text(encoding='utf-8')
         for tok in ('"/api/update/check"', '"/api/update/install"',
                     '"/api/update/log"', 'hwctl.update_check()',
-                    'hwctl.update_install()'):
+                    'hwctl.update_install()', 'hwctl.update_log_info()'):
             self.assertIn(tok, srv)
         js = (ROOT / 'app/server/public/app.js').read_text(encoding='utf-8')
         for tok in ('function checkUpdate()', 'function installUpdate()',
-                    "'/api/update/check'", "'/api/update/install'",
-                    'syncAppVersion'):
+                    'function watchUpdate(', "'/api/update/check'", "'/api/update/install'",
+                    "'/api/update/log'", 'syncAppVersion'):
             self.assertIn(tok, js)
         html = (ROOT / 'app/server/public/index.html').read_text(encoding='utf-8')
         for tok in ('id="upd-check"', 'id="upd-go"', 'id="upd-ver"', '检查更新'):

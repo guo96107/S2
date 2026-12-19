@@ -3331,6 +3331,67 @@ async function checkUpdate() {
   }
 }
 
+/* 升级后轮询安装日志，显示真实结果（不再一直停在「正在后台安装升级」的绿字）：
+   - 安装命令成功时会把应用停掉再启动，期间接口断开或会话失效（401）都说明服务已重启；
+   - 安装命令非 0 退出、或执行完版本没变，明确报错并把日志挂到 title；
+   - 等待超时提示刷新页面或到应用中心检查。 */
+async function watchUpdate() {
+  var msg = document.getElementById('upd-msg');
+  var go = document.getElementById('upd-go');
+  var chk = document.getElementById('upd-check');
+  var verEl0 = document.getElementById('upd-ver');
+  var baseVer = verEl0 ? String(verEl0.textContent || '').trim() : '';
+  function setMsg(cls, text, title) {
+    if (!msg) return;
+    msg.className = 'upd-msg' + (cls ? ' ' + cls : '');
+    msg.textContent = text;
+    if (title !== undefined) msg.title = title || '';
+  }
+  function fail(text, log) {
+    setMsg('err', text, log || '');
+    if (go) { go.hidden = false; go.disabled = false; }
+    if (chk) chk.disabled = false;
+    toast(text, false);
+  }
+  var deadline = Date.now() + 120000;
+  var sawDown = false;
+  var donePolls = 0;
+  while (Date.now() < deadline) {
+    await new Promise(function (r) { setTimeout(r, 1500); });
+    var resp = null, data = null;
+    try { resp = await fetch('/api/update/log', { cache: 'no-store' }); } catch (e) { resp = null; }
+    if (!resp) {
+      sawDown = true;
+      setMsg('', '应用正在重启，等待重新连接…');
+      continue;
+    }
+    if (resp.status === 401 || resp.status === 403) {
+      /* 会话表在内存里，重启后失效 → 新版本已接管服务 */
+      setMsg('ok', '升级完成，应用已重启，正在刷新…');
+      setTimeout(function () { location.reload(); }, 1200);
+      return;
+    }
+    try { data = await resp.json(); } catch (e) { data = null; }
+    if (!data || !data.ok) continue;
+    if (!data.done) {
+      setMsg('', sawDown ? '应用正在重启，等待重新连接…' : '正在后台安装升级…');
+      continue;
+    }
+    if (data.install_rc !== 0) {
+      fail('升级失败：安装命令退出码 ' + data.install_rc + '，请查看安装日志或到应用中心手动安装', data.log);
+      return;
+    }
+    donePolls++;
+    setMsg('', '安装完成，正在重启应用…');
+    var verEl = document.getElementById('upd-ver');
+    if (!sawDown && donePolls >= 4 && verEl && baseVer && String(verEl.textContent).trim() === baseVer) {
+      fail('安装命令已执行但版本仍是 v' + baseVer + '，应用可能未被替换；请查看安装日志或到应用中心手动安装', data.log);
+      return;
+    }
+  }
+  fail('升级等待超时：请刷新页面查看版本，或到应用中心检查应用状态');
+}
+
 async function installUpdate() {
   if (!updLatest) return;
   if (!(await askConfirm(
@@ -3338,17 +3399,21 @@ async function installUpdate() {
       { title: '应用升级', ok: '下载并升级' }))) return;
   var go = document.getElementById('upd-go');
   var msg = document.getElementById('upd-msg');
+  var chk = document.getElementById('upd-check');
   if (go) { go.disabled = true; go.textContent = '升级中…'; }
-  if (msg) { msg.className = 'upd-msg'; msg.textContent = '正在下载升级包并校验…'; }
+  if (chk) chk.disabled = true;
+  if (msg) { msg.className = 'upd-msg'; msg.textContent = '正在下载升级包并校验…'; msg.title = ''; }
   var r = await api('/api/update/install', {});
   if (go) { go.textContent = '下载并升级'; }
   if (r && r.ok) {
     if (go) { go.hidden = true; }
-    if (msg) { msg.className = 'upd-msg ok'; msg.textContent = r.msg || '已开始安装升级'; }
+    if (msg) { msg.className = 'upd-msg'; msg.textContent = r.msg || '已开始安装升级'; }
     toast(r.msg || '已开始安装升级', true);
+    watchUpdate();
     return;
   }
   if (go) go.disabled = false;
+  if (chk) chk.disabled = false;
   if (msg) { msg.className = 'upd-msg err'; msg.textContent = (r && r.msg) || '升级失败'; }
   toast((r && r.msg) || '升级失败', false);
 }
