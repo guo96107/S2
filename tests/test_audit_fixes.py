@@ -448,7 +448,7 @@ class ScriptPollAndLogTests(unittest.TestCase):
 
     def test_asset_version_bumped(self):
         html = (SERVER_DIR / 'public' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('src="app.js?v=405"', html)
+        self.assertIn('src="app.js?v=406"', html)
 
 
 class AuditRotationTests(unittest.TestCase):

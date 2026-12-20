@@ -23,7 +23,6 @@ class ChartReadoutLayoutTests(unittest.TestCase):
         cls.base_css = (PUBLIC / "style.css").read_text(encoding="utf-8")
         cls.linear_css = (PUBLIC / "linear-design.css").read_text(encoding="utf-8")
         cls.compat_css = (PUBLIC / "wocyber-compat.css").read_text(encoding="utf-8")
-        cls.apple_css = (PUBLIC / "apple-design.css").read_text(encoding="utf-8")
         cls.js = (PUBLIC / "app.js").read_text(encoding="utf-8")
 
     def _fn_body(self, name):
@@ -62,10 +61,10 @@ class ChartReadoutLayoutTests(unittest.TestCase):
         self.assertNotIn('id="chart-stats"', self.js)
         self.assertNotIn('statsEl', self.js)
         self.assertNotIn("'<b>峰值 '", self.js)
-        self.assertNotIn('.chart-stats', self.base_css + self.compat_css + self.apple_css)
+        self.assertNotIn('.chart-stats', self.base_css + self.compat_css + self.linear_css)
         self.assertNotIn('.legend{', self.base_css)
         self.assertNotIn('.legend i', self.base_css)
-        self.assertNotIn('.legend{', self.apple_css)
+        self.assertNotIn('.legend{', self.linear_css)
 
     def test_readout_is_single_right_aligned_live_strip(self):
         """读数条是卡头唯一元素：右对齐，带彩色圆点。"""
@@ -136,7 +135,7 @@ class ChartReadoutLayoutTests(unittest.TestCase):
         self.assertNotIn("chartReadoutOff()", self._fn_body("chartTipOff"))
 
     def test_css_braces_balanced(self):
-        for css in (self.base_css, self.linear_css, self.compat_css, self.apple_css):
+        for css in (self.base_css, self.linear_css, self.compat_css):
             self.assertEqual(css.count("{"), css.count("}"))
 
 

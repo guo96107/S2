@@ -1467,6 +1467,12 @@ UPDATE_MAX_BYTES = 200 * 1024 * 1024      # 升级包上限，防异常响应写
 UPDATE_MARK_INSTALL = "__S2_INSTALL_RC__="
 UPDATE_MARK_START = "__S2_START_RC__="
 UPDATE_MARK_DONE = "__S2_DONE__=1"
+# 升级前把「开关机声光特效」的安装标记备份到数据卷 etc，升级安装后由
+# install_callback / upgrade_callback 恢复。install-local 的「停止」阶段会
+# disarm_glow --revert 删掉标记，所以备份必须在启动安装前做。放 ETC_DIR
+# 是因为真卸载（wizard_data_action=delete）只清 VAR_DIR、不清 ETC_DIR，
+# 备份由卸载回调主动删除，避免真卸载后重装被误恢复。
+GLOW_UPGRADE_BAK_NAME = "glow-installed.upgrade-bak"
 _UPDATE_HOSTS = ("github.com", "api.github.com",
                  "objects.githubusercontent.com",
                  "github-releases.githubusercontent.com")
@@ -1741,6 +1747,32 @@ def _update_volume():
     return ""
 
 
+def _backup_glow_for_upgrade():
+    """升级前备份「开关机声光特效」安装标记，供安装后恢复。
+
+    20 号脚本的「已安装」状态只看 /etc/s2hwctl/glow-installed 是否存在。
+    install-local 的「停止」阶段会 disarm_glow → --revert 删掉这个标记，
+    所以必须在启动安装前先备份到数据卷 etc（真卸载才清 VAR_DIR，etc 保留）。
+    备份成功返回备份文件路径，标记不存在或写失败返回空串（不影响升级主流程）。
+    """
+    try:
+        if not os.path.isfile(GLOW_INSTALLED_MARK):
+            return ""
+        etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
+        os.makedirs(etc, exist_ok=True)
+        bak = os.path.join(etc, GLOW_UPGRADE_BAK_NAME)
+        with open(GLOW_INSTALLED_MARK, "rb") as src, open(bak, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        # 升级会话标记：install-local 的卸载阶段会调 uninstall_callback，
+        # 它据此判断这是升级（保留备份）还是真卸载（删备份、不误恢复）。
+        # 由 arm_glow 恢复成功后清除；升级中断残留时也宁愿恢复（用户本就装过特效）。
+        with open(bak + ".upgrading", "wb"):
+            pass
+        return bak
+    except OSError:
+        return ""
+
+
 def _update_wizard_env():
     """生成 install-fpk 的向导环境变量文件（-e），返回路径；生成不了返回空串。
 
@@ -1852,6 +1884,11 @@ def update_install():
         unpacked = _update_unpack(fpk, latest)
     except Exception as e:  # noqa
         return {"ok": False, "msg": "升级包解包失败：%s" % (e,)}
+    # 升级前先备份「开关机声光特效」安装标记：install-local 的停止阶段会
+    # disarm_glow --revert 删掉 /etc/s2hwctl/glow-installed，启动阶段由 cmd/main
+    # 的 arm_glow 从备份还原并装回，避免升级后 20 号脚本掉回「未安装」。
+    # 备份失败不影响升级主流程（函数内部吞掉 OSError 返回空串）。
+    _backup_glow_for_upgrade()
     env_path = _update_wizard_env()
     vol = _update_volume()
     # 真机验证：install-fpk 对已安装应用只提示 is installed 并退出 0，不升级。

@@ -24,11 +24,10 @@ class UiConsistencyTests(unittest.TestCase):
         cls.compat = (PUBLIC / "wocyber-compat.css").read_text(encoding="utf-8")
         cls.css = (PUBLIC / "linear-design.css").read_text(encoding="utf-8")
         cls.style = (PUBLIC / "style.css").read_text(encoding="utf-8")
-        cls.apple = (PUBLIC / "apple-design.css").read_text(encoding="utf-8")
         cls.cards = (PUBLIC / "cards.css").read_text(encoding="utf-8")
         cls.html = (PUBLIC / "index.html").read_text(encoding="utf-8")
         cls.js = (PUBLIC / "app.js").read_text(encoding="utf-8")
-        cls.all_css = cls.compat + cls.css + cls.style + cls.apple + cls.cards
+        cls.all_css = cls.compat + cls.css + cls.style + cls.cards
 
     # ---- 1. 平板档 ----
     def test_tablet_tier_uses_auto_fit(self):
@@ -174,7 +173,7 @@ class UiConsistencyTests(unittest.TestCase):
         # 守卫本身不能给 .grid 写任何内联样式（否则会与样式表打架）
         guard = self.js.split("function guardOverviewGrid()", 1)[1]
         self.assertNotIn("setProperty(", guard.split("})();", 1)[0])
-        self.assertIn('src="app.js?v=405"', self.html)
+        self.assertIn('src="app.js?v=406"', self.html)
 
     def test_web_root_escalation_ui_and_server(self):
         """普通「运行」→ 输入 yes → 以 root 跑；两个按钮统一收尾并恢复窗口状态。"""

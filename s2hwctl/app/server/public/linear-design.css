@@ -1,4 +1,99 @@
 /* ============================================================
+   apple 视觉层（原 apple-design.css，已合并去重）
+   ------------------------------------------------------------
+   仅保留 apple 独有、未被下方 Linear 层覆盖的规则与变量，
+   保持原文件内的原始顺序。本段必须位于 Linear 层之前，
+   维持原有层叠顺序 apple -> linear，保证显示效果不变。
+   ============================================================ */
+:root{--a-ease:cubic-bezier(.2,.8,.2,1)}
+html,body{font-family:var(--a-font)}
+body{font-size:13.5px; line-height:1.5; color:var(--a-text)}
+h1,h2,h3{letter-spacing:-.01em}
+::selection{background:color-mix(in srgb,var(--a-accent) 20%,transparent); color:var(--a-text)}
+:focus-visible{outline:3px solid var(--a-accent); outline-offset:2px; border-radius:8px}
+.mono,.n,.num{font-family:var(--a-font-num); font-variant-numeric:tabular-nums}
+.topbar{background:var(--a-surface); border-bottom:1px solid var(--a-line); box-shadow:0 1px 0 var(--a-line),0 8px 24px -20px rgba(16,24,40,.35)}
+.topbar-inner{height:60px; gap:12px}
+.brand{padding-right:16px; border-right:1px solid var(--a-line)}
+.brand-mark{border-radius:9px}
+.topbar .pill{border:1px solid var(--a-line-2); padding:3px 10px; font-weight:600; background:var(--a-surface-2)}
+.topbar .pill.ok{border-color:color-mix(in srgb,var(--a-green) 38%,transparent)}
+.topbar .pill.warn{border-color:color-mix(in srgb,var(--a-orange) 38%,transparent)}
+.status-strip{background:var(--a-surface); border:1px solid var(--a-line); border-radius:12px; box-shadow:var(--a-shadow-1); padding:11px 14px}
+.status-strip .ss-item{color:var(--a-text-2); font-weight:500}
+.status-strip .ss-sep{color:var(--a-text-3)}
+.toolbar-hint{color:var(--a-text-3); font-weight:500}
+.grid{gap:16px}
+.card{background:var(--a-surface); border:1px solid var(--a-line); border-radius:var(--a-r-card); padding:18px 20px; box-shadow:var(--a-shadow-2)}
+.card-hd{padding-bottom:12px; min-height:46px; border-bottom:1px solid var(--a-line)}
+.card-hd h2{color:var(--a-text)}
+.card-hd .sub{color:var(--a-text-2)}
+.zone-badge{font-size:11px; border-radius:999px}
+.card-alert{border-radius:999px; box-shadow:0 0 0 3px color-mix(in srgb,var(--a-red) 15%,transparent)}
+.help{color:var(--a-text-3)}
+@media(hover:hover){.card:hover{box-shadow:var(--a-shadow-hi)}}
+.gbar{border-radius:var(--a-r-card); border:1px solid var(--a-line); box-shadow:var(--a-shadow-2); padding:8px 0 10px; background:var(--a-surface)}
+.gauge{padding:16px 6px 18px}
+.gauge+.gauge{border-left:1px solid var(--a-line)}
+.gauge svg{max-width:200px}
+@media(min-width:1280px){.gauge svg{max-width:224px}}
+.gauge .trk{stroke-width:9; stroke:var(--a-surface-3)}
+.gauge .arc{stroke-width:9; stroke-linecap:round}
+.gauge .cut{stroke:var(--a-surface); stroke-width:1}
+.gauge .zw,.gauge .zc{stroke-width:2.2; opacity:.75}
+.gauge text{fill:var(--a-text-3); font-size:10px}
+.gauge .gv .gu{font-weight:600; letter-spacing:0}
+.gauge .needle{fill:var(--a-green)}
+.gauge .hub{stroke-width:2.4}
+.gauge .lb{margin-top:-2px}
+.gauge .lb b{color:var(--a-text)}
+.gauge .lb small{color:var(--a-text-2)}
+.gauge.warn .needle,.gauge.crit .needle{fill:currentColor}
+.gauge.warn .gv,.gauge.crit .gv{letter-spacing:-.035em}
+.gauge.na .gv{color:var(--a-text-3)}
+.seg{background:var(--a-surface-3); border:1px solid var(--a-line)}
+.seg button{border:0; border-right:0; color:var(--a-text-2); transition:background .18s var(--a-ease),color .18s var(--a-ease),box-shadow .18s var(--a-ease)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--a-surface); color:var(--a-text); box-shadow:0 1px 3px rgba(16,24,40,.16)}
+[data-theme="dark"] .seg button[aria-pressed="true"]{background:var(--a-surface-3); box-shadow:0 1px 3px rgba(0,0,0,.4)}
+@media(hover:hover){.seg button:hover:not([aria-pressed="true"]){color:var(--a-text); background:color-mix(in srgb,var(--a-surface) 60%,transparent)}}
+.btn{border:1px solid var(--a-line-2); background:var(--a-surface); color:var(--a-text); box-shadow:var(--a-shadow-1); transition:transform .16s var(--a-ease),box-shadow .2s var(--a-ease),background .18s var(--a-ease)}
+.btn.ghost{background:transparent; border-color:var(--a-line); box-shadow:none}
+@media(hover:hover){.btn:hover:not(:disabled){background:var(--a-surface-2); transform:translateY(-1px); box-shadow:0 3px 8px rgba(16,24,40,.12)}}
+.btn:active:not(:disabled){transform:translateY(0); box-shadow:none}
+.btn.primary{border-color:transparent; color:#fff; box-shadow:0 1px 3px color-mix(in srgb,var(--a-accent) 40%,transparent)}
+.btn.danger{color:var(--a-red); border-color:color-mix(in srgb,var(--a-red) 35%,transparent)}
+.chip{border-radius:999px; background:var(--a-surface-3); color:var(--a-text-2); font-weight:600; padding:3px 10px}
+.svc-row,.svc .row{border-radius:9px}
+.bulb{filter:saturate(1.05)}
+.zone-mark .card-hd h2{letter-spacing:-.015em}
+#ov-fan .flip-front{justify-content:space-between}
+#ov-fan .fan-read{flex:0 0 auto; gap:14px}
+#ov-fan .big{letter-spacing:-.035em; font-weight:600}
+#ov-fan .bar{height:8px; border-radius:999px; background:var(--a-surface-3); overflow:hidden}
+#ov-fan .bar>.fill{border-radius:999px}
+.fan-row{padding:10px 0}
+.fan-row .a{color:var(--a-text-3)}
+.switch input:focus-visible+.track{outline:3px solid var(--a-accent); outline-offset:2px}
+input[type=time],input[type=password],input[type=text],textarea{border-radius:9px; border:1px solid var(--a-line-2); background:var(--a-surface-2); color:var(--a-text)}
+input::placeholder{color:var(--a-text-3)}
+input[type=range]{accent-color:var(--a-accent)}
+.logbox{font-family:var(--a-font-num)}
+.term-tabs button[aria-pressed="true"]{font-weight:600}
+.tkill{border-radius:8px}
+.toast{border-radius:12px; box-shadow:var(--a-shadow-hi); backdrop-filter:saturate(1.4)}
+.modal-box{border-radius:var(--a-r-card); box-shadow:var(--a-shadow-hi); border:1px solid var(--a-line)}
+.cmdk-box{border-radius:var(--a-r-card); border:1px solid var(--a-line); overflow:hidden}
+.cmdk-list li{border-radius:9px}
+@media(max-width:620px){.grid{gap:12px}}
+@media(max-width:620px){.card-hd{min-height:42px; padding-bottom:10px}}
+@media(max-width:620px){.topbar-inner{height:54px}}
+@media(min-width:1101px){.view[data-mode="ops"]>.grid>#card-plug, .view[data-mode="ops"]>.grid>#card-disk, .view[data-mode="ops"]>.grid>#card-buzzer, .view[data-mode="ops"]>.grid>#card-port{grid-column:span 15!important}}
+@media(max-width:1100px){.view[data-mode="ops"]>.grid>#card-plug, .view[data-mode="ops"]>.grid>#card-disk, .view[data-mode="ops"]>.grid>#card-buzzer, .view[data-mode="ops"]>.grid>#card-port{grid-column:span 30!important}}
+#card-port .port-block{border-top:0; margin-top:0; padding-top:0}
+@media(prefers-reduced-motion:reduce){.btn,.seg button,.card{transition:none!important; transform:none!important}}
+
+/* ============================================================
    linear-design.css — Linear 风格预览层（加性覆盖，最后加载）
    ------------------------------------------------------------
    Linear 精髓：深色优先、Linear 紫、极细低对比边框、小圆角、

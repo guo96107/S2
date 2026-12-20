@@ -3301,8 +3301,25 @@ function syncAppVersion(v) {
 
 /* ---------- 应用更新：手动检查 GitHub 最新 Release + 下载安装 ---------- */
 var updLatest = null;
+var updHideToken = 0;   // 每次检查递增，作废旧检查的提示自动清空定时器
+
+/* 检查结果提示统一不常驻：4 秒后淡出清空文字，并收起「下载并升级」按钮。
+   双重守卫：token 防连续两次检查文案相同时旧定时器误清新提示；
+   textContent 守卫防期间别处改了文案。按钮仅在仍是「下载并升级」待点状态时才收起，
+   用户已点升级（变成「升级中…」/隐藏）或失败流程接管时不动，避免干扰升级。 */
+function hideUpdMsgLater(myToken, msg, go) {
+  var text = msg.textContent;
+  setTimeout(function () {
+    if (myToken !== updHideToken || msg.textContent !== text) return;
+    msg.textContent = ''; msg.className = 'upd-msg';
+    if (go && !go.hidden && !go.disabled && go.textContent === '下载并升级') {
+      go.hidden = true;
+    }
+  }, 4000);
+}
 
 async function checkUpdate() {
+  var myToken = ++updHideToken;
   var btn = document.getElementById('upd-check');
   var msg = document.getElementById('upd-msg');
   var go = document.getElementById('upd-go');
@@ -3313,7 +3330,10 @@ async function checkUpdate() {
   if (!r || !r.ok) {
     updLatest = null;
     if (go) go.hidden = true;
-    if (msg) { msg.className = 'upd-msg err'; msg.textContent = (r && r.msg) || '检查更新失败'; }
+    if (msg) {
+      msg.className = 'upd-msg err'; msg.textContent = (r && r.msg) || '检查更新失败';
+      hideUpdMsgLater(myToken, msg, go);
+    }
     return;
   }
   if (r.newer) {
@@ -3322,12 +3342,17 @@ async function checkUpdate() {
       msg.className = 'upd-msg ok';
       msg.textContent = '发现新版本 v' + r.latest + '（当前 v' + r.current + '）';
       msg.title = r.notes || '';
+      hideUpdMsgLater(myToken, msg, go);
     }
     if (go) { go.hidden = false; go.disabled = false; go.textContent = '下载并升级'; }
   } else {
     updLatest = null;
     if (go) go.hidden = true;
-    if (msg) { msg.className = 'upd-msg ok'; msg.textContent = '已是最新版本（v' + r.current + '）'; }
+    if (msg) {
+      msg.className = 'upd-msg ok';
+      msg.textContent = '已是最新版本（v' + r.current + '）';
+      hideUpdMsgLater(myToken, msg, go);
+    }
   }
 }
 
@@ -3395,6 +3420,9 @@ async function watchUpdate() {
 
 async function installUpdate() {
   if (!updLatest) return;
+  // 用户一旦点击「下载并升级」，立即作废结果提示的 4 秒清空定时器：
+  // 按钮与文字保持显示，交给下面的升级流程接管，直到升级结束（刷新页面）。
+  updHideToken++;
   if (!(await askConfirm(
       '升级到 v' + updLatest.latest + '？\n将下载升级包并调用 fnOS 应用中心安装（会先停止并卸载旧版再装新版，配置会保留），约需 1–2 分钟，完成后页面自动刷新。',
       { title: '应用升级', ok: '下载并升级' }))) return;

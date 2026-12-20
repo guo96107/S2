@@ -437,6 +437,55 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertFalse(r['ok'])
         self.assertIn('最新', r['msg'])
 
+    # ---- 开关机声光特效：升级备份/恢复 ----
+    def test_backup_glow_for_upgrade_writes_bak_and_marker(self):
+        etc = self.base / 'etc-glow'
+        etc.mkdir(exist_ok=True)
+        mark = self.base / 'glow-installed'
+        mark.write_text('VERSION=1.0.6\nINSTALLED=now\n', encoding='utf-8')
+        with patch.dict(os.environ, {'S2_ETC_DIR': str(etc)}), \
+             patch.object(self.hw, 'GLOW_INSTALLED_MARK', str(mark)):
+            bak = self.hw._backup_glow_for_upgrade()
+        self.assertTrue(bak)
+        self.assertEqual(Path(bak).read_text(encoding='utf-8'),
+                         'VERSION=1.0.6\nINSTALLED=now\n')
+        # 升级会话标记必须写入，供 uninstall_callback 区分升级/真卸载
+        self.assertTrue((Path(bak + '.upgrading')).exists())
+
+    def test_backup_glow_noop_when_mark_absent(self):
+        etc = self.base / 'etc-glow-none'
+        etc.mkdir(exist_ok=True)
+        mark = self.base / 'glow-absent'
+        if mark.exists():
+            mark.unlink()
+        with patch.dict(os.environ, {'S2_ETC_DIR': str(etc)}), \
+             patch.object(self.hw, 'GLOW_INSTALLED_MARK', str(mark)):
+            self.assertEqual(self.hw._backup_glow_for_upgrade(), '')
+        self.assertFalse((etc / 'glow-installed.upgrade-bak').exists())
+
+    def test_update_install_calls_glow_backup_before_install(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        calls = {'backup': 0}
+
+        def fake_popen(cmd, **kw):
+            return object()
+
+        env_file = str(Path(self.hw.UPDATE_DIR) / 'wizard.env')
+        with patch.object(self.hw, 'update_check', lambda: {
+                'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
+                'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
+                          'url': 'https://github.com/a/x.fpk'}}), \
+             patch.object(self.hw, '_update_download', lambda a, d: str(fpk)), \
+             patch.object(self.hw, '_update_volume', lambda: '4'), \
+             patch.object(self.hw, '_update_wizard_env', lambda: env_file), \
+             patch.object(self.hw, '_backup_glow_for_upgrade',
+                          lambda: calls.__setitem__('backup', calls['backup'] + 1) or ''), \
+             patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'), \
+             patch('subprocess.Popen', fake_popen):
+            r = self.hw.update_install()
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(calls['backup'], 1, '升级前必须调用一次 glow 备份')
+
     # ---- 静态契约 ----
     def test_server_routes_and_frontend_contract(self):
         srv = (ROOT / 'app/server/server.py').read_text(encoding='utf-8')
@@ -452,6 +501,30 @@ class UpdateCheckTests(unittest.TestCase):
         html = (ROOT / 'app/server/public/index.html').read_text(encoding='utf-8')
         for tok in ('id="upd-check"', 'id="upd-go"', 'id="upd-ver"', '检查更新'):
             self.assertIn(tok, html)
+
+    def test_all_check_result_hints_not_persistent(self):
+        """三个检查结果提示 + 下载升级按钮统一不常驻：4 秒后自动清空/收起。"""
+        js = (ROOT / 'app/server/public/app.js').read_text(encoding='utf-8')
+        # 共用清空函数，双重守卫：token 防连续检查文案相同时误清 + textContent 防别处改文案
+        self.assertIn('function hideUpdMsgLater(myToken, msg, go) {', js)
+        self.assertIn('var updHideToken = 0;', js)
+        self.assertIn('var myToken = ++updHideToken;', js)
+        self.assertIn('myToken !== updHideToken || msg.textContent !== text', js)
+        self.assertIn("msg.textContent = ''; msg.className = 'upd-msg'", js)
+        # 按钮只在仍是「下载并升级」待点状态时收起，不干扰升级中/失败流程
+        self.assertIn("go.textContent === '下载并升级')", js)
+        self.assertIn('go.hidden = true;', js)
+        self.assertIn('}, 4000);', js)
+        # 三个分支各显示文案后都调用了清空函数（3 次调用 + 1 次定义），且都传了 go
+        self.assertEqual(js.count('hideUpdMsgLater(myToken, msg, go);'), 3)
+        # 点击「下载并升级」立即作废定时器：按钮/文字保持到升级流程接管
+        install_fn = js.split('async function installUpdate() {', 1)[1]
+        self.assertIn('updHideToken++;', install_fn.split('askConfirm', 1)[0])
+        # 三类文案仍在
+        for tok in ("msg.textContent = '发现新版本 v' + r.latest",
+                    "msg.textContent = (r && r.msg) || '检查更新失败'",
+                    "msg.textContent = '已是最新版本（v' + r.current + '）'"):
+            self.assertIn(tok, js)
 
 
 if __name__ == '__main__':

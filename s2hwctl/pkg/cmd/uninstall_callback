@@ -186,6 +186,23 @@ if [ -x /usr/local/sbin/s2-led-glow.sh ]; then
     sh /usr/local/sbin/s2-led-glow.sh --revert >>"$LOG" 2>&1 || true
     say "开关机声光特效：已随卸载撤除，声光效果交回系统"
 fi
+# 清掉升级遗留的特效标记备份：真卸载后不应被下次全新安装误恢复。
+# 升级链路（install-local）走的 uninstall 也会执行这里，但升级前 hwctl 刚写过
+# 备份、紧随的安装阶段会用 cmd/main arm_glow 恢复；若在这里删掉备份，升级恢复就断了。
+# 因此用一个「升级进行中」标记区分：备份旁边有 .upgrading 时才保留，否则删除。
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APP_NAME}/etc}"
+GLOW_BAK="${ETC_DIR}/glow-installed.upgrade-bak"
+if [ -f "$GLOW_BAK" ]; then
+    if [ -f "${GLOW_BAK}.upgrading" ]; then
+        say "开关机声光特效：检测到升级进行中，保留标记备份供装回"
+    else
+        rm -f "$GLOW_BAK" 2>/dev/null
+        say "开关机声光特效：已清理升级标记备份（真卸载不残留）"
+    fi
+fi
+# 清孤立的升级标记（备份已被 arm_glow 恢复但标记因中断残留）
+[ -f "${GLOW_BAK}.upgrading" ] && [ ! -f "$GLOW_BAK" ] \
+    && rm -f "${GLOW_BAK}.upgrading" 2>/dev/null
 
 # ---- 历史 immutable 解锁（只解不锁）----
 # 老版本给驱动文件挂过 +i，解不开会让后续系统补丁写不进去。文件本身保留。

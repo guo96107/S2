@@ -137,14 +137,15 @@ class LoginGzipAndWiringTests(unittest.TestCase):
         self.assertIn('warmFirstScreen', html)
         self.assertIn("l.rel = 'preload'", html)
         self.assertIn('requestIdleCallback', html)
-        # 资源清单仍是运行时从 index.html 解析出来的 7 个首屏版本化资源
-        self.assertGreaterEqual(html.count('"as": "'), 7)
+        # 资源清单仍是运行时从 index.html 解析出来的 6 个首屏版本化资源
+        # （apple-design.css 已合并进 linear-design.css，少一个请求）
+        self.assertGreaterEqual(html.count('"as": "'), 6)
 
     def test_desktop_login_keeps_static_first_screen_preloads(self):
         """桌面 3D 页仍保留静态 preload（1MB 内联脚本，早预取收益大）。"""
         _, _, body = self._get('/login?desktop=1')
         html = body.decode('utf-8')
-        self.assertGreaterEqual(html.count('rel="preload"'), 7)
+        self.assertGreaterEqual(html.count('rel="preload"'), 6)
 
     def test_mobile_root_serves_login_page_directly_without_redirect(self):
         """手机端首访首页直接给密码页（200），省掉 302 → /login 一次往返。"""

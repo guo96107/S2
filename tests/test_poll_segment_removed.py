@@ -14,7 +14,7 @@ class PollSegmentRemovedTest(unittest.TestCase):
         cls.js = (PUBLIC / "app.js").read_text(encoding="utf-8")
         cls.css = "\n".join(
             (PUBLIC / f).read_text(encoding="utf-8")
-            for f in ("style.css", "wocyber-compat.css", "apple-design.css", "linear-design.css")
+            for f in ("style.css", "wocyber-compat.css", "linear-design.css")
         )
 
     def test_poll_segment_dom_removed(self):
@@ -71,9 +71,9 @@ class PollSegmentRemovedTest(unittest.TestCase):
     def test_version_bumps_for_changed_assets(self):
         self.assertIn('href="style.css?v=317"', self.html)
         self.assertIn('href="wocyber-compat.css?v=316"', self.html)
-        self.assertIn('href="apple-design.css?v=207"', self.html)
-        self.assertIn('href="linear-design.css?v=348"', self.html)
-        self.assertIn('src="app.js?v=405"', self.html)
+        self.assertNotIn('apple-design.css', self.html)
+        self.assertIn('href="linear-design.css?v=349"', self.html)
+        self.assertIn('src="app.js?v=406"', self.html)
 
 
 if __name__ == "__main__":

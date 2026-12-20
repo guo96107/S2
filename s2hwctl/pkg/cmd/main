@@ -182,6 +182,18 @@ arm_schedule() {
 }
 
 arm_glow() {
+    # 升级（install-local）恢复：升级前 hwctl 把标记备份到 ETC_DIR，停止阶段
+    # disarm_glow --revert 会删掉主标记；这里在「装过才装回」判断之前先还原，
+    # 否则标记没了就被当成「没装过」直接跳过，特效再也回不来（20 号脚本掉「未安装」）。
+    # 还原后删备份，保证只在升级后恢复一次；真卸载由 uninstall_callback 删备份。
+    GLOW_BAK="${ETC_DIR}/glow-installed.upgrade-bak"
+    if [ ! -f "$GLOW_MARK" ] && [ -f "$GLOW_BAK" ]; then
+        mkdir -p "$(dirname "$GLOW_MARK")" 2>/dev/null
+        if cp -f "$GLOW_BAK" "$GLOW_MARK" 2>/dev/null; then
+            rm -f "$GLOW_BAK" "${GLOW_BAK}.upgrading" 2>/dev/null
+            log_msg "glow mark restored from upgrade backup"
+        fi
+    fi
     # 跟随应用：装过才装回（停用撤掉、启用恢复）；没装过就别自作主张
     [ -f "$GLOW_MARK" ] || return 0
     if [ -x "$GLOW_SH" ] && [ -f /etc/systemd/system/s2-boot-glow.service ]; then

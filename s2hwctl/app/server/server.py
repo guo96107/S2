@@ -53,10 +53,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(HERE, "public")
 
 # 版本化静态资产内容固定，启动时预压缩一次；请求时按 Accept-Encoding 选用。
-# 7 个首屏资源合计约 407KB，gzip 后约 131KB（32%），对手机弱网收益最大。
+# 6 个首屏资源合计约 500KB，gzip 后约 163KB（33%），对手机弱网收益最大。
+# （apple-design.css 已合并进 linear-design.css，首屏资源从 7 个减为 6 个）
 GZIP_STATIC = {}
 for _name in ("app.js", "cards.js", "style.css", "cards.css",
-              "wocyber-compat.css", "apple-design.css", "linear-design.css",
+              "wocyber-compat.css", "linear-design.css",
               "index.html"):
     try:
         with open(os.path.join(PUBLIC, _name), "rb") as _f:

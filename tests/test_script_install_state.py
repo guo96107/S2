@@ -247,6 +247,26 @@ class ScriptInstallStateTests(unittest.TestCase):
         self.assertEqual(it.get('kind'), 'module')
         self.assertTrue(it.get('pinned'))
 
+    # ---- 升级后开关机声光特效标记恢复（shell 静态契约）----
+    def test_main_arm_glow_restores_mark_from_upgrade_backup(self):
+        main = (ROOT / 'pkg/cmd/main').read_text(encoding='utf-8')
+        # 恢复必须发生在「装过才装回」判断之前，否则标记被 revert 删掉就跳过
+        self.assertIn('glow-installed.upgrade-bak', main)
+        self.assertIn('GLOW_BAK="${ETC_DIR}/glow-installed.upgrade-bak"', main)
+        self.assertIn('[ ! -f "$GLOW_MARK" ] && [ -f "$GLOW_BAK" ]', main)
+        self.assertIn('cp -f "$GLOW_BAK" "$GLOW_MARK"', main)
+        # 恢复成功后清备份与升级标记，保证只恢复一次
+        self.assertIn('rm -f "$GLOW_BAK" "${GLOW_BAK}.upgrading"', main)
+        # arm_glow 在 start 阶段被调用
+        self.assertIn('arm_glow', main)
+
+    def test_uninstall_callback_keeps_bak_on_upgrade_drops_on_real(self):
+        uc = (ROOT / 'pkg/cmd/uninstall_callback').read_text(encoding='utf-8')
+        self.assertIn('GLOW_BAK="${ETC_DIR}/glow-installed.upgrade-bak"', uc)
+        # 升级会话标记存在 → 保留备份；不存在（真卸载）→ 删除备份
+        self.assertIn('[ -f "${GLOW_BAK}.upgrading" ]', uc)
+        self.assertIn('rm -f "$GLOW_BAK"', uc)
+
     # ---- 前端静态契约 ----
     def test_frontend_renders_install_state_badge(self):
         js = (ROOT / 'app/server/public/app.js').read_text(encoding='utf-8')

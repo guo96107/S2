@@ -7,6 +7,13 @@ SRC = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
 NOW = int(time.time())
 
+# 从基础包中删除的成员：源码已删除、且旧 FPK 里仍残留的文件。
+# rebuild() 默认只替换/新增，不会删除；删文件时必须在这里列出，否则旧文件
+# 会随基础包原样带进新包（0.0.7.75 曾因此把已删的 apple-design.css 打进包）。
+APP_DROP = {
+    "server/public/apple-design.css",
+}
+
 APP_REPL = {n: W / "app" / n for n in (
     "power/s2-power-schedule.sh",
     "server/hwctl.py",
@@ -16,7 +23,6 @@ APP_REPL = {n: W / "app" / n for n in (
     "server/public/app.js",
     "server/public/index.html",
     "server/server.py",
-    "server/public/apple-design.css",
     "server/public/linear-design.css",
     "server/public/wocyber-compat.css",
     # CLI 默认蜂鸣时长与服务端同源，漏掉白名单会让包内 CLI 停留在旧默认值。
@@ -64,14 +70,17 @@ for p in list(APP_REPL.values()) + list(PKG_REPL.values()):
         sys.exit(f"CRLF found in {p}")
 
 
-def rebuild(src_bytes: bytes, repl: dict, extra=None, add=None) -> bytes:
+def rebuild(src_bytes: bytes, repl: dict, extra=None, add=None, drop=None) -> bytes:
     buf = io.BytesIO()
     add = add or {}
+    drop = drop or set()
     with tarfile.open(fileobj=io.BytesIO(src_bytes), mode="r:*") as tin, \
          tarfile.open(fileobj=buf, mode="w", format=tin.format, encoding="utf-8") as tout:
         seen = set()
         add_seen = set()
         for m in tin.getmembers():
+            if m.name in drop:
+                continue
             # 旧包里可能已有多次注入的同名成员（如 server/VERSION）：
             # 只保留第一个并就地覆盖，后续重复成员丢弃，避免每打一次包就多一份。
             if m.name in add and m.name in add_seen:
@@ -127,7 +136,8 @@ if not m_ver:
 APP_VERSION = m_ver.group(1)
 
 new_app = gz(rebuild(app_tgz, {k: v.read_bytes() for k, v in APP_REPL.items()},
-                     add={"server/VERSION": (APP_VERSION + "\n").encode("utf-8")}))
+                     add={"server/VERSION": (APP_VERSION + "\n").encode("utf-8")},
+                     drop=APP_DROP))
 md5 = hashlib.md5(new_app).hexdigest()
 
 manifest = re.sub(r"(?m)^checksum=.*$", f"checksum={md5}", manifest)

@@ -132,7 +132,7 @@ class FirstScreenPreloadTests(unittest.TestCase):
         m = re.search(r'<script src="(app\.js\?v=[^"]+)"', idx)
         self.assertTrue(m, "index.html has no versioned app.js reference")
         self.assertIn('rel="preload" as="script" href="%s"' % m.group(1), body)
-        self.assertGreaterEqual(body.count('rel="preload"'), 7)
+        self.assertGreaterEqual(body.count('rel="preload"'), 6)
 
     def test_preload_urls_match_index_html_versions(self):
         # Every preloaded URL must be an actual versioned asset in index.html.
