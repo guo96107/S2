@@ -73,11 +73,13 @@ PKG_REPL = {
     "cmd/upgrade_callback": W / "pkg/cmd/upgrade_callback",
     "cmd/uninstall_init": W / "pkg/cmd/uninstall_init",
     "cmd/uninstall_callback": W / "pkg/cmd/uninstall_callback",
-    # 4 个向导同理：wizard/upgrade 曾因不在白名单，文案改了却打不进包。
+    # 4 个向导 JSON 与随包 README 同理：漏列时文案改了却打不进包。
+    # wizard/README.md 在 0.0.7.78 曾漏列，包内仍是旧端口说明。
     "wizard/install": W / "pkg/wizard/install",
     "wizard/config": W / "pkg/wizard/config",
     "wizard/upgrade": W / "pkg/wizard/upgrade",
     "wizard/uninstall": W / "pkg/wizard/uninstall",
+    "wizard/README.md": W / "pkg/wizard/README.md",
     "manifest": W / "pkg/manifest",
 }
 

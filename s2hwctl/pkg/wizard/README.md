@@ -113,7 +113,7 @@ appcenter-cli start s2hwctl
 2. `cmd/main` 启动时按 `settings.conf → TRIM_SERVICE_PORT → 18899` 取端口
 3. 桌面入口 `app/ui/config` 用 `"port": "${wizard_port}"` 跟随变化
 
-页面里改端口会写 `settings.conf` 并自重启（后台执行 `cmd/main stop → start`）。
+页面里改端口会写 `settings.conf` 并自重启（后台执行 `cmd/main stop → start`）。只监听当前配置的一个端口，旧端口不再兼容监听；应用中心入口仍按安装时端口，若要用它打开请保持默认 18899。
 
 ## 权限：root 与非 root 两条路
 

@@ -405,7 +405,7 @@ body.leaving .login-box { opacity:0; transform:scale(.985); }
 ''').encode("utf-8")
 
 
-DEFAULT_PORT = 18899      # manifest 的 service_port：应用中心入口/旧书签都指向它
+DEFAULT_PORT = 18899      # manifest 的 service_port，也是未配置 PORT 时的默认值
 PORT = int(os.environ.get("PORT", str(DEFAULT_PORT)))
 ACCESS_TOKEN = os.environ.get("ACCESS_TOKEN", "").strip()
 AGENT = os.environ.get("S2_AGENT_URL", "http://127.0.0.1:8899")
@@ -7052,24 +7052,8 @@ def main():
     srv = BoundedHTTPServer((bind_host, PORT), Handler)
     sys.stderr.write("S2 硬件控制台 监听 %s:%d (root=%s) 网页访问口令保护=%s\n"
                      % (bind_host, PORT, hwctl.is_root(), bool(ACCESS_TOKEN)))
-    # 改过端口时再兼容监听一次默认端口 18899：
-    #   - manifest 的 service_port 是安装时固定的 18899，应用中心「打开」/反向代理、
-    #     旧书签、手机桌面快捷方式都还指着 18899，主进程改到 18898 后这些入口全落空
-    #     （手机端最常见：入口来自应用中心/快捷方式，电脑是手输新地址所以没事）；
-    #   - 兼容端口与主端口共用同一套 Handler、会话表、失败计数（Cookie 不区分端口，
-    #     在任一端口登录的会话两边都认），旧入口照常可用；
-    #   - 18899 被别的程序占着就跳过（OSError），不影响主端口。
-    if PORT != DEFAULT_PORT:
-        compat = None
-        try:
-            compat = BoundedHTTPServer((bind_host, DEFAULT_PORT), Handler)
-        except OSError as e:
-            sys.stderr.write("默认端口 %d 不可用，未启用兼容监听：%r\n" % (DEFAULT_PORT, e))
-        if compat is not None:
-            threading.Thread(target=compat.serve_forever, kwargs={"poll_interval": 0.5},
-                             daemon=True, name="s2-compat-port").start()
-            sys.stderr.write("兼容监听 %s:%d（原默认端口，旧入口/应用中心入口仍可用）\n"
-                             % (bind_host, DEFAULT_PORT))
+    # 只监听当前配置的一个端口；改端口后旧端口不再自动兼容监听。
+    # 用户口径：不想长期占用 18899，也不希望改端口后仍有两个入口。
     if not ACCESS_TOKEN:
         sys.stderr.write("警告：未设置访问口令，已限制为仅本机访问（127.0.0.1）。"
                          "请在应用设置里重新设置口令后重启。\n")

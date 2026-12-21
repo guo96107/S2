@@ -155,6 +155,12 @@ def verify_package(fp, version):
             raise RuntimeError("release missing members: %s" % sorted(missing))
         manifest = t.extractfile("manifest").read().decode("utf-8")
         app = t.extractfile("app.tgz").read()
+        wizard_files = {}
+        for rel in ("wizard/install", "wizard/config", "wizard/upgrade",
+                    "wizard/uninstall", "wizard/README.md"):
+            if rel not in names:
+                raise RuntimeError("release missing %s" % rel)
+            wizard_files[rel] = t.extractfile(rel).read()
 
     m = re.search(r"(?m)^version\s*=\s*(\S+)\s*$", manifest)
     if not m or m.group(1) != version:
@@ -173,6 +179,13 @@ def verify_package(fp, version):
         raise RuntimeError("release manifest signed version mismatch")
     if fields.get("payload_type") != "app":
         raise RuntimeError("release manifest payload_type != app")
+
+    # 向导与随包说明必须和源码逐字节一致；repack 的 PKG_REPL 漏列会让
+    # 文案只在源码里修改，包内仍是旧版本（0.0.7.78 的 wizard/README.md）。
+    for rel, data in wizard_files.items():
+        src = (W / "pkg" / rel).read_bytes()
+        if data != src:
+            raise RuntimeError("packaged %s is stale" % rel)
 
     with tarfile.open(fileobj=io.BytesIO(app), mode="r:gz", encoding="utf-8") as a:
         names = set(a.getnames())
