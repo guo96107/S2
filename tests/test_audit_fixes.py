@@ -9,6 +9,7 @@
 M4（JOBS 回收）的测试放在 test_script_access.py，那里已经加载了 server 模块。
 """
 import importlib.util
+import json
 import os
 import pathlib
 import shutil
@@ -122,12 +123,78 @@ class ConfigCallbackTests(unittest.TestCase):
         self.assertIn('PORT=19000', text)
         self.assertIn('ACCESS_TOKEN=abcdef123456', text)
 
+    def test_syncs_desktop_entry_port(self):
+        """改端口时同步桌面入口，避免图标仍指向安装时的旧端口。"""
+        self.write_settings('PORT=18899\nACCESS_TOKEN=abcdef123456\n')
+        dest = self.tmp / 'app'
+        ui_dir = dest / 'ui'
+        ui_dir.mkdir(parents=True)
+        cfg = ui_dir / 'config'
+        cfg.write_text('{\n    ".url": {\n        "wocyber_S2.main": {\n'
+                       '            "title": "S2硬件控制",\n'
+                       '            "port": "18899",\n'
+                       '            "url": "/"\n'
+                       '        }\n    }\n}\n', encoding='utf-8')
+        r = self.run_cb(wizard_port='19000', TRIM_APPDEST=dest.as_posix())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(cfg.read_text(encoding='utf-8'))
+        entry = data['.url']['wocyber_S2.main']
+        self.assertEqual(entry['port'], '19000')
+        self.assertEqual(entry['title'], 'S2硬件控制')
+        self.assertEqual(entry['url'], '/')
+
     def test_accepts_new_token(self):
         self.write_settings('PORT=18899\nACCESS_TOKEN=abcdef123456\n')
         r = self.run_cb(wizard_token='newpass_123')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('ACCESS_TOKEN=newpass_123',
                       self.settings.read_text(encoding='utf-8'))
+
+
+class DesktopEntryPortTests(unittest.TestCase):
+    """页面内改端口也要同步桌面入口，不能只改 settings.conf。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = pathlib.Path(self._tmp.name)
+        self.etc = self.tmp / 'etc'
+        self.etc.mkdir()
+        self.dest = self.tmp / 'app'
+        ui_dir = self.dest / 'ui'
+        ui_dir.mkdir(parents=True)
+        self.cfg = ui_dir / 'config'
+        self.cfg.write_text('{\n    ".url": {\n        "wocyber_S2.main": {\n'
+                            '            "title": "S2硬件控制",\n'
+                            '            "port": "18899"\n'
+                            '        }\n    }\n}\n', encoding='utf-8')
+        self.hw = load_hwctl('hwctl_desktop_entry_%d' % id(self))
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_op_set_port_syncs_ui_config(self):
+        class _Fcntl:
+            LOCK_EX = 2
+            LOCK_UN = 8
+
+            @staticmethod
+            def flock(fd, op):
+                return None
+
+        env = {
+            'S2_ETC_DIR': self.etc.as_posix(),
+            'S2_APP_DEST': self.dest.as_posix(),
+            'S2_APP_NAME': 'wocyber_S2',
+        }
+        with patch.object(self.hw, 'fcntl', _Fcntl), patch.dict(os.environ, env):
+            ok, msg = self.hw.op_set_port({'port': 2188})
+        self.assertTrue(ok, msg)
+        self.assertIn('PORT=2188',
+                      (self.etc / 'settings.conf').read_text(encoding='utf-8'))
+        data = json.loads(self.cfg.read_text(encoding='utf-8'))
+        entry = data['.url']['wocyber_S2.main']
+        self.assertEqual(entry['port'], '2188')
+        self.assertEqual(entry['title'], 'S2硬件控制')
 
 
 @unittest.skipUnless(BASH, '需要 bash 才能验证生命周期脚本')

@@ -48,4 +48,28 @@ fi
     [ -n "$LOCK_DRIVERS_OLD" ] && echo "LOCK_DRIVERS=${LOCK_DRIVERS_OLD}"
 } > "${ETC_DIR}/settings.conf"
 chmod 600 "${ETC_DIR}/settings.conf"
+
+# 桌面入口同步：安装时 appcenter 把 ${wizard_port} 写进 ui/config；之后在应用设置
+# 里改端口只写 settings.conf，图标会留在旧端口。这里同步改写 JSON 的 port 字段。
+DEST="${TRIM_APPDEST:-/var/apps/${APP_NAME}}"
+UI_CONFIG=""
+if [ -f "${DEST}/server/server.py" ]; then
+    UI_CONFIG="${DEST}/ui/config"
+elif [ -f "${DEST}/target/server/server.py" ]; then
+    UI_CONFIG="${DEST}/target/ui/config"
+elif [ -d "${DEST}/ui" ]; then
+    UI_CONFIG="${DEST}/ui/config"
+elif [ -d "${DEST}/target/ui" ]; then
+    UI_CONFIG="${DEST}/target/ui/config"
+fi
+if [ -n "$UI_CONFIG" ] && [ -f "$UI_CONFIG" ]; then
+    ui_tmp="${UI_CONFIG}.tmp.$$"
+    if sed "s/\"port\"[[:space:]]*:[[:space:]]*\"[^\"]*\"/\"port\": \"${PORT}\"/" \
+        "$UI_CONFIG" > "$ui_tmp" && mv "$ui_tmp" "$UI_CONFIG"; then
+        echo "config_callback: 桌面入口端口已同步为 ${PORT}" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    else
+        rm -f "$ui_tmp"
+        echo "config_callback: 桌面入口端口同步失败" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    fi
+fi
 exit 0

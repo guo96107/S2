@@ -3671,15 +3671,44 @@ def op_restore_all(params):
     return ok, "配置已回原生默认；" + msg
 
 
+def _update_desktop_entry_port(port):
+    """同步桌面入口 ui/config 的端口，让 fnOS 桌面图标跟随运行时端口。
+
+    安装 / 升级时 appcenter 会把 `${wizard_port}` 替换成向导端口；之后在页面或
+    应用设置里改端口只写 settings.conf，不会回写 ui/config，图标就会留在旧端口。
+    这里在改端口时同步改写该 JSON 的 port 字段，保持其它字段不变。
+    """
+    root = _app_content_root()
+    if not root:
+        return False, "未找到应用内容目录"
+    path = os.path.join(root, "ui", "config")
+    if not os.path.isfile(path):
+        return False, "桌面入口配置不存在：%s" % path
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        entry = data.get(".url", {}).get("wocyber_S2.main")
+        if not isinstance(entry, dict):
+            return False, "桌面入口配置格式异常"
+        entry["port"] = str(port)
+        _atomic_write(path, json.dumps(data, ensure_ascii=False, indent=4) + "\n")
+        return True, path
+    except Exception as exc:
+        return False, str(exc)
+
+
 def op_set_port(params):
-    """改应用自身端口：写 settings.conf 再由 server 触发重启"""
+    """改应用自身端口：写 settings.conf + 同步桌面入口，再由 server 触发重启"""
     port = safe_int(params.get("port", 0), 0)
     if port < 1 or port > 65535:
         return False, "端口非法"
     etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
     settings = os.path.join(etc, "settings.conf")
     write_kv(settings, {"PORT": port})
-    return True, "端口已写入 %d，正在重启应用…" % port
+    desktop_ok, desktop_msg = _update_desktop_entry_port(port)
+    if desktop_ok:
+        return True, "端口已写入 %d，桌面入口已同步，正在重启应用…" % port
+    return True, "端口已写入 %d，正在重启应用…（桌面入口同步失败：%s）" % (port, desktop_msg)
 
 
 # ---------------- 补丁模块（可插拔，运行时发现） ----------------
