@@ -100,6 +100,19 @@ if [ -n "$AGENT_SRC" ] && [ -f "$AGENT_SRC/s2hw-daemon.py" ]; then
 else
     echo "!! 未找到 s2hw-daemon（$AGENT_SRC），沿用现有版本" >> "$VAR_DIR/server.log" 2>/dev/null
 fi
+# 0.0.7.77：共享温度模块随守护同版本更新；只改单文件守护会留下旧策略。
+MODULE_CHANGED=0
+if [ -n "$AGENT_SRC" ] && [ -f "$AGENT_SRC/hw_temp.py" ]; then
+    mkdir -p /usr/local/lib/s2hwctl 2>/dev/null
+    if [ ! -f /usr/local/lib/s2hwctl/hw_temp.py ] \
+       || ! cmp -s "$AGENT_SRC/hw_temp.py" /usr/local/lib/s2hwctl/hw_temp.py; then
+        install -m 0644 "$AGENT_SRC/hw_temp.py" /usr/local/lib/s2hwctl/hw_temp.py 2>/dev/null \
+            && MODULE_CHANGED=1 \
+            && echo "==> hw_temp.py 已更新（/usr/local/lib/s2hwctl）" >> "$VAR_DIR/server.log" 2>/dev/null
+    fi
+else
+    echo "!! 未找到 hw_temp.py（$AGENT_SRC），沿用现有版本" >> "$VAR_DIR/server.log" 2>/dev/null
+fi
 if [ ! -f /etc/s2hwctl/fan.conf ]; then
     printf 'POLICY=curve\nMODE=auto\nTEMP_PROFILE=quiet\nFAN_UI_MODE=quiet\nHDD_T1=42\nHDD_T2=48\nHDD_T3=52\nHDD_T4=55\nHDD_D2=30\nHDD_D3=70\nCPU_T1=60\nCPU_T2=65\nCPU_T3=72\nCPU_T4=80\nCPU_D2=30\nCPU_D3=70\n' > /etc/s2hwctl/fan.conf
 fi
@@ -139,13 +152,13 @@ if [ -d /run/systemd/system ]; then
         fi
     done
     [ "${#_DISABLE_TIMERS[@]}" -gt 0 ] && systemctl disable --now "${_DISABLE_TIMERS[@]}" >/dev/null 2>&1 || true
-    # 0.0.6.8：unit 没变就不 reload；守护内容没变且服务在跑就不 restart。
+    # 0.0.6.8：unit 没变就不 reload；守护与共享模块都没变且服务在跑就不 restart。
     [ "$UNIT_CHANGED" = "1" ] && systemctl daemon-reload >/dev/null 2>&1
     # 先 enable 再 restart：即便这一拍重启失败，开机也会自己拉起来。
     systemctl enable s2hw-daemon >/dev/null 2>&1
     DAEMON_ACTIVE=0
     systemctl is-active --quiet s2hw-daemon && DAEMON_ACTIVE=1
-    if [ "$DAEMON_CHANGED" = "1" ] || [ "$DAEMON_ACTIVE" != "1" ]; then
+    if [ "$DAEMON_CHANGED" = "1" ] || [ "$MODULE_CHANGED" = "1" ] || [ "$DAEMON_ACTIVE" != "1" ]; then
         systemctl restart s2hw-daemon >/dev/null 2>&1
         DAEMON_ACTIVE=0
         systemctl is-active --quiet s2hw-daemon && DAEMON_ACTIVE=1

@@ -168,6 +168,9 @@ say "兜底交还完成：风扇 / 电源灯 / 盘位灯 / 蜂鸣器 / 标记 / 
     || /usr/local/sbin/s2-power-schedule.sh clear >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/s2hw-daemon.service
 rm -f /usr/local/bin/s2hw-daemon
+# 0.0.7.77：守护单文件的共享温度模块随本应用卸载；空目录才回收。
+rm -f /usr/local/lib/s2hwctl/hw_temp.py
+rmdir /usr/local/lib/s2hwctl 2>/dev/null || true
 rm -f /usr/local/bin/s2hwctl-cli
 rm -f /usr/local/sbin/s2-power-schedule.sh
 rm -f /usr/local/sbin/s2-power-wake.sh
@@ -186,6 +189,8 @@ if [ -x /usr/local/sbin/s2-led-glow.sh ]; then
     sh /usr/local/sbin/s2-led-glow.sh --revert >>"$LOG" 2>&1 || true
     say "开关机声光特效：已随卸载撤除，声光效果交回系统"
 fi
+# 20 号脚本 2.0.0 的关机末段兜底静音：脚本缺失时也兜底删掉，避免卸载后残留
+rm -f /lib/systemd/system-shutdown/s2-beep-off.sh 2>/dev/null || true
 # 清掉升级遗留的特效标记备份：真卸载后不应被下次全新安装误恢复。
 # 升级链路（install-local）走的 uninstall 也会执行这里，但升级前 hwctl 刚写过
 # 备份、紧随的安装阶段会用 cmd/main arm_glow 恢复；若在这里删掉备份，升级恢复就断了。

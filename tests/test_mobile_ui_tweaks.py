@@ -71,7 +71,7 @@ class MobileUITweaksTests(unittest.TestCase):
     def test_versioned_assets_are_bumped(self):
         self.assertIn('href="style.css?v=317"', self.html)
         self.assertIn('href="linear-design.css?v=349"', self.html)
-        self.assertIn('src="app.js?v=406"', self.html)
+        self.assertIn('src="app.js?v=408"', self.html)
         self.assertNotIn('href="style.css?v=311"', self.html)
         self.assertNotIn('href="linear-design.css?v=279"', self.html)
         self.assertNotIn('src="app.js?v=357"', self.html)

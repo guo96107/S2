@@ -29,6 +29,7 @@ class TemperatureFallbackTests(unittest.TestCase):
         with mock.patch.object(self.hwctl, "read_kv", return_value={
             "cpu_temp": "", "hdd_max_temp": "", "hdd_source": "", "disks": ""
         }), mock.patch.object(self.hwctl, "cpu_temp", return_value=61.6), \
+             mock.patch.object(self.hwctl, "_HDD_TEMP_LAST_SRC", "smartctl"), \
              mock.patch.object(self.hwctl, "hdd_temps", return_value=[("sda", 39.7)]):
             status = self.hwctl.read_fan_status()
         self.assertEqual(status["cpu_temp"], 62)

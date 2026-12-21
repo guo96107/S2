@@ -146,6 +146,20 @@ if [ -n "$AGENT_SRC" ] && [ -f "$AGENT_SRC/s2hw-daemon.py" ]; then
 else
     echo "!! 未找到 s2hw-daemon（$AGENT_SRC），灯 / 风扇只能由内核默认行为接管" >> "$VAR_DIR/server.log" 2>/dev/null
 fi
+# 0.0.7.77：共享硬盘温度模块必须和守护同版本落地。守护装成单文件，
+# 模块放在 /usr/local/lib/s2hwctl；漏装会让 daemon import 失败后退出。
+MODULE_CHANGED=0
+if [ -n "$AGENT_SRC" ] && [ -f "$AGENT_SRC/hw_temp.py" ]; then
+    mkdir -p /usr/local/lib/s2hwctl 2>/dev/null
+    if [ ! -f /usr/local/lib/s2hwctl/hw_temp.py ] \
+       || ! cmp -s "$AGENT_SRC/hw_temp.py" /usr/local/lib/s2hwctl/hw_temp.py; then
+        install -m 0644 "$AGENT_SRC/hw_temp.py" /usr/local/lib/s2hwctl/hw_temp.py 2>/dev/null \
+            && MODULE_CHANGED=1 \
+            && echo "==> hw_temp.py 已安装（/usr/local/lib/s2hwctl）" >> "$VAR_DIR/server.log" 2>/dev/null
+    fi
+else
+    echo "!! 未找到 hw_temp.py（$AGENT_SRC），硬盘温度读取将退化为不可用" >> "$VAR_DIR/server.log" 2>/dev/null
+fi
 
 # 首次安装写一份默认曲线；已有配置原样保留（升级不覆盖用户策略）
 if [ ! -f /etc/s2hwctl/fan.conf ]; then
@@ -230,9 +244,9 @@ fi
 # s2-power-led.service 已退场，唯一该跑的就是 s2hw-daemon）。
 # 旧值仍写进 settings.conf 只为兼容 config_callback 的读取，不参与任何判断。
 if [ -d /run/systemd/system ]; then
-    # 0.0.6.8：unit 文件没变就不 reload；守护内容没变且服务在跑就不 restart。
+    # 0.0.6.8：unit 文件没变就不 reload；守护与共享模块都没变且服务在跑就不 restart。
     [ "$UNIT_CHANGED" = "1" ] && systemctl daemon-reload >/dev/null 2>&1
-    if [ "$DAEMON_CHANGED" = "1" ]; then
+    if [ "$DAEMON_CHANGED" = "1" ] || [ "$MODULE_CHANGED" = "1" ]; then
         # 文件变更时确保开机启用并重启进程，无需先 is-active 再决定动作。
         systemctl enable s2hw-daemon >/dev/null 2>&1
         systemctl restart s2hw-daemon >/dev/null 2>&1

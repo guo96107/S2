@@ -21,6 +21,7 @@ class TwoDiskSlotsTests(unittest.TestCase):
         cls.html = (PUBLIC / "index.html").read_text(encoding="utf-8")
         cls.hwctl = (ROOT / "s2hwctl" / "app" / "server" / "hwctl.py").read_text(encoding="utf-8")
         cls.daemon = (ROOT / "s2hwctl" / "app" / "agent" / "s2hw-daemon.py").read_text(encoding="utf-8")
+        cls.shared_temp = (ROOT / "s2hwctl" / "app" / "agent" / "hw_temp.py").read_text(encoding="utf-8")
         cls.uninstall = (ROOT / "s2hwctl" / "pkg" / "cmd" / "uninstall_callback").read_text(encoding="utf-8")
         cls.preview = (ROOT / "tools" / "preview_server.py").read_text(encoding="utf-8")
 
@@ -51,7 +52,8 @@ class TwoDiskSlotsTests(unittest.TestCase):
             r'SATA_LABEL_RE = re.compile(r"^(?:sata|hdd|disk)([12]?):(green|red|blue)$")',
             self.daemon,
         )
-        self.assertIn('HDD_DEVS = ("sda", "sdb")', self.daemon)
+        self.assertIn('HDD_DEVS = hw_temp.HDD_DEVS', self.daemon)
+        self.assertIn('HDD_DEVS = ("sda", "sdb")', self.shared_temp)
         self.assertIn('if slot not in ("1", "2"):', self.daemon)
         self.assertIn('if name not in ("sda", "sdb"):', self.daemon)
         self.assertIn("return out[:2]", self.daemon)

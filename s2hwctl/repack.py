@@ -3,6 +3,9 @@ import gzip, hashlib, io, re, sys, tarfile, time
 from pathlib import Path
 
 W = Path(__file__).parent
+if str(W) not in sys.path:
+    sys.path.insert(0, str(W))
+import sign_update  # noqa: E402  清单 ed25519 签名（checksum 更新后重签）
 SRC = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
 NOW = int(time.time())
@@ -12,6 +15,19 @@ NOW = int(time.time())
 # 会随基础包原样带进新包（0.0.7.75 曾因此把已删的 apple-design.css 打进包）。
 APP_DROP = {
     "server/public/apple-design.css",
+}
+
+# 旧版 app.tgz 里不存在、需要随包新增的文件（只增不改：已有文件走 APP_REPL）。
+# 漏列会让新模块代码只在源码里、打不进包，设备升级后 import 直接失败。
+APP_ADD = {
+    n: W / "app" / n for n in (
+        "agent/hw_temp.py",
+        "server/ed25519.py",
+        "server/s2update_sig.py",
+        "server/s2update_runner.py",
+        "server/s2post.py",
+        "server/s2update_pubkey.txt",
+    )
 }
 
 APP_REPL = {n: W / "app" / n for n in (
@@ -65,7 +81,7 @@ PKG_REPL = {
     "manifest": W / "pkg/manifest",
 }
 
-for p in list(APP_REPL.values()) + list(PKG_REPL.values()):
+for p in list(APP_REPL.values()) + list(PKG_REPL.values()) + list(APP_ADD.values()):
     if b"\r\n" in p.read_bytes():
         sys.exit(f"CRLF found in {p}")
 
@@ -135,13 +151,18 @@ if not m_ver:
     sys.exit("manifest has no version")
 APP_VERSION = m_ver.group(1)
 
+add_map = {"server/VERSION": (APP_VERSION + "\n").encode("utf-8")}
+for name, p in APP_ADD.items():
+    add_map[name] = p.read_bytes()
 new_app = gz(rebuild(app_tgz, {k: v.read_bytes() for k, v in APP_REPL.items()},
-                     add={"server/VERSION": (APP_VERSION + "\n").encode("utf-8")},
-                     drop=APP_DROP))
+                     add=add_map, drop=APP_DROP))
 md5 = hashlib.md5(new_app).hexdigest()
 
 manifest = re.sub(r"(?m)^checksum=.*$", f"checksum={md5}", manifest)
 PKG_REPL["manifest"].write_bytes(manifest.encode("utf-8"))
+# 签名覆盖 manifest 全部字段（含 checksum），必须在 checksum 改写之后重签，
+# 否则包里仍是旧 checksum 的签名，设备侧验签必失败。
+sign_update.sign_file(str(PKG_REPL["manifest"]))
 
 pkg = {k: v.read_bytes() for k, v in PKG_REPL.items()}
 pkg["app.tgz"] = new_app

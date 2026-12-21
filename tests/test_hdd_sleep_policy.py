@@ -1,4 +1,4 @@
-"""Regression tests for per-drive, no-wake HDD temperature collection."""
+"""Regression tests: daemon and server use the same no-wake HDD temp policy."""
 import importlib.util
 import pathlib
 import sys
@@ -25,43 +25,88 @@ class HddSleepPolicyTests(unittest.TestCase):
     def setUpClass(cls):
         cls.daemon = load_module("hdd_sleep_daemon_test", DAEMON_PATH)
         cls.hwctl = load_module("hdd_sleep_hwctl_test", HWCTL_PATH)
+        # Both modules import the same hw_temp object; patching it covers both ends.
+        cls.shared = cls.daemon.hw_temp
+        assert cls.shared is cls.hwctl.hw_temp
 
     def setUp(self):
-        self.daemon.HDD_TEMP_CACHE.clear()
-        self.hwctl._HDD_TEMP_CACHE.clear()
+        self.shared.HDD_TEMP_CACHE.clear()
+        self.shared.HDD_TEMP_LAST_SRC = "none"
+        self.shared.HDD_POWER_STATES.clear()
+        self.shared._IO_LAST.clear()
 
-    def test_daemon_sleeping_drive_uses_its_cache_without_temperature_probe(self):
-        self.daemon.HDD_TEMP_CACHE["sda"] = {"t": 1, "val": 44.0}
-        with mock.patch.object(self.daemon.os.path, "exists", side_effect=lambda p: p == "/dev/sda"), \
-             mock.patch.object(self.daemon, "disk_power", return_value="standby"), \
-             mock.patch.object(self.daemon, "_smartctl_hdd_temp") as smart, \
-             mock.patch.object(self.daemon.glob, "glob", return_value=[]):
+    def test_daemon_sleeping_drive_uses_cache_without_temperature_probe(self):
+        self.shared.HDD_TEMP_CACHE["sda"] = {"t": 1, "val": 44.0, "src": "hwmon"}
+        with mock.patch.object(self.shared.os.path, "exists",
+                               side_effect=lambda p: p == "/dev/sda"), \
+             mock.patch.object(self.shared, "disk_power", return_value="standby"), \
+             mock.patch.object(self.shared, "smartctl_hdd_temp") as smart, \
+             mock.patch.object(self.shared, "drivetemp_hdd_temp") as hwmon, \
+             mock.patch.object(self.shared, "disk_io_active") as io:
             temps = self.daemon.hdd_temps()
         smart.assert_not_called()
+        hwmon.assert_not_called()
+        io.assert_not_called()
         self.assertEqual(temps, [("sda", 44.0)])
         self.assertEqual(self.daemon.HDD_TEMP_LAST_SRC, "cached")
 
-    def test_daemon_reads_each_active_drive_and_returns_both_for_max_selection(self):
+    def test_daemon_reads_each_active_drive_and_prefers_hwmon(self):
+        values = {"sda": 46.0, "sdb": 52.0}
+        with mock.patch.object(self.shared.os.path, "exists",
+                               side_effect=lambda p: p in ("/dev/sda", "/dev/sdb")), \
+             mock.patch.object(self.shared, "disk_power", return_value="active"), \
+             mock.patch.object(self.shared, "drivetemp_hdd_temp",
+                               side_effect=lambda dev: values[dev]), \
+             mock.patch.object(self.shared, "smartctl_hdd_temp") as smart, \
+             mock.patch.object(self.shared, "disk_io_active", return_value=True):
+            temps = self.daemon.hdd_temps()
+        self.assertEqual(temps, [("sda", 46.0), ("sdb", 52.0)])
+        self.assertEqual(max(t for _, t in temps), 52.0)
+        self.assertEqual(self.daemon.HDD_TEMP_LAST_SRC, "hwmon")
+        smart.assert_not_called()
+
+    def test_daemon_falls_back_to_smart_when_hwmon_missing(self):
         values = {"sda": 37.0, "sdb": 46.0}
-        with mock.patch.object(self.daemon.os.path, "exists", side_effect=lambda p: p in ("/dev/sda", "/dev/sdb")), \
-             mock.patch.object(self.daemon, "disk_power", return_value="active"), \
-             mock.patch.object(self.daemon, "_smartctl_hdd_temp", side_effect=lambda dev: values[dev]), \
-             mock.patch.object(self.daemon.glob, "glob", return_value=[]):
+        with mock.patch.object(self.shared.os.path, "exists",
+                               side_effect=lambda p: p in ("/dev/sda", "/dev/sdb")), \
+             mock.patch.object(self.shared, "disk_power", return_value="active"), \
+             mock.patch.object(self.shared, "drivetemp_hdd_temp", return_value=None), \
+             mock.patch.object(self.shared, "smartctl_hdd_temp",
+                               side_effect=lambda dev: values[dev]), \
+             mock.patch.object(self.shared, "disk_io_active", return_value=True):
             temps = self.daemon.hdd_temps()
         self.assertEqual(temps, [("sda", 37.0), ("sdb", 46.0)])
-        self.assertEqual(max(t for _, t in temps), 46.0)
+        self.assertEqual(self.daemon.HDD_TEMP_LAST_SRC, "smartctl")
 
     def test_server_fallback_never_reads_smartctl_or_hwmon_for_standby_drive(self):
-        self.hwctl._HDD_TEMP_CACHE["sda"] = {"t": 1, "val": 43.0}
-        completed = mock.Mock(stdout=" drive state is: standby\n")
-        with mock.patch.object(self.hwctl.os.path, "exists", side_effect=lambda p: p == "/dev/sda"), \
-             mock.patch.object(self.hwctl.subprocess, "run", return_value=completed) as run, \
-             mock.patch.object(self.hwctl.glob, "glob") as glob:
+        self.shared.HDD_TEMP_CACHE["sda"] = {"t": 1, "val": 43.0, "src": "smartctl"}
+        with mock.patch.object(self.shared.os.path, "exists",
+                               side_effect=lambda p: p == "/dev/sda"), \
+             mock.patch.object(self.shared, "disk_power", return_value="standby"), \
+             mock.patch.object(self.shared.subprocess, "run") as run, \
+             mock.patch.object(self.shared, "smartctl_hdd_temp") as smart, \
+             mock.patch.object(self.shared, "drivetemp_hdd_temp") as hwmon, \
+             mock.patch.object(self.shared, "disk_io_active") as io:
             temps = self.hwctl.hdd_temps()
         self.assertEqual(temps, [("sda", 43.0)])
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0][:2], ["hdparm", "-C"])
-        glob.assert_not_called()
+        self.assertEqual(self.hwctl._HDD_TEMP_LAST_SRC, "cached")
+        run.assert_not_called()
+        smart.assert_not_called()
+        hwmon.assert_not_called()
+        io.assert_not_called()
+
+    def test_both_ends_share_source_mirror(self):
+        with mock.patch.object(self.shared.os.path, "exists",
+                               side_effect=lambda p: p == "/dev/sda"), \
+             mock.patch.object(self.shared, "disk_power", return_value="active"), \
+             mock.patch.object(self.shared, "drivetemp_hdd_temp", return_value=36.0), \
+             mock.patch.object(self.shared, "smartctl_hdd_temp") as smart, \
+             mock.patch.object(self.shared, "disk_io_active", return_value=True):
+            self.daemon.hdd_temps()
+            self.assertEqual(self.daemon.HDD_TEMP_LAST_SRC, "hwmon")
+            self.hwctl.hdd_temps()
+            self.assertEqual(self.hwctl._HDD_TEMP_LAST_SRC, "hwmon")
+        smart.assert_not_called()
 
 
 if __name__ == "__main__":

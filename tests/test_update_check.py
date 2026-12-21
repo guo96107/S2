@@ -47,6 +47,17 @@ class UpdateCheckTests(unittest.TestCase):
             cls.hw = mod
         cls.hw.UPDATE_DIR = str(base / 'updates')
         cls.hw.UPDATE_LOG = str(base / 'updates' / 'install.log')
+        # 测试用 ed25519 密钥对：清单用测试私钥签，公钥写临时文件经
+        # S2_UPDATE_PUBKEY 覆盖内置公钥，验证真实验签链路。
+        cls.seed = bytes(range(32))
+        cls.pub_hex = cls.hw.s2update_sig.ed25519.publickey(cls.seed).hex()
+        cls.pub_file = base / 'test_pubkey.txt'
+        cls.pub_file.write_text(cls.pub_hex + '\n', encoding='utf-8')
+        cls.other_seed = bytes(range(32, 64))
+        cls.other_pub = base / 'other_pubkey.txt'
+        cls.other_pub.write_text(
+            cls.hw.s2update_sig.ed25519.publickey(cls.other_seed).hex() + '\n',
+            encoding='utf-8')
 
     @classmethod
     def tearDownClass(cls):
@@ -59,7 +70,10 @@ class UpdateCheckTests(unittest.TestCase):
             else:
                 p.unlink()
         # 固定当前版本为 0.0.7.64，避免随 manifest 版本变化而失配
-        self._env = patch.dict(os.environ, {'S2_APP_VERSION': '0.0.7.64'})
+        self._env = patch.dict(os.environ, {
+            'S2_APP_VERSION': '0.0.7.64',
+            'S2_UPDATE_PUBKEY': str(self.pub_file),
+        })
         self._env.start()
 
     def tearDown(self):
@@ -131,7 +145,8 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIn('检查更新失败', r['msg'])
 
     # ---- 升级包校验 ----
-    def _make_fpk(self, path, version='0.0.7.65', bad_checksum=False):
+    def _make_fpk(self, path, version='0.0.7.65', bad_checksum=False,
+                  payload_type='app', sign=True, tamper=None):
         os.makedirs(os.path.dirname(str(path)), exist_ok=True)
         app = io.BytesIO()
         with tarfile.open(fileobj=app, mode='w:gz') as t:
@@ -143,10 +158,19 @@ class UpdateCheckTests(unittest.TestCase):
         md5 = hashlib.md5(app_bytes).hexdigest()
         if bad_checksum:
             md5 = '0' * 32
-        man = ('appname = wocyber_S2\nversion = %s\nchecksum=%s\n' % (version, md5)).encode()
+        lines = ['appname = wocyber_S2', 'version = %s' % version]
+        if payload_type is not None:
+            lines.append('payload_type = %s' % payload_type)
+        lines.append('checksum=%s' % md5)
+        man = ('\n'.join(lines) + '\n')
+        if sign:
+            man = self.hw.s2update_sig.sign_manifest_text(man, self.seed)
+        if tamper == 'version':
+            man = man.replace('version = %s' % version, 'version = 9.9.9.9')
         cmd = b'#!/bin/bash\nexit 0\n'
         with tarfile.open(path, 'w:gz') as t:
-            for name, data in (('manifest', man), ('app.tgz', app_bytes), ('cmd/main', cmd)):
+            for name, data in (('manifest', man.encode()),
+                               ('app.tgz', app_bytes), ('cmd/main', cmd)):
                 ti = tarfile.TarInfo(name)
                 ti.size = len(data)
                 t.addfile(ti, io.BytesIO(data))
@@ -167,6 +191,51 @@ class UpdateCheckTests(unittest.TestCase):
         junk.write_bytes(b'not a tar')
         ok, why = self.hw._verify_update_fpk(junk, '0.0.7.65')
         self.assertFalse(ok)
+
+    def test_verify_fpk_rejects_unsigned_tampered_and_wrong_payload(self):
+        unsigned = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'unsigned.fpk',
+                                  sign=False)
+        ok, why = self.hw._verify_update_fpk(unsigned, '0.0.7.65')
+        self.assertFalse(ok)
+        self.assertIn('签名', why)
+        tampered = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'tampered.fpk',
+                                  tamper='version')
+        ok, why = self.hw._verify_update_fpk(tampered, '9.9.9.9')
+        self.assertFalse(ok)
+        self.assertIn('签名校验失败', why)
+        wrong_type = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'wrongtype.fpk',
+                                    payload_type='system')
+        ok, why = self.hw._verify_update_fpk(wrong_type, '0.0.7.65')
+        self.assertFalse(ok)
+        self.assertIn('载荷类型', why)
+        no_type = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'notype.fpk',
+                                 payload_type=None)
+        ok, why = self.hw._verify_update_fpk(no_type, '0.0.7.65')
+        self.assertFalse(ok)
+        self.assertIn('载荷类型', why)
+        # 换了公钥（非签名私钥对应的公钥）→ 验签失败
+        with patch.dict(os.environ, {'S2_UPDATE_PUBKEY': str(self.other_pub)}):
+            good = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'good2.fpk')
+            ok, why = self.hw._verify_update_fpk(good, '0.0.7.65')
+        self.assertFalse(ok)
+        self.assertIn('签名校验失败', why)
+
+    def test_verify_fpk_fail_closed_when_pubkey_missing_or_bad(self):
+        good = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'good3.fpk')
+        with patch.dict(os.environ, {'S2_UPDATE_PUBKEY':
+                                     str(self.base / 'no_such_pubkey.txt')}):
+            ok, why = self.hw._verify_update_fpk(good, '0.0.7.65')
+            self.assertFalse(ok)
+            self.assertIn('公钥', why)
+            r = self.hw.update_check()
+            self.assertFalse(r['ok'])
+            self.assertIn('公钥', r['msg'])
+        bad_pub = self.base / 'bad_pubkey.txt'
+        bad_pub.write_text('zzzz\n', encoding='utf-8')
+        with patch.dict(os.environ, {'S2_UPDATE_PUBKEY': str(bad_pub)}):
+            r = self.hw.update_check()
+            self.assertFalse(r['ok'])
+            self.assertIn('公钥', r['msg'])
 
     def test_download_rejects_bad_url_and_name(self):
         with self.assertRaises(ValueError):
@@ -260,44 +329,304 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIn("手动下载", r["msg"])
 
     # ---- 安装 ----
-    def test_install_runs_appcenter_cli_detached(self):
-        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
-        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+    def _fake_backup(self):
+        d = self.base / 'fake-backup'
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+        (d / 'update_runner.py').write_text('# runner\n', encoding='utf-8')
+        return str(d)
+
+    def _install_patches(self, fpk, backup_dir, env_file='', volume='4'):
         calls = {}
 
-        def fake_popen(cmd, **kw):
-            calls['cmd'] = cmd
-            calls['kw'] = kw
-            return object()
+        def fake_launch(job_path, log_path, runner_path):
+            calls['launch_args'] = (job_path, log_path, runner_path)
+            calls['launch'] = {'mode': 'systemd-run', 'unit': 's2-update-test'}
+            return calls['launch']
 
+        patches = [
+            patch.object(self.hw, 'update_check', lambda: {
+                'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
+                'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
+                          'url': 'https://github.com/a/x.fpk'}}),
+            patch.object(self.hw, '_update_download', lambda a, d: str(fpk)),
+            patch.object(self.hw, '_update_volume', lambda: volume),
+            patch.object(self.hw, '_update_wizard_env', lambda: env_file),
+            patch.object(self.hw, '_backup_for_upgrade', lambda to='': backup_dir),
+            patch.object(self.hw, '_update_launch', fake_launch),
+            patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'),
+        ]
+        return patches, calls
+
+    def test_install_runs_runner_with_install_local_job(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        backup = self._fake_backup()
         env_file = str(Path(self.hw.UPDATE_DIR) / 'wizard.env')
+        Path(env_file).write_text('wizard_port=18899\n', encoding='utf-8')
+        patches, calls = self._install_patches(fpk, backup, env_file=env_file)
+        for p in patches:
+            p.start()
+        try:
+            r = self.hw.update_install()
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['launch']['mode'], 'systemd-run')
+        # 作业文件写全：install-local（-d 解包目录 / -e 向导 / -v 卷号 / -a yes）、
+        # start 命令、备份目录、结果与日志路径、收尾标记路径。
+        job_path = Path(self.hw.UPDATE_DIR) / self.hw.UPDATE_JOB_NAME
+        job = json.loads(job_path.read_text(encoding='utf-8'))
+        cmd = job['cmd']
+        self.assertEqual(cmd[0], '/usr/bin/appcenter-cli')
+        self.assertIn('install-local', cmd)
+        self.assertIn(os.path.join(self.hw.UPDATE_DIR, 'unpacked'), cmd)
+        self.assertIn('-e', cmd)
+        self.assertIn(env_file, cmd)
+        self.assertIn('-v', cmd)
+        self.assertEqual(cmd[cmd.index('-v') + 1], '4')
+        self.assertIn('-a', cmd)
+        self.assertEqual(cmd[cmd.index('-a') + 1], 'yes')
+        self.assertEqual(job['start_cmd'][1:], ['start', 'wocyber_S2'])
+        self.assertEqual(job['backup_dir'], backup)
+        self.assertEqual(job['to_version'], '0.0.7.65')
+        self.assertEqual(job['from_version'], '0.0.7.64')
+        self.assertTrue(job['result_path'].endswith(self.hw.UPDATE_RESULT_NAME))
+        self.assertTrue(job['post_pending'].endswith(self.hw.UPDATE_POST_PENDING_NAME))
+        # 收尾标记 post-pending.json 与作业同时落盘
+        pp = Path(self.hw.UPDATE_DIR) / self.hw.UPDATE_POST_PENDING_NAME
+        pending = json.loads(pp.read_text(encoding='utf-8'))
+        self.assertEqual(pending['version'], '0.0.7.65')
+        self.assertEqual(pending['stage'], os.path.join(self.hw.UPDATE_DIR, 'unpacked'))
+        # 执行器来自备份目录（应用目录升级期间会被卸载清空）
+        self.assertEqual(calls['launch_args'][0], str(job_path))
+        self.assertTrue(calls['launch_args'][2].endswith('update_runner.py'))
+        self.assertEqual(calls['launch_args'][2], os.path.join(backup, 'update_runner.py'))
+
+    def test_launch_failure_cleans_pending_and_credentials(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        backup = self._fake_backup()
+        env_file = str(Path(self.hw.UPDATE_DIR) / 'wizard.env')
+        Path(env_file).write_text('wizard_port=18899\n', encoding='utf-8')
+        patches, _calls = self._install_patches(fpk, backup, env_file=env_file)
+        for p in patches:
+            p.start()
+        launch_fail = patch.object(self.hw, '_update_launch',
+                                   side_effect=RuntimeError('boom'))
+        launch_fail.start()
+        try:
+            r = self.hw.update_install()
+        finally:
+            launch_fail.stop()
+            for p in reversed(patches):
+                p.stop()
+        self.assertFalse(r['ok'])
+        self.assertIn('启动安装失败', r['msg'])
+        for rel in (self.hw.UPDATE_POST_PENDING_NAME, self.hw.UPDATE_JOB_NAME,
+                    self.hw.UPDATE_RESULT_NAME, 'wizard.env'):
+            self.assertFalse((Path(self.hw.UPDATE_DIR) / rel).exists(), rel)
+
+    def test_install_without_volume_or_env_omits_flags(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        backup = self._fake_backup()
+        patches, _calls = self._install_patches(fpk, backup, env_file='', volume='')
+        for p in patches:
+            p.start()
+        try:
+            r = self.hw.update_install()
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertTrue(r['ok'], r)
+        job = json.loads((Path(self.hw.UPDATE_DIR) / self.hw.UPDATE_JOB_NAME)
+                         .read_text(encoding='utf-8'))
+        self.assertNotIn('-e', job['cmd'])
+        self.assertNotIn('-v', job['cmd'])
+        self.assertEqual(job['env_path'], '')
+
+    def test_install_cancelled_when_backup_fails(self):
+        fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
         with patch.object(self.hw, 'update_check', lambda: {
                 'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
                 'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
                           'url': 'https://github.com/a/x.fpk'}}), \
              patch.object(self.hw, '_update_download', lambda a, d: str(fpk)), \
-             patch.object(self.hw, '_update_volume', lambda: '4'), \
-             patch.object(self.hw, '_update_wizard_env', lambda: env_file), \
-             patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'), \
-             patch('subprocess.Popen', fake_popen):
+             patch.object(self.hw, '_update_unpack',
+                          lambda p, v: os.path.join(self.hw.UPDATE_DIR, 'unpacked')), \
+             patch.object(self.hw, '_backup_glow_for_upgrade', lambda: ''), \
+             patch.object(self.hw, '_backup_for_upgrade', lambda to='': ''), \
+             patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'):
             r = self.hw.update_install()
-        self.assertTrue(r['ok'], r)
-        # 包装脚本以独立会话跑：install-local（带 -d 解包目录、-e 向导文件、-v 卷号）
-        # → 删向导文件 → 成功则 appcenter-cli start → 写结束标记。
-        self.assertEqual(calls['cmd'][0:2], ['/bin/sh', '-c'])
-        script = calls['cmd'][2]
-        self.assertIn('install-local -d', script)
-        self.assertIn(os.path.join(self.hw.UPDATE_DIR, 'unpacked'), script)
-        self.assertIn('-e', script)
-        self.assertIn('-v 4', script)
-        self.assertIn('wizard.env', script)
-        self.assertIn('-a yes', script)
-        self.assertIn("rm -f ", script)
-        self.assertIn("start wocyber_S2", script)
-        self.assertIn(self.hw.UPDATE_MARK_INSTALL, script)
-        self.assertIn(self.hw.UPDATE_MARK_START, script)
-        self.assertIn(self.hw.UPDATE_MARK_DONE, script)
-        self.assertTrue(calls['kw'].get('start_new_session'))
+        self.assertFalse(r['ok'])
+        self.assertIn('备份失败', r['msg'])
+        self.assertFalse((Path(self.hw.UPDATE_DIR) / self.hw.UPDATE_JOB_NAME).exists())
+
+    def test_update_launch_prefers_systemd_run_then_falls_back_to_popen(self):
+        job_path = str(Path(self.hw.UPDATE_DIR) / 'job.json')
+        log_path = str(Path(self.hw.UPDATE_DIR) / 'install.log')
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen['cmd'] = cmd
+            return types.SimpleNamespace(returncode=0)
+
+        real_isdir = self.hw.os.path.isdir
+
+        def fake_isdir(p):
+            return True if p == '/run/systemd/system' else real_isdir(p)
+
+        with patch.object(self.hw.os.path, 'isdir', fake_isdir), \
+             patch('shutil.which', lambda n: '/usr/bin/systemd-run' if n == 'systemd-run'
+                   else '/usr/bin/python3'), \
+             patch.object(self.hw.subprocess, 'run', fake_run):
+            launch = self.hw._update_launch(job_path, log_path, '/tmp/runner.py')
+        self.assertEqual(launch['mode'], 'systemd-run')
+        self.assertTrue(launch['unit'].startswith('s2-update-'))
+        self.assertIn('--unit=' + launch['unit'], seen['cmd'])
+        self.assertIn('--collect', seen['cmd'])
+        self.assertIn('--no-block', seen['cmd'])
+        self.assertIn('Type=oneshot', ' '.join(seen['cmd']))
+        self.assertIn('/tmp/runner.py', seen['cmd'])
+        self.assertEqual(seen['cmd'][-2:], ['--job', job_path])
+
+        def boom_run(*a, **kw):
+            raise OSError('systemd-run missing')
+
+        popen_calls = {}
+
+        def fake_popen(cmd, **kw):
+            popen_calls['cmd'] = cmd
+            popen_calls['kw'] = kw
+            return object()
+
+        with patch.object(self.hw.os.path, 'isdir', fake_isdir), \
+             patch('shutil.which', lambda n: '/usr/bin/systemd-run' if n == 'systemd-run'
+                   else '/usr/bin/python3'), \
+             patch.object(self.hw.subprocess, 'run', boom_run), \
+             patch.object(self.hw.subprocess, 'Popen', fake_popen):
+            launch = self.hw._update_launch(job_path, log_path, '/tmp/runner.py')
+        self.assertEqual(launch['mode'], 'popen')
+        self.assertEqual(popen_calls['cmd'][-2:], ['--job', job_path])
+        self.assertTrue(popen_calls['kw'].get('start_new_session'))
+
+    def test_backup_for_upgrade_copies_app_etc_and_system_files(self):
+        app_root = self.base / 'approot'
+        etc = self.base / 'etc-bak'
+        for d in (app_root / 'server', app_root / 'cmd', app_root / 'var',
+                  etc):
+            d.mkdir(parents=True, exist_ok=True)
+        (app_root / 'server' / 'hwctl.py').write_text('new', encoding='utf-8')
+        (app_root / 'cmd' / 'main').write_text('#!/bin/sh\n', encoding='utf-8')
+        (app_root / 'manifest').write_text('version = 0.0.7.64\n', encoding='utf-8')
+        (app_root / 'var' / 'data.txt').write_text('keep out', encoding='utf-8')
+        (app_root / '__pycache__').mkdir(exist_ok=True)
+        (app_root / '__pycache__' / 'x.pyc').write_bytes(b'x')
+        (etc / 'settings.conf').write_text('PORT=18899\n', encoding='utf-8')
+        (etc / 'upgrade-backup').mkdir(exist_ok=True)
+        sys_file = self.base / 's2hw-daemon'
+        sys_file.write_text('bin', encoding='utf-8')
+        glow = self.base / 'glow-installed'
+        glow.write_text('VERSION=2.0.0\n', encoding='utf-8')
+        with patch.dict(os.environ, {'S2_ETC_DIR': str(etc),
+                                     'S2_APP_DEST': str(app_root)}), \
+             patch.object(self.hw, 'GLOW_INSTALLED_MARK', str(glow)), \
+             patch.object(self.hw, 'SYSTEM_BACKUP_FILES', (str(sys_file),)):
+            backup = self.hw._backup_for_upgrade('0.0.7.65')
+        self.assertTrue(backup)
+        b = Path(backup)
+        self.assertEqual((b / 'app' / 'server' / 'hwctl.py').read_text(encoding='utf-8'), 'new')
+        self.assertTrue((b / 'app' / 'cmd' / 'main').is_file())
+        self.assertTrue((b / 'manifest').is_file())
+        self.assertFalse((b / 'app' / 'var').exists())
+        self.assertFalse((b / 'app' / '__pycache__').exists())
+        self.assertEqual((b / 'etc' / 'settings.conf').read_text(encoding='utf-8'),
+                         'PORT=18899\n')
+        self.assertFalse((b / 'etc' / 'upgrade-backup').exists())
+        meta = json.loads((b / 'meta.json').read_text(encoding='utf-8'))
+        self.assertEqual(meta['from_version'], '0.0.7.64')
+        self.assertEqual(meta['to_version'], '0.0.7.65')
+        self.assertEqual(meta['app_root'], os.path.realpath(str(app_root)))
+        self.assertEqual(len(meta['system_files']), 2)
+        self.assertTrue((b / 'update_runner.py').is_file())
+
+    def test_system_backup_includes_shared_temp_module(self):
+        # 0.0.7.77：daemon 依赖的单文件模块必须进入回滚备份，
+        # 否则从 0.0.7.77 升级失败时会把新模块留下、旧 daemon 读不到旧策略。
+        self.assertIn('/usr/local/lib/s2hwctl/hw_temp.py',
+                      self.hw.SYSTEM_BACKUP_FILES)
+
+    def test_backup_supports_split_app_and_pkg_layout(self):
+        content = self.base / 'vol' / 'appcenter' / 'wocyber_S2'
+        pkg = self.base / 'var' / 'apps' / 'wocyber_S2'
+        etc = self.base / 'etc-split'
+        (content / 'server').mkdir(parents=True)
+        (content / 'config').mkdir()
+        (pkg / 'cmd').mkdir(parents=True)
+        (pkg / 'wizard').mkdir()
+        (pkg / 'config').mkdir()
+        etc.mkdir()
+        (content / 'server' / 'server.py').write_text('# new\n', encoding='utf-8')
+        (content / 'server' / 's2post.py').write_text('# new\n', encoding='utf-8')
+        (content / 'config' / 'privilege').write_text('run-as: root\n', encoding='utf-8')
+        (pkg / 'manifest').write_text('version = 0.0.7.75\n', encoding='utf-8')
+        (pkg / 'cmd' / 'main').write_text('#!/bin/sh\n', encoding='utf-8')
+        (pkg / 'wizard' / 'install').write_text('#!/bin/sh\n', encoding='utf-8')
+        (pkg / 'config' / 'resource').write_text('data-share\n', encoding='utf-8')
+        (etc / 'settings.conf').write_text('PORT=18899\n', encoding='utf-8')
+        with patch.dict(os.environ, {
+                'S2_ETC_DIR': str(etc),
+                'S2_APP_DEST': str(content),
+                'S2_APP_CMD': str(pkg / 'cmd' / 'main')}), \
+             patch.object(self.hw, 'GLOW_INSTALLED_MARK', str(self.base / 'nope')), \
+             patch.object(self.hw, 'SYSTEM_BACKUP_FILES', ()):
+            backup = self.hw._backup_for_upgrade('0.0.7.76')
+        self.assertTrue(backup)
+        b = Path(backup)
+        self.assertEqual((b / 'app' / 'server' / 'server.py').read_text(encoding='utf-8'),
+                         '# new\n')
+        self.assertTrue((b / 'app' / 'config' / 'privilege').is_file())
+        self.assertFalse((b / 'app' / 'manifest').exists(),
+                         'manifest 在包根目录，不在应用内容目录')
+        self.assertTrue((b / 'manifest').is_file())
+        self.assertTrue((b / 'cmd' / 'main').is_file())
+        self.assertTrue((b / 'wizard' / 'install').is_file())
+        self.assertTrue((b / 'config' / 'resource').is_file())
+        meta = json.loads((b / 'meta.json').read_text(encoding='utf-8'))
+        self.assertEqual(meta['app_root'], os.path.realpath(str(content)))
+        self.assertEqual(meta['pkg_root'], os.path.realpath(str(pkg)))
+
+    def test_backup_for_upgrade_fails_cleanly_without_app_root(self):
+        etc = self.base / 'etc-bak-none'
+        etc.mkdir(exist_ok=True)
+        with patch.dict(os.environ, {'S2_ETC_DIR': str(etc),
+                                     'S2_APP_DEST': str(self.base / 'missing-app')}), \
+             patch.object(self.hw, '_update_app_root', lambda: ''):
+            self.assertEqual(self.hw._backup_for_upgrade('0.0.7.65'), '')
+        self.assertFalse((etc / 'upgrade-backup').exists())
+
+    def test_install_result_is_read_by_update_log_info(self):
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        Path(self.hw.UPDATE_LOG).write_text('boom\n', encoding='utf-8')
+        result = {
+            'ok': False, 'done': True, 'install_rc': 1, 'start_rc': None,
+            'timed_out': False, 'rolled_back': True,
+            'rollback_msg': '已从备份恢复旧版并重新启动', 'error': '安装命令退出码 1',
+        }
+        (Path(self.hw.UPDATE_DIR) / self.hw.UPDATE_RESULT_NAME).write_text(
+            json.dumps(result, ensure_ascii=False), encoding='utf-8')
+        info = self.hw.update_log_info()
+        self.assertTrue(info['done'])
+        self.assertEqual(info['install_rc'], 1)
+        self.assertTrue(info['rolled_back'])
+        self.assertIn('恢复旧版', info['rollback_msg'])
+        self.assertIn('退出码 1', info['error'])
+        self.assertEqual(info['result']['ok'], False)
 
     def test_unpack_fpk_for_install_local_and_reject_path_traversal(self):
         fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'unpack.fpk')
@@ -319,17 +648,6 @@ class UpdateCheckTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.hw._update_unpack(str(evil), '0.0.7.65')
         self.assertFalse((Path(self.hw.UPDATE_DIR).parent / 'escape.txt').exists())
-
-    def test_install_script_without_volume_or_env(self):
-        fpk = '/tmp/updates/S2-hwctl-0.0.7.65-arm.fpk'
-        script = self.hw._update_install_script(
-            ['/usr/bin/appcenter-cli', 'install-local', '-d', fpk],
-            ['/usr/bin/appcenter-cli', 'start', 'wocyber_S2'], '')
-        self.assertIn("install-local -d %s" % fpk, script)
-        self.assertNotIn(" -e ", script)
-        self.assertNotIn(" -v ", script)
-        self.assertNotIn("rm -f", script)
-        self.assertIn("start wocyber_S2", script)
 
     def test_wizard_env_written_from_settings(self):
         etc = self.base / 'etc'
@@ -465,26 +783,43 @@ class UpdateCheckTests(unittest.TestCase):
 
     def test_update_install_calls_glow_backup_before_install(self):
         fpk = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'S2-hwctl-0.0.7.65-arm.fpk')
-        calls = {'backup': 0}
+        os.makedirs(self.hw.UPDATE_DIR, exist_ok=True)
+        backup = self._fake_backup()
+        calls = {'backup': 0, 'order': []}
 
-        def fake_popen(cmd, **kw):
-            return object()
+        def glow_backup():
+            calls['backup'] += 1
+            calls['order'].append('glow')
+            return ''
 
-        env_file = str(Path(self.hw.UPDATE_DIR) / 'wizard.env')
-        with patch.object(self.hw, 'update_check', lambda: {
-                'ok': True, 'current': '0.0.7.64', 'latest': '0.0.7.65', 'newer': True,
-                'asset': {'name': 'S2-hwctl-0.0.7.65-arm.fpk', 'size': 1,
-                          'url': 'https://github.com/a/x.fpk'}}), \
-             patch.object(self.hw, '_update_download', lambda a, d: str(fpk)), \
-             patch.object(self.hw, '_update_volume', lambda: '4'), \
-             patch.object(self.hw, '_update_wizard_env', lambda: env_file), \
-             patch.object(self.hw, '_backup_glow_for_upgrade',
-                          lambda: calls.__setitem__('backup', calls['backup'] + 1) or ''), \
-             patch('shutil.which', lambda name: '/usr/bin/appcenter-cli'), \
-             patch('subprocess.Popen', fake_popen):
-            r = self.hw.update_install()
+        def full_backup(to=''):
+            calls['order'].append('full')
+            return backup
+
+        patches, _c = self._install_patches(fpk, backup)
+        patches = [p for p in patches
+                   if p.attribute != '_backup_for_upgrade']
+        with patch.object(self.hw, '_backup_glow_for_upgrade', glow_backup), \
+             patch.object(self.hw, '_backup_for_upgrade', full_backup):
+            for p in patches:
+                p.start()
+            try:
+                r = self.hw.update_install()
+            finally:
+                for p in patches:
+                    p.stop()
         self.assertTrue(r['ok'], r)
         self.assertEqual(calls['backup'], 1, '升级前必须调用一次 glow 备份')
+        self.assertEqual(calls['order'], ['glow', 'full'],
+                         '必须先备份 glow 标记再备份整个应用目录')
+
+    def test_s2post_runs_on_startup_when_post_pending_exists(self):
+        srv = (ROOT / 'app/server/server.py').read_text(encoding='utf-8')
+        self.assertIn('import s2post', srv)
+        self.assertIn('UPDATE_POST_PENDING_NAME', srv)
+        self.assertIn('s2post.run_pending()', srv)
+        self.assertIn('rolled_back', srv)
+        self.assertIn('rollback_msg', srv)
 
     # ---- 静态契约 ----
     def test_server_routes_and_frontend_contract(self):

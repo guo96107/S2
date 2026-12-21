@@ -33,6 +33,9 @@ import tarfile
 
 W = pathlib.Path(__file__).resolve().parent
 ROOT = W.parent
+if str(W) not in sys.path:
+    sys.path.insert(0, str(W))
+import sign_update  # noqa: E402  更新清单 ed25519 签名
 MANIFEST = W / "pkg" / "manifest"
 README = ROOT / "README.md"
 RELEASES = ROOT / "releases"
@@ -162,12 +165,31 @@ def verify_package(fp, version):
     md5 = hashlib.md5(app).hexdigest()
     if c.group(1) != md5:
         raise RuntimeError("checksum != app.tgz md5")
+    # 清单 ed25519 验签：设备侧是 fail-closed 的，包里签名无效等于发布一个升不动的版本。
+    ok_sig, why_sig, fields = sign_update.s2update_sig.verify_manifest_text(manifest)
+    if not ok_sig:
+        raise RuntimeError("release manifest signature invalid: %s" % why_sig)
+    if fields.get("version") != version:
+        raise RuntimeError("release manifest signed version mismatch")
+    if fields.get("payload_type") != "app":
+        raise RuntimeError("release manifest payload_type != app")
 
     with tarfile.open(fileobj=io.BytesIO(app), mode="r:gz", encoding="utf-8") as a:
+        names = set(a.getnames())
         for rel in ("linear-design.css", "index.html", "app.js"):
             src = (W / "app" / "server" / "public" / rel).read_bytes()
             pkg = a.extractfile("server/public/" + rel).read()
             if src != pkg:
+                raise RuntimeError("packaged %s is stale" % rel)
+        # 新增的共享温度模块与更新安全模块（验签/执行器/收尾）必须随包，
+        # 且必须与源码逐字节一致；漏掉会让 daemon 启动后 import 失败。
+        for rel in ("agent/hw_temp.py", "server/ed25519.py", "server/s2update_sig.py",
+                    "server/s2update_runner.py", "server/s2post.py",
+                    "server/s2update_pubkey.txt"):
+            if rel not in names:
+                raise RuntimeError("packaged %s missing" % rel)
+            src = (W / "app" / rel).read_bytes()
+            if a.extractfile(rel).read() != src:
                 raise RuntimeError("packaged %s is stale" % rel)
         # 随包注入的 server/VERSION 必须与 manifest 版本一致（自动升级靠它判断当前版本）。
         # repack 每轮从上一版 FPK 继承 app.tgz，曾每打一次包就多留一份 VERSION；
@@ -218,11 +240,14 @@ def main():
     old_readme = README.read_bytes()
     try:
         update_manifest(version, args.message)
+        # 清单必须带 ed25519 签名：设备侧 _verify_update_fpk 会验签，无签名/签名不对
+        # 一律拒绝升级（fail-closed）。私钥不在仓库内，默认 ~/.s2update/ed25519.key。
+        sign_update.sign_file(str(MANIFEST))
         update_readme(version)
         subprocess.run([sys.executable, str(REPACK), str(src_fp), str(out_fp)],
                        check=True)
         md5 = verify_package(out_fp, version)
-    except Exception:
+    except BaseException:
         MANIFEST.write_bytes(old_manifest)
         README.write_bytes(old_readme)
         if out_fp.exists():

@@ -27,6 +27,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -35,6 +36,19 @@ import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# 共享硬盘温度策略放在随包 agent/ 目录；服务端与守护进程 import 同一份代码。
+# 真机上服务端的随包目录是权威，优先于 /usr/local/lib/s2hwctl（守护单文件落点）。
+_AGENT_DIR = os.path.normpath(os.path.join(_HERE, "..", "agent"))
+for _p in (_AGENT_DIR, "/usr/local/lib/s2hwctl", _HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+import s2update_sig  # noqa: E402  更新清单 ed25519 验签（fail-closed）
+try:
+    import hw_temp  # noqa: E402  与 s2hw-daemon 共用的温度读取策略
+except ImportError:  # pragma: no cover - 打包遗漏时明确退化，不静默走旧逻辑
+    hw_temp = None
 
 # ---------------- 路径 ----------------
 # 所有硬件配置都收在本应用自己的目录里，不再读写厂商补丁的 conf。
@@ -625,70 +639,22 @@ def cpu_temp():
     return round(max(other) / 1000.0, 1) if other else None
 
 
+# 0.0.7.77：服务端与守护共用 agent/hw_temp.py，缓存/来源标记统一由共享模块持有。
+# 这里保留别名和镜像，供旧调用方与 fan-status 快照继续按原名字读取。
+HDD_DEVS = hw_temp.HDD_DEVS if hw_temp is not None else ("sda", "sdb")
+_HDD_TEMP_CACHE = hw_temp.HDD_TEMP_CACHE if hw_temp is not None else {}
+_HDD_TEMP_LAST_SRC = "none"   # smartctl / hwmon / cached / asleep / none
+
+
 def hdd_temps():
-    """只对 sda/sdb 做休眠安全的 SMART 温度回退，返回 [(设备名, ℃)]。
-
-    休眠盘只返回本进程最近一次活动时缓存的温度；从不读取 drivetemp hwmon，
-    避免服务端无守护快照时通过温度节点唤醒硬盘。
-    """
-    out = []
-    for dev in ("sda", "sdb"):
-        if not os.path.exists("/dev/" + dev):
-            continue
-        try:
-            state = subprocess.run(["hdparm", "-C", "/dev/" + dev],
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   timeout=3, universal_newlines=True).stdout.lower()
-        except Exception:
-            state = ""
-        sleeping = "standby" in state or "sleeping" in state
-        confirmed_active = "active" in state or "idle" in state
-        cached = _HDD_TEMP_CACHE.get(dev)
-        if sleeping:
-            if cached is not None:
-                out.append((dev, cached["val"]))
-            continue
-        # smartctl 自身的 -n standby 是竞态保护；状态未知时也不能改读 hwmon。
-        now = time.time()
-        if cached is not None and now - cached["t"] < 30:
-            out.append((dev, cached["val"]))
-            continue
-        temp = None
-        try:
-            if os.path.exists("/usr/sbin/smartctl"):
-                txt = subprocess.run(["/usr/sbin/smartctl", "-n", "standby", "-A", "/dev/" + dev],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     timeout=4, universal_newlines=True).stdout or ""
-                m = re.search(r"^\s*194\s+Temperature_Celsius\s+\S+\s+\d+\s+\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+(\d+)", txt, re.M)
-                if m:
-                    temp = float(m.group(1))
-        except Exception:
-            pass
-        # drivetemp 只允许在 hdparm 明确确认活动/空闲时作为 SMART 读取的回退。
-        if temp is None and confirmed_active:
-            for hw in glob.glob(HWMON_GLOB):
-                if sysfs_read(os.path.join(hw, "name"), "") not in ("drivetemp", "sata"):
-                    continue
-                try:
-                    rp = os.path.realpath(os.path.join(hw, "device"))
-                    blk = os.path.join(rp, "block")
-                    names = sorted(os.listdir(blk)) if os.path.isdir(blk) else []
-                    mapped = names[0] if names else os.path.basename(rp)
-                    if mapped != dev:
-                        continue
-                    raw = _read_int(os.path.join(hw, "temp1_input"), None)
-                    if raw is not None and raw > 0:
-                        temp = raw / 1000.0
-                        break
-                except OSError:
-                    continue
-        if temp is not None:
-            _HDD_TEMP_CACHE[dev] = {"t": now, "val": temp}
-            out.append((dev, temp))
-    return out
-
-
-_HDD_TEMP_CACHE = {}  # dev -> {t, val}; sleep state keeps the last safe reading
+    """统一读取硬盘温度；返回 [(设备名, ℃)]，并同步来源镜像。"""
+    global _HDD_TEMP_LAST_SRC
+    if hw_temp is None:  # pragma: no cover - 打包遗漏兜底
+        _HDD_TEMP_LAST_SRC = "none"
+        return []
+    temps = hw_temp.hdd_temps(devs=HDD_DEVS)
+    _HDD_TEMP_LAST_SRC = hw_temp.HDD_TEMP_LAST_SRC
+    return temps
 
 
 def fan_cooling_cdev():
@@ -769,10 +735,15 @@ def read_fan_status():
     d_hdd = d_hdd if str(d_hdd).strip() else ("" if not ht else max(t for _, t in ht))
     d_hdd_source = d.get("hdd_source", "")
     if not d_hdd_source:
-        # 服务端现采时的来源口径与守护一致：有读数就按实际回退链标注。
-        # hdd_temps() 先 smartctl（-n standby），仅活动盘的 drivetemp 回退才用 hwmon，
-        # 因此这里统一记为 smartctl；无读数记 none。休眠盘的缓存读数也属于 smartctl。
-        d_hdd_source = "smartctl" if ht else "none"
+        # 服务端现采时直接取共享模块的来源标记，与守护快照同口径：
+        # hwmon / smartctl / cached / asleep / none。老快照没有来源字段时，
+        # 有温度读数就退回 smartctl（历史口径），无读数记 none。
+        src = _HDD_TEMP_LAST_SRC
+        if src not in ("hwmon", "smartctl", "cached", "asleep", "none"):
+            src = "none"
+        if src == "none" and (ht or str(d_hdd).strip()):
+            src = "smartctl"
+        d_hdd_source = src
     d_disks = d.get("disks", "")
     if not d_disks:
         d_disks = disk_txt
@@ -1458,7 +1429,12 @@ UPDATE_REPO = os.environ.get("S2_UPDATE_REPO", "guo96107/S2")
 UPDATE_API = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
 UPDATE_DIR = os.path.join(VAR_DIR, "updates")
 UPDATE_LOG = os.path.join(UPDATE_DIR, "install.log")
+UPDATE_RESULT_NAME = "install-result.json"
+UPDATE_JOB_NAME = "update-job.json"
+UPDATE_POST_PENDING_NAME = "post-pending.json"
+UPDATE_BACKUP_NAME = "upgrade-backup"
 UPDATE_TIMEOUT = 15
+UPDATE_INSTALL_TIMEOUT = int(os.environ.get("S2_UPDATE_INSTALL_TIMEOUT", "300") or 300)
 # 真机反馈：下载 Release 附件时 socket read 30s 超时（The read operation timed out）。
 # 逐次放宽读超时并重试，避免家宽慢速/中间节点抖动导致一次失败就放弃。
 UPDATE_DL_TIMEOUTS = (30, 90, 120)
@@ -1577,8 +1553,15 @@ def _update_fetch_latest(timeout=UPDATE_TIMEOUT):
 
 
 def update_check():
-    """检查 GitHub 最新 Release 是否有新版（只读，不下载）。"""
+    """检查 GitHub 最新 Release 是否有新版（只读，不下载）。
+
+    内置更新公钥缺失/格式错误时直接拒绝全部更新（fail-closed），
+    不降级成「只看版本号」。
+    """
     cur = app_version()
+    ok_pk, why_pk = s2update_sig.check_builtin_pubkey()
+    if not ok_pk:
+        return {"ok": False, "current": cur, "msg": "检查更新失败：%s" % why_pk}
     try:
         data = _update_fetch_latest()
     except Exception as e:  # noqa
@@ -1658,7 +1641,11 @@ def _update_download(asset, dest_dir):
 
 
 def _verify_update_fpk(path, version):
-    """校验升级包：结构完整、manifest 版本与远端一致、checksum = app.tgz md5。"""
+    """校验升级包：结构完整、清单签名有效、载荷类型在白名单、版本与 checksum 一致。
+
+    验签 fail-closed：内置公钥缺失/格式错、签名缺失/算法不对/验签失败、
+    payload_type 不在白名单，任一条都直接拒绝升级。
+    """
     try:
         with tarfile.open(path, "r:gz") as t:
             names = set(t.getnames())
@@ -1669,13 +1656,18 @@ def _verify_update_fpk(path, version):
             app = t.extractfile("app.tgz").read()
     except Exception as e:  # noqa
         return False, "不是有效的 fpk 安装包（%s）" % e
-    m = re.search(r"(?m)^version\s*=\s*(\S+)\s*$", man)
-    if not m:
+    ok_sig, why_sig, fields = s2update_sig.verify_manifest_text(man)
+    if not ok_sig:
+        return False, "升级包校验失败：%s" % why_sig
+    ver = fields.get("version", "")
+    if not ver:
         return False, "安装包 manifest 缺版本号"
-    if version and m.group(1) != version:
-        return False, "安装包版本（%s）与发布版本（%s）不一致" % (m.group(1), version)
-    c = re.search(r"(?m)^checksum=(\S+)", man)
-    if c and c.group(1) != hashlib.md5(app).hexdigest():
+    if version and ver != version:
+        return False, "安装包版本（%s）与发布版本（%s）不一致" % (ver, version)
+    c = fields.get("checksum", "")
+    if not c:
+        return False, "安装包 manifest 缺校验和"
+    if c != hashlib.md5(app).hexdigest():
         return False, "安装包校验和不一致"
     return True, ""
 
@@ -1805,6 +1797,215 @@ def _update_wizard_env():
     return path
 
 
+# 升级前备份时一并快照的应用目录之外的关键文件（daemon / CLI / unit / 标记 / 配置 / 声光特效）。
+SYSTEM_BACKUP_FILES = (
+    "/usr/local/bin/s2hw-daemon",
+    # 0.0.7.77：守护是单文件安装，共享温度模块是它运行依赖；回滚必须一起恢复。
+    "/usr/local/lib/s2hwctl/hw_temp.py",
+    "/usr/local/bin/s2hwctl-cli",
+    "/usr/local/sbin/s2-power-schedule.sh",
+    "/usr/local/sbin/s2-led-glow.sh",
+    "/etc/systemd/system/s2hw-daemon.service",
+    "/etc/systemd/system/s2-boot-glow.service",
+    "/etc/systemd/system/s2-shutdown-glow.service",
+    "/lib/systemd/system-shutdown/s2-beep-off.sh",
+    "/etc/s2hwctl/fan.conf",
+    "/etc/s2hwctl/beep.conf",
+    "/etc/s2hwctl/led-override.conf",
+    "/etc/s2-power-schedule.conf",
+)
+
+
+def _update_result_path():
+    return os.path.join(UPDATE_DIR, UPDATE_RESULT_NAME)
+
+
+def _update_job_path():
+    return os.path.join(UPDATE_DIR, UPDATE_JOB_NAME)
+
+
+def _app_content_root():
+    """已安装应用内容根目录（含 server/server.py 的那层）。
+
+    真机布局（fnOS 1.2）：S2_APP_DEST=/vol1/@appcenter/wocyber_S2，内容在根；
+    旧版 fnOS：TRIM_APPDEST=/var/apps/<app>，内容在 <DEST>/target。
+    """
+    name = os.environ.get("S2_APP_NAME", "wocyber_S2")
+    cands = []
+    dest = os.environ.get("S2_APP_DEST", "")
+    if dest:
+        cands += [dest, os.path.join(dest, "target")]
+    cmd = os.environ.get("S2_APP_CMD", "")
+    if cmd:
+        pkg = os.path.dirname(os.path.dirname(cmd))
+        cands += [pkg, os.path.join(pkg, "target")]
+    cands += ["/var/apps/" + name, "/var/apps/%s/target" % name]
+    seen = set()
+    for c in cands:
+        if not c or c in seen:
+            continue
+        seen.add(c)
+        if os.path.isfile(os.path.join(c, "server", "server.py")):
+            return os.path.realpath(c)
+    for c in cands:
+        if c and os.path.isdir(c):
+            return os.path.realpath(c)
+    return ""
+
+
+def _pkg_root():
+    """FPK 安装根目录（含 manifest / cmd / wizard 的那层，真机为 /var/apps/<app>）。"""
+    name = os.environ.get("S2_APP_NAME", "wocyber_S2")
+    cands = []
+    cmd = os.environ.get("S2_APP_CMD", "")
+    if cmd:
+        cands.append(os.path.dirname(os.path.dirname(cmd)))
+    cands.append("/var/apps/" + name)
+    dest = os.environ.get("S2_APP_DEST", "")
+    if dest:
+        cands += [dest, os.path.join(dest, "target")]
+    seen = set()
+    for c in cands:
+        if not c or c in seen:
+            continue
+        seen.add(c)
+        if (os.path.isfile(os.path.join(c, "manifest"))
+                or os.path.isfile(os.path.join(c, "cmd", "main"))):
+            return os.path.realpath(c)
+    for c in cands:
+        if c and os.path.isdir(c):
+            return os.path.realpath(c)
+    return ""
+
+
+def _update_app_root():
+    """应用内容根目录（保留旧名给作业文件与既有测试用）。"""
+    return _app_content_root()
+
+
+def _copy_update_runner(backup_dir):
+    """把升级执行器复制到备份目录（应用目录升级期间可能被卸载清空）。"""
+    src = os.path.join(_HERE, "s2update_runner.py")
+    if not os.path.isfile(src):
+        return ""
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        dst = os.path.join(backup_dir, "update_runner.py")
+        shutil.copy2(src, dst)
+        os.chmod(dst, 0o755)
+        return dst
+    except OSError:
+        return ""
+
+
+def _backup_for_upgrade(to_version=""):
+    """升级前备份应用关键目录与标记，供 install-local 失败/超时自动回滚。
+
+    备份放在 ETC_DIR/upgrade-backup（真卸载只清 VAR_DIR、不清 ETC_DIR），内容：
+      app/     应用内容根目录（不含 var / etc / 缓存）
+      etc/     应用 etc 配置目录（不含 upgrade-backup 本身）
+      manifest、cmd/、wizard/、config/   回滚重建旧版安装包所需的顶层文件
+      system/  应用目录之外的 daemon / CLI / unit / glow 标记与脚本 / 配置
+      meta.json（含 app_root 内容根目录与 pkg_root 包根目录）
+    任一步失败都清理半成品并返回空串 —— 调用方据此取消升级（fail-closed）。
+    """
+    etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
+    app_root = _update_app_root()
+    if not app_root or not os.path.isdir(app_root):
+        return ""
+    pkg_root = _pkg_root() or app_root
+    backup = os.path.join(etc, UPDATE_BACKUP_NAME)
+
+    def _copy(src, dst):
+        if os.path.isdir(src) and not os.path.islink(src):
+            shutil.copytree(src, dst, symlinks=True,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        else:
+            os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+            shutil.copy2(src, dst, follow_symlinks=False)
+
+    try:
+        if os.path.exists(backup):
+            shutil.rmtree(backup)
+        os.makedirs(os.path.join(backup, "app"))
+        os.makedirs(os.path.join(backup, "system"))
+        for name in os.listdir(app_root):
+            if name in ("var", "etc", UPDATE_BACKUP_NAME, "__pycache__"):
+                continue
+            _copy(os.path.join(app_root, name), os.path.join(backup, "app", name))
+        if os.path.isdir(etc):
+            for name in os.listdir(etc):
+                if name == UPDATE_BACKUP_NAME:
+                    continue
+                _copy(os.path.join(etc, name), os.path.join(backup, "etc", name))
+        for name in ("manifest", "cmd", "wizard", "config"):
+            src = os.path.join(pkg_root, name)
+            if os.path.exists(src):
+                _copy(src, os.path.join(backup, name))
+        system_items = []
+        seen = set()
+        for orig in [GLOW_INSTALLED_MARK] + list(SYSTEM_BACKUP_FILES):
+            if not orig or orig in seen or not os.path.isfile(orig):
+                continue
+            seen.add(orig)
+            rel = os.path.join("system", str(len(system_items)))
+            _copy(orig, os.path.join(backup, rel))
+            system_items.append({"orig": orig, "rel": rel})
+        meta = {
+            "from_version": app_version(),
+            "to_version": to_version,
+            "app_root": app_root,
+            "pkg_root": pkg_root,
+            "etc_dir": os.path.realpath(etc),
+            "var_dir": os.environ.get("S2_VAR_DIR", VAR_DIR),
+            "system_files": system_items,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        with open(os.path.join(backup, "meta.json"), "w",
+                  encoding="utf-8", newline="\n") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+        if not _copy_update_runner(backup):
+            raise OSError("升级执行器缺失")
+        return backup
+    except Exception:  # noqa: BLE001
+        try:
+            shutil.rmtree(backup)
+        except OSError:
+            pass
+        return ""
+
+
+def _update_launch(job_path, log_path, runner_path):
+    """用独立 systemd 单元启动升级执行器；不可用时回退脱离会话的子进程。"""
+    py = shutil.which("python3") or sys.executable or "/usr/bin/python3"
+    args = [py, runner_path, "--job", job_path]
+    if os.path.isdir("/run/systemd/system"):
+        sdr = shutil.which("systemd-run")
+        if sdr:
+            unit = "s2-update-%d-%d" % (os.getpid(), int(time.time()))
+            cmd = [sdr, "--unit=" + unit, "--collect", "--no-block",
+                   "--description=S2 update",
+                   "--property=Type=oneshot",
+                   "--property=StandardOutput=null",
+                   "--property=StandardError=null"] + args
+            try:
+                r = subprocess.run(cmd, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, timeout=15)
+                if r.returncode == 0:
+                    return {"mode": "systemd-run", "unit": unit}
+            except Exception:  # noqa: BLE001
+                pass
+    try:
+        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+        with open(log_path, "ab") as lf:
+            subprocess.Popen(args, stdout=lf, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, start_new_session=True,
+                             close_fds=True, cwd=os.path.dirname(job_path) or None)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError("启动升级执行器失败：%s" % e)
+    return {"mode": "popen"}
+
+
 def update_log_tail(limit=4000):
     """安装日志尾部（诊断用）。"""
     try:
@@ -1815,14 +2016,25 @@ def update_log_tail(limit=4000):
         return ""
 
 
+def _read_update_result():
+    try:
+        with open(_update_result_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def update_log_info(limit=4000):
-    """解析安装日志：尾部文本 + 阶段标记（安装退出码 / 启动退出码 / 是否结束）。"""
-    info = {"log": "", "done": False, "install_rc": None, "start_rc": None}
+    """解析安装日志与 install-result.json：尾部文本、退出码、回滚状态。"""
+    info = {"log": "", "done": False, "install_rc": None, "start_rc": None,
+            "rolled_back": False, "rollback_msg": "", "error": "",
+            "result": {}}
     try:
         with open(UPDATE_LOG, "r", encoding="utf-8", errors="replace") as f:
             data = f.read()
     except OSError:
-        return info
+        data = ""
     info["log"] = data[-limit:]
     m = re.findall(r"(?m)^%s(-?\d+)\s*$" % re.escape(UPDATE_MARK_INSTALL), data)
     if m:
@@ -1831,31 +2043,25 @@ def update_log_info(limit=4000):
     if m:
         info["start_rc"] = int(m[-1])
     info["done"] = UPDATE_MARK_DONE in data
+    res = _read_update_result()
+    if res:
+        info["result"] = res
+        if res.get("done"):
+            info["done"] = True
+        if info["install_rc"] is None and res.get("install_rc") is not None:
+            info["install_rc"] = res.get("install_rc")
+        if info["start_rc"] is None and res.get("start_rc") is not None:
+            info["start_rc"] = res.get("start_rc")
+        info["rolled_back"] = bool(res.get("rolled_back"))
+        info["rollback_msg"] = str(res.get("rollback_msg") or "")
+        info["error"] = str(res.get("error") or "")
+        if info["rolled_back"]:
+            info["done"] = True
     return info
 
 
-def _update_install_script(cmd, start_cmd, env_path):
-    """生成后台安装包装脚本：跑 install-fpk → 记录退出码 → 成功则拉起应用。
-
-    由 /bin/sh 以独立会话执行：install-fpk 升级时会停掉本应用（cmd/main stop
-    只杀服务端 PID），包装脚本必须活到安装结束并执行 appcenter-cli start，
-    否则升级后应用一直停着。
-    """
-    q = lambda parts: " ".join(shlex.quote(str(x)) for x in parts)
-    parts = [
-        "%s; rc=$?" % q(cmd),
-        'echo "%s$rc"' % UPDATE_MARK_INSTALL,
-    ]
-    if env_path:
-        parts.append("rm -f %s" % shlex.quote(env_path))
-    parts.append('if [ "$rc" -eq 0 ]; then echo %s; %s; echo "%s$?"; fi'
-                 % (shlex.quote("$ " + q(start_cmd)), q(start_cmd), UPDATE_MARK_START))
-    parts.append('echo "%s"' % UPDATE_MARK_DONE)
-    return "; ".join(parts)
-
-
 def update_install():
-    """下载最新 Release 的 .fpk 并调用 appcenter-cli 后台安装。"""
+    """下载最新 Release 的 .fpk，校验签名后交给独立执行器安装（支持失败回滚）。"""
     chk = update_check()
     if not chk.get("ok"):
         return chk
@@ -1884,11 +2090,13 @@ def update_install():
         unpacked = _update_unpack(fpk, latest)
     except Exception as e:  # noqa
         return {"ok": False, "msg": "升级包解包失败：%s" % (e,)}
-    # 升级前先备份「开关机声光特效」安装标记：install-local 的停止阶段会
-    # disarm_glow --revert 删掉 /etc/s2hwctl/glow-installed，启动阶段由 cmd/main
-    # 的 arm_glow 从备份还原并装回，避免升级后 20 号脚本掉回「未安装」。
-    # 备份失败不影响升级主流程（函数内部吞掉 OSError 返回空串）。
+    # 升级前先备份「开关机声光特效」安装标记与整个应用关键目录：
+    #   · 标记备份供 cmd/main arm_glow 在升级后恢复特效状态；
+    #   · 应用备份供 install-local 失败/超时自动回滚到旧版并重启。
     _backup_glow_for_upgrade()
+    backup_dir = _backup_for_upgrade(latest)
+    if not backup_dir:
+        return {"ok": False, "msg": "升级前备份失败，已取消升级（未改动当前版本）", "path": fpk}
     env_path = _update_wizard_env()
     vol = _update_volume()
     # 真机验证：install-fpk 对已安装应用只提示 is installed 并退出 0，不升级。
@@ -1901,19 +2109,58 @@ def update_install():
     cmd += ["-a", "yes"]
     app_name = os.environ.get("S2_APP_NAME", "wocyber_S2")
     start_cmd = [cli, "start", app_name]
-    script = _update_install_script(cmd, start_cmd, env_path)
+    result_path = _update_result_path()
+    job_path = _update_job_path()
+    post_pending = os.path.join(UPDATE_DIR, UPDATE_POST_PENDING_NAME)
+    runner = os.path.join(backup_dir, "update_runner.py")
+    if not os.path.isfile(runner):
+        runner = _copy_update_runner(backup_dir)
+    if not runner:
+        return {"ok": False, "msg": "升级执行器缺失，已取消升级", "path": fpk}
+    job = {
+        "cmd": cmd,
+        "start_cmd": start_cmd,
+        "env_path": env_path,
+        "timeout": UPDATE_INSTALL_TIMEOUT,
+        "result_path": result_path,
+        "log_path": UPDATE_LOG,
+        "backup_dir": backup_dir,
+        "post_pending": post_pending,
+        "from_version": chk.get("current", ""),
+        "to_version": latest,
+        "app_root": _update_app_root(),
+        "pkg_root": _pkg_root(),
+        "etc_dir": os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc"),
+        "volume": vol,
+        "cli": cli,
+        "app_name": app_name,
+    }
     try:
         os.makedirs(UPDATE_DIR, exist_ok=True)
+        try:
+            os.remove(result_path)
+        except OSError:
+            pass
+        with open(job_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(job, f, ensure_ascii=False, indent=2)
+        with open(post_pending, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"version": latest, "from_version": chk.get("current", ""),
+                       "stage": unpacked, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                      f, ensure_ascii=False, indent=2)
         with open(UPDATE_LOG, "w", encoding="utf-8") as lf:
-            lf.write("$ %s\n" % " ".join(shlex.quote(x) for x in cmd))
-            lf.flush()
-            # 脱离服务会话：安装会停掉/重启本应用，子进程必须活下来把安装做完。
-            subprocess.Popen(["/bin/sh", "-c", script], stdout=lf, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, start_new_session=True,
-                             close_fds=True, cwd=UPDATE_DIR)
+            lf.write("$ %s\n" % " ".join(shlex.quote(str(x)) for x in cmd))
+        launch = _update_launch(job_path, UPDATE_LOG, runner)
     except Exception as e:  # noqa
+        # 执行器没起来就根本没升级：清掉待收尾标记/作业/凭据，
+        # 否则下次启动会误跑 s2post，且 wizard.env 会残留。
+        for stale in (post_pending, job_path, result_path, env_path):
+            try:
+                os.remove(stale)
+            except OSError:
+                pass
         return {"ok": False, "msg": "启动安装失败：%s" % e, "path": fpk}
     return {"ok": True, "version": latest, "path": fpk, "log": UPDATE_LOG,
+            "launch": launch,
             "msg": "已下载 v%s，正在安装升级（停止旧版→安装→启动需 1–2 分钟），完成后会自动刷新" % latest}
 
 

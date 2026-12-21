@@ -8,11 +8,11 @@
          /sys/class/thermal/thermal_zone*/mode（接管前关 governor、退出前恢复）
          /sys/class/hwmon/hwmon*/pwm1（pwmfan，0-255；只回读，老 DTB 才直写）
   温度   CPU：/sys/class/thermal/thermal_zone*/temp
-         硬盘：逐盘遍历 /dev/sda、/dev/sdb，取有效读数中的最高温；
-              先查 ATA 电源状态（hdparm -C，不唤醒），活动盘用 smartctl -n standby
-              读 SMART，休眠盘只用休眠前缓存、绝不读温度节点；drivetemp hwmon
-              仅在已确认活动盘且 SMART 无读数时回退。
-         来源 hdd_source：smartctl / hwmon / cached / asleep / none（与服务端同口径）
+         硬盘：统一走 agent/hw_temp.py（服务端 hwctl 也 import 同一模块）：
+              先判 ATA 电源状态（hdparm -C，不唤醒），再按 IO 活动与 30s 缓存
+              决定是否刷新；需要刷新时 drivetemp hwmon 优先，SMART 兜底；
+              休眠盘只用休眠前缓存，读取失败保留旧值，从未采到显示 N/A。
+         来源 hdd_source：hwmon / smartctl / cached / asleep / none（两端同口径）
   链路   /sys/class/net/*/carrier
 
 DTB 已经把 LED、蜂鸣器、pwm-fan 做成标准节点，这里只把「策略」翻译成 sysfs 写入：
@@ -32,7 +32,9 @@ DTB 已经把 LED、蜂鸣器、pwm-fan 做成标准节点，这里只把「策�
     曲线不足 30% 不起转（启动保护约 25%），转起来后按 2℃ 下沿滞回才停。
     MODE=native（卡片「系统默认」）与停用 / 卸载：把 mode 写回 enabled，交回内核
     thermal 兜底（本机 trip 75℃，到线由内核按 cooling-levels 调档）；交不回去时
-    守护继续按曲线跑，绝不把风扇晾在旧档位上。
+    守护继续按曲线跑，绝不把风扇晾在旧档位上。若镜像自带内嵌温控引擎
+    （/usr/local/sbin/s2-fan-hdd.sh + s2-fan-hdd.timer 已启用），则把控制权交给它
+    （快照 source=engine，native_ok=2），避免守护与引擎双写 governor。
 
 配置（都由控制台/卡片写，守护每拍重读）：
   /etc/s2hwctl/fan.conf         曲线锚点 + 生效 profile（MODE=native 时另带 NATIVE_OWNER）
@@ -51,6 +53,17 @@ import sys
 import threading
 import time
 
+# 共享硬盘温度策略：守护装成 /usr/local/bin/s2hw-daemon 单文件，
+# 模块随包安装到 /usr/local/lib/s2hwctl；仓库/测试里直接从 agent 目录导入。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in ("/usr/local/lib/s2hwctl", _HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+try:
+    import hw_temp
+except ImportError:  # pragma: no cover - 打包遗漏时给出明确日志，不静默走旧逻辑
+    hw_temp = None
+
 TICK = 4                       # 秒；风扇与灯的状态机节拍
 MIN_FAN_DUTY = 30              # 起转门槛（%）：曲线算出来 ≥30 才转，<30 直接关 0
                                # 这块风扇的启动保护约 25%，20% 级有可能根本起不来
@@ -64,6 +77,12 @@ LED_CONF = os.path.join(CONF_DIR, "led-override.conf")
 STATUS = "/var/lib/s2hwctl/fan-status"
 LOG = "/var/log/s2hw-daemon.log"
 LED_DIR = "/sys/class/leds"
+# 2.0.5 内嵌温控引擎（镜像自带 SoC+HDD 风扇脚本）落点：只探测不调用 systemctl。
+# 引擎在跑时它是 thermal_zone/mode 与 cur_state 的唯一写者，本守护交回控制权，
+# 否则两边每拍互改 mode（守护 enabled / 引擎 disabled）会导致档位抖动。
+EXT_FAN_ENGINE = "/usr/local/sbin/s2-fan-hdd.sh"
+EXT_FAN_TIMER = "/etc/systemd/system/s2-fan-hdd.timer"
+EXT_FAN_TIMER_WANTS = "/etc/systemd/system/timers.target.wants/s2-fan-hdd.timer"
 SHUTDOWN_FLAG = "/run/led-shutdown"   # 美化包 led-shutdown 写的关机标记，与本应用无关
 LED_BOOT_FLAG = "/run/led-boot"        # 系统级开机指示（永久层 led-boot.service 在闪，守护让位）
 HANDOFF_FLAG = "/run/s2hw-handback"    # 「应用被停用 / 卸载」标记：由 cmd/main stop 与
@@ -217,28 +236,24 @@ def slot_device(slot):
     return ""
 
 
-def disk_power(dev):
-    """盘的电源状态：active / idle / standby / sleeping / unknown。
+_HW_TEMP_WARNED = False
 
-    用 ATA CHECK POWER MODE（hdparm -C）—— 只查询，不读扇区、不唤醒盘，
-    也不会把它的 spindown 倒计时重置。
-    """
-    if not dev:
+
+def _hw_temp_missing():
+    """共享模块缺失只记一次日志，不静默退化。"""
+    global _HW_TEMP_WARNED
+    if not _HW_TEMP_WARNED:
+        _HW_TEMP_WARNED = True
+        log("!! 共享温度模块 hw_temp.py 缺失：硬盘温度不可用，请检查随包安装")
+    return None
+
+
+def disk_power(dev):
+    """ATA 电源状态；实现在共享模块 hw_temp.py，两端同口径。"""
+    if hw_temp is None:  # pragma: no cover - 打包遗漏兜底
+        _hw_temp_missing()
         return "unknown"
-    try:
-        r = subprocess.run(["hdparm", "-C", "/dev/" + dev],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=3, universal_newlines=True)
-        t = (r.stdout or "").lower()
-    except Exception:
-        return "unknown"
-    if "sleeping" in t:
-        return "sleeping"
-    if "standby" in t:
-        return "standby"
-    if "active" in t or "idle" in t:
-        return "active"
-    return "unknown"
+    return hw_temp.disk_power(dev, run=subprocess.run)
 
 
 def fan_hwmon():
@@ -319,113 +334,37 @@ def cpu_temp():
     return max(other) / 1000.0 if other else None
 
 
-# 0.0.3.5：按盘位安全采集 SATA 温度。先查询 ATA 电源状态；活动盘用
-# smartctl -n standby 读取 SMART，休眠盘只返回该盘最后一次活动时缓存的温度。
-# -n standby 是第二道保护，避免状态查询与温度读取之间盘刚好进入休眠时被唤醒。
-# drivetemp hwmon 仅作为已确认活动盘的回退来源，绝不对休眠/未知状态的盘读取。
-HDD_DEVS = ("sda", "sdb")     # 仅槽1 / 槽2，永不探测 sdc/sdd
-HDD_TEMP_CACHE = {}             # dev -> {t, val}; 休眠期间保留最后温度，不按 TTL 丢弃
-HDD_TEMP_CACHE_SEC = 30
-SMARTCTL_BIN = "/usr/sbin/smartctl"
+# 0.0.7.77：硬盘温度采集全部收口到 agent/hw_temp.py。守护与服务端 import
+# 同一个模块，缓存/电源状态/来源标记也共用同一组对象，不再各写一份策略。
+# 仅槽1 / 槽2，永不探测 sdc/sdd；缓存按盘保存，休眠盘长期保留最后有效温度。
+HDD_DEVS = hw_temp.HDD_DEVS if hw_temp is not None else ("sda", "sdb")
+HDD_TEMP_CACHE = hw_temp.HDD_TEMP_CACHE if hw_temp is not None else {}
+HDD_POWER_STATES = hw_temp.HDD_POWER_STATES if hw_temp is not None else {}
+HDD_TEMP_CACHE_SEC = hw_temp.CACHE_TTL if hw_temp is not None else 30.0
+SMARTCTL_BIN = hw_temp.SMARTCTL_BIN if hw_temp is not None else "/usr/sbin/smartctl"
+# 本模块只留一份镜像给 fan-status 快照读取；真源在 hw_temp.HDD_TEMP_LAST_SRC。
 HDD_TEMP_LAST_SRC = "none"   # smartctl / hwmon / cached / asleep / none
-HDD_POWER_STATES = {}          # 本拍按设备记录，休眠盘即使无温度缓存也纳入状态
 
 
 def _smartctl_hdd_temp(dev):
-    """读取指定盘 SMART 温度；-n standby 保证休眠盘不被唤醒。返回 ℃ 或 None。"""
-    if not os.path.exists(SMARTCTL_BIN):
+    """兼容旧调用名；实现已迁到共享模块，不成立独立策略。"""
+    if hw_temp is None:  # pragma: no cover - 打包遗漏兜底
+        _hw_temp_missing()
         return None
-    try:
-        # -n standby：盘休眠时 smartctl 立即退出，不发送会唤醒盘的命令。
-        r = subprocess.run([SMARTCTL_BIN, "-n", "standby", "-A", "/dev/" + dev],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=4, universal_newlines=True)
-        txt = r.stdout or ""
-        # 若输出含 "is in standby mode" 说明盘在休眠、被安全跳过了。
-        if re.search(r"standby", txt, re.I) and "Temperature_Celsius" not in txt:
-            return None
-        m = re.search(r"^\s*194\s+Temperature_Celsius\s+\S+\s+\d+\s+\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+(\d+)",
-                      txt, re.M)
-        if not m:
-            return None
-        return float(m.group(1))
-    except Exception:
-        return None
+    return hw_temp.smartctl_hdd_temp(dev, run=subprocess.run)
 
 
 def hdd_temps():
+    """统一读取硬盘温度，并同步本模块的来源镜像供快照输出。"""
     global HDD_TEMP_LAST_SRC
-    out = []
-    HDD_POWER_STATES.clear()
-    sources = set()
-    for dev in HDD_DEVS:
-        if not os.path.exists("/dev/" + dev):
-            continue
-        power = disk_power(dev)
-        HDD_POWER_STATES[dev] = power
-        cached = HDD_TEMP_CACHE.get(dev)
-        if power in ("standby", "sleeping"):
-            # 不读 hwmon、不调温度命令；保留休眠前最后一次有效温度。
-            if cached and cached.get("val") is not None:
-                out.append((dev, cached["val"]))
-                sources.add("cached")
-            else:
-                sources.add("asleep")
-            continue
-
-        # SMART 自带 standby 检查，作为 hdparm 状态查询之后的竞态保护。
-        # 工作盘最多每 30 秒读一次，降低进程开销；缓存仍按每块盘单独维护。
-        temp = None
-        if cached and time.time() - cached["t"] < HDD_TEMP_CACHE_SEC:
-            temp = cached["val"]
-            sources.add("smartctl")
-        else:
-            temp = _smartctl_hdd_temp(dev)
-            if temp is not None:
-                HDD_TEMP_CACHE[dev] = {"t": time.time(), "val": temp}
-                sources.add("smartctl")
-
-        # 仅在 hdparm 已确认硬盘工作时才读 drivetemp；休眠/未知状态绝不碰 hwmon。
-        if temp is None and power in ("active", "idle"):
-            for hw in glob.glob(HWMON_GLOB):
-                if read(os.path.join(hw, "name"), "") not in ("drivetemp", "sata"):
-                    continue
-                rp = os.path.realpath(os.path.join(hw, "device")) if os.path.exists(
-                    os.path.join(hw, "device")) else ""
-                blk = os.path.join(rp, "block") if rp else ""
-                # isdir 与 listdir 之间槽位可能刚好被拔掉（TOCTOU）：这里必须自己兜，
-                # 不能让 OSError 冒到主循环 —— 那会让整个 root 守护退出。
-                try:
-                    names = sorted(os.listdir(blk)) if os.path.isdir(blk) else []
-                except OSError:
-                    names = []
-                mapped = names[0] if names else os.path.basename(rp)
-                if mapped != dev:
-                    continue
-                raw = read_int(os.path.join(hw, "temp1_input"))
-                if raw is not None and raw > 0:
-                    temp = raw / 1000.0
-                    HDD_TEMP_CACHE[dev] = {"t": time.time(), "val": temp}
-                    sources.add("hwmon")
-                    break
-        if temp is not None:
-            out.append((dev, temp))
-        elif power in ("standby", "sleeping"):
-            sources.add("asleep")
-
-    if "cached" in sources:
-        HDD_TEMP_LAST_SRC = "cached"
-    elif "smartctl" in sources and "hwmon" in sources:
-        HDD_TEMP_LAST_SRC = "smartctl"
-    elif "smartctl" in sources:
-        HDD_TEMP_LAST_SRC = "smartctl"
-    elif "hwmon" in sources:
-        HDD_TEMP_LAST_SRC = "hwmon"
-    elif "asleep" in sources:
-        HDD_TEMP_LAST_SRC = "asleep"
-    else:
+    if hw_temp is None:  # pragma: no cover - 打包遗漏兜底
+        _hw_temp_missing()
+        HDD_POWER_STATES.clear()
         HDD_TEMP_LAST_SRC = "none"
-    return out
+        return []
+    temps = hw_temp.hdd_temps(devs=HDD_DEVS)
+    HDD_TEMP_LAST_SRC = hw_temp.HDD_TEMP_LAST_SRC
+    return temps
 
 
 def kernel_trip_c():
@@ -505,6 +444,21 @@ def curve_duty(conf, ct, ht):
 
 
 # ---------------- 风扇 ----------------
+def ext_fan_engine():
+    """镜像内嵌温控引擎是否在位并在跑。
+
+    返回 True 时，本守护在「系统默认」下不再把 governor 写回 enabled ——
+    否则两边每拍互改同一个 thermal_zone/mode（守护 4s 一次 enabled、
+    引擎 5s 一次 disabled），cur_state 被内核与引擎交替写，档位抖、
+    硬盘温度实际不参与调速。交回内嵌引擎后只有一个写者。
+    """
+    if not (os.path.isfile(EXT_FAN_ENGINE) and os.access(EXT_FAN_ENGINE, os.X_OK)):
+        return False
+    if not os.path.isfile(EXT_FAN_TIMER):
+        return False
+    return os.path.exists(EXT_FAN_TIMER_WANTS)
+
+
 class Fan(object):
     """风扇：复用内核 pwm-fan 冷却设备（诊断指南「方法 B」，不自造档位表）。
 
@@ -522,8 +476,9 @@ class Fan(object):
         self.tz = ""          # 绑定该冷却设备的 thermal_zone
         self.levels = []      # cooling-levels：每个 cur_state 对应的 pwm 值（0-255）
         self.owned = False    # governor 是否已被本守护关掉（退出前必须恢复）
+        self.take_fail_logged = False  # 「接管失败」只记一次，别每拍刷日志
         self.last_state = ""
-        self.native_ok = None # 1=已交回内核 thermal；0=交不回去；None=不在系统默认
+        self.native_ok = None # 1=已交回内核/原生服务；2=交回内嵌引擎；0=交不回去；None=不在系统默认
 
     def _resolve(self):
         if self.cool and self.tz and self.levels:
@@ -558,22 +513,54 @@ class Fan(object):
         return int(round(self.levels[level] * 100.0 / 255.0))
 
     def _take(self):
-        """接管：关 governor（指南「方法 B」的前置动作，不关就会和内核互抢档位）。"""
+        """接管：关 governor（指南「方法 B」的前置动作，不关就会和内核互抢档位）。
+
+        每拍都会调一次，兼做「归属校验」：已经接管的情况下回读 mode，若被外部
+        （fnOS OTA、别的风扇服务）改回 enabled，就重新关一次；关不掉则返回 False，
+        调用方必须因此放弃写 cur_state —— 同一时刻只能有一个写者。
+        """
         if not self.cool or not self.tz:
             return False
-        if self.owned:
-            return True
         mode = os.path.join(self.tz, "mode")
         if not os.path.exists(mode):
             return False
+        if self.owned:
+            if read(mode, "") == "disabled":
+                return True
+            self.owned = False
+            log("风扇 governor 被外部撤销（%s/mode=%s），重新接管"
+                % (os.path.basename(self.tz), read(mode, "?")))
         if write(mode, "disabled") and read(mode, "") == "disabled":
             self.owned = True
+            self.take_fail_logged = False
             log("风扇接管：%s/mode=disabled，改由本守护写 cur_state"
                 % os.path.basename(self.tz))
             return True
-        log("风扇接管失败：%s/mode 写不进 disabled（当前 %s），此时再写 cur_state 会与"
-            "内核 governor 互抢" % (self.tz, read(mode, "?")))
+        if not self.take_fail_logged:
+            log("风扇接管失败：%s/mode 写不进 disabled（当前 %s），此时再写 cur_state 会与"
+                "内核 governor 互抢；本次不接管，交内核调速"
+                % (self.tz, read(mode, "?")))
+            self.take_fail_logged = True
         return False
+
+    def _lowest_active_trip(self):
+        """该 zone 上最低的 active trip（℃）；没有 active trip 返回 None。
+
+        只读 sysfs 的 trip_point_*_type/_temp，不猜 DTB 数值（r1 是 70/75℃，
+        换 DTB 也不用改代码）。
+        """
+        if not self.tz:
+            return None
+        lo = None
+        for tp in glob.glob(os.path.join(self.tz, "trip_point_*_temp")):
+            if read(tp.replace("_temp", "_type"), "").lower() != "active":
+                continue
+            v = read_int(tp, None)
+            if v is None:
+                continue
+            c = v / 1000.0
+            lo = c if lo is None else min(lo, c)
+        return lo
 
     def _to_kernel(self):
         """交回系统兜底：mode=enabled，内核 step_wise 按 trip 温度 + cooling-levels 调速。"""
@@ -582,6 +569,12 @@ class Fan(object):
             log("风扇不交回系统：没有 thermal_zone（内核没有 pwm-fan 冷却链路）")
             return False
         mode = os.path.join(self.tz, "mode")
+        # 交回前清残留：温度还没到最低 active trip 时先把档位归零，
+        # 否则内核要等下一个 polling 周期才重算，这一秒里风扇会停在守护最后写的档。
+        ct = cpu_temp()
+        lo = self._lowest_active_trip()
+        if self.cool and ct is not None and lo is not None and ct < lo:
+            write(os.path.join(self.cool, "cur_state"), 0)
         if write(mode, "enabled") and read(mode, "") == "enabled":
             self.owned = False
             self.native_ok = 1
@@ -597,7 +590,8 @@ class Fan(object):
         """系统默认下只回读、不写：占空比按真实 pwm1 报，来源记接管方。
 
         src=kernel  内核 thermal 接管；
-        src=service fnOS 原生风扇服务接管（卡片侧显示「原生服务」）。
+        src=service fnOS 原生风扇服务接管（卡片侧显示「原生服务」）；
+        src=engine  镜像内嵌温控引擎接管（卡片侧显示「内嵌引擎」）。
         """
         real = read_int(os.path.join(self.hw, "pwm1"), None)
         duty = 0 if real is None else int(round(real * 100.0 / 255))
@@ -610,6 +604,8 @@ class Fan(object):
         """MODE 不再是 native：清标记，下一拍 _take() 重新关 governor 接管。"""
         if self.native_ok == 1:
             log("风扇收回调速：守护重新接管 cur_state")
+        elif self.native_ok == 2:
+            log("风扇收回调速：不再交回内嵌引擎，守护重新接管 cur_state（引擎会让位）")
         self.native_ok = None
 
     def _resume(self):
@@ -621,14 +617,27 @@ class Fan(object):
         """把风扇交还系统（应用停用 / 卸载时调用，重启 / 升级不走）。
 
         有冷却链路：只把 governor 恢复 enabled —— 指南要求的「退出必须恢复 governor」，
-        之后由内核 75℃ trip + cooling-levels 自己调速（这就是系统兜底方案）；
+        之后由内核按 DTB trip + cooling-levels 自己调速（这就是系统兜底方案）；
         老 DTB 没有冷却设备：把手动档位抬到满速，别停在一个没人管的低档上。
-        返回 kernel / full / none，供调用方记日志。
+        返回 kernel / engine / full / none，供调用方记日志。
         """
         self._resolve()
+        if self.cool and self.tz and ext_fan_engine():
+            # 有内嵌引擎就别把 governor 打开（打开 = 内核与引擎双写）。
+            # 引擎自己会在下一拍（≤5s）接管并 hold disabled，档位不会掉地上。
+            self.native_ok = 2
+            log("风扇交还(%s)：本机有内嵌温控引擎，保持 governor 现状交给它（不交内核）" % why)
+            return "engine"
         if self.cool and self.tz:
             if self._to_kernel():
                 return "kernel"
+            # 交不回 governor：内核不会接手，必须自己把档位抬到最高，
+            # 否则应用停用后风扇可能停在守护最后写的 0%，等于没人管。
+            mx = read_int(os.path.join(self.cool, "max_state"), None)
+            if mx:
+                write(os.path.join(self.cool, "cur_state"), mx)
+            log("风扇交还(%s)：governor 交不回，cur_state 置满档防过热" % why)
+            return "full"
         if self.hw:
             self._resume()
             if write(os.path.join(self.hw, "pwm1"), 255):
@@ -647,6 +656,13 @@ class Fan(object):
                 # fnOS 原生风扇服务自己在写 pwm1：本守护一概不碰 governor、不碰 cur_state
                 self.native_ok = 1
                 return self._native_state("service")
+            if ext_fan_engine():
+                # 本机有镜像内嵌温控（SoC+HDD）。这是唯一写者，守护不恢复
+                # governor —— 恢复一次就等于把引擎每 5s 关掉的 governor 又打开，
+                # 内核 step_wise 便与引擎交替写 cur_state（抖动根因）。
+                self.owned = False
+                self.native_ok = 2
+                return self._native_state("engine")
             if self._to_kernel():
                 return self._native_state("kernel")
         else:

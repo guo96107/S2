@@ -48,6 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hwctl  # noqa: E402
 import s2gate  # noqa: E402  脚本窗口准入/留痕层（脚本网关-1.0.0）
+import s2post  # noqa: E402  升级收尾（升级重启后由新代码执行）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(HERE, "public")
@@ -6403,12 +6404,16 @@ void main() {
         elif path == "/api/cards":
             self._json(cards_payload())
         elif path == "/api/update/log":
-            # 升级安装日志尾部 + 阶段标记（安装/启动退出码、是否结束），前端轮询据此显示真实结果
+            # 升级安装日志尾部 + 阶段标记（安装/启动退出码、是否结束、回滚结果）
             info = hwctl.update_log_info()
             self._json({"ok": True, "log": info.get("log", ""),
                         "done": bool(info.get("done")),
                         "install_rc": info.get("install_rc"),
-                        "start_rc": info.get("start_rc")})
+                        "start_rc": info.get("start_rc"),
+                        "rolled_back": bool(info.get("rolled_back")),
+                        "rollback_msg": info.get("rollback_msg", ""),
+                        "error": info.get("error", ""),
+                        "result": info.get("result", {})})
         elif path == "/api/script/gate":
             # 脚本网关状态：开关、领证表、日志尾巴（脚本网关-1.0.0）
             base = script_target_dir()
@@ -7088,6 +7093,19 @@ def main():
         except Exception:
             pass
     threading.Thread(target=_warm_login_gzip, daemon=True, name="s2-gzip-warm").start()
+    # 升级收尾：只有存在 post-pending.json（刚升级完）时才起线程；由新装代码执行
+    # 回调同步 / 清单对齐 / 卡片对齐，单步失败只记日志，不影响服务启动。
+    def _s2post_async():
+        try:
+            s2post.run_pending()
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write("升级收尾异常（忽略）：%r\n" % (e,))
+            sys.stderr.flush()
+    try:
+        if os.path.isfile(os.path.join(hwctl.UPDATE_DIR, hwctl.UPDATE_POST_PENDING_NAME)):
+            threading.Thread(target=_s2post_async, daemon=True, name="s2-post").start()
+    except Exception:
+        pass
     srv.serve_forever()
 
 

@@ -295,6 +295,7 @@ class DaemonLoopResilienceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.src = (ROOT / 's2hwctl' / 'app' / 'agent' / 's2hw-daemon.py').read_text(encoding='utf-8')
+        cls.shared_src = (ROOT / 's2hwctl' / 'app' / 'agent' / 'hw_temp.py').read_text(encoding='utf-8')
 
     def test_main_loop_body_is_guarded(self):
         self.assertIn('主循环异常（本拍跳过，下一拍继续）', self.src)
@@ -303,7 +304,9 @@ class DaemonLoopResilienceTests(unittest.TestCase):
         self.assertNotIn('break', self.src.split('主循环异常')[1].split('dt = TICK')[0])
 
     def test_hdd_temps_tolerates_vanishing_sysfs(self):
-        self.assertIn('except OSError:\n                    names = []', self.src)
+        # TOCTOU guard now lives in the shared module used by both daemon and server.
+        self.assertIn('except OSError:\n            names = []', self.shared_src)
+        self.assertIn('temps = hw_temp.hdd_temps(devs=HDD_DEVS)', self.src)
 
     def test_module_still_compiles(self):
         import py_compile
@@ -448,7 +451,7 @@ class ScriptPollAndLogTests(unittest.TestCase):
 
     def test_asset_version_bumped(self):
         html = (SERVER_DIR / 'public' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('src="app.js?v=406"', html)
+        self.assertIn('src="app.js?v=408"', html)
 
 
 class AuditRotationTests(unittest.TestCase):

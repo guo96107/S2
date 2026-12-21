@@ -135,7 +135,8 @@ def stamp(base, verbose=False):
                 continue
             sudo = 1
             try:
-                raw = open(fp, "rb").read()
+                with open(fp, "rb") as f:
+                    raw = f.read()
                 if name.endswith(".run"):
                     i = raw.find(RUN_MARK)
                     head = raw[:i] if i >= 0 else raw[:4096]
@@ -189,7 +190,8 @@ def check_proto(kv):
 
 def bash_syntax(raw):
     """把内容临时落盘跑 bash -n。"""
-    fd, tmp = tempfile.mkstemp(prefix=".s2gate_", suffix=".sh", dir="/tmp")
+    fd, tmp = tempfile.mkstemp(prefix=".s2gate_", suffix=".sh",
+                               dir=tempfile.gettempdir())
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
@@ -211,6 +213,23 @@ def bash_syntax(raw):
             pass
 
 
+def payload_offset(raw):
+    """定位 .run 的原始负载起点（标记必须独占一行，不能只出现在注释文字里）。
+
+    旧写法 raw.find(RUN_MARK) 会命中外壳头部注释里提到的
+    「#__S2_PAYLOAD_BELOW__ 之后紧跟 tar.gz 负载」那行文字，导致任意含该
+    字符串的文件都能过检；且负载被截断/编码损坏（如 1f ef bf bd）也看不出来。
+    返回 (offset, 错误码, 错误说明)；正常时 offset > 0。
+    """
+    marker = RUN_MARK
+    for i, line in enumerate(raw.split(b"\n")):
+        if line.rstrip(b"\r") == marker:
+            off = len(b"\n".join(raw.split(b"\n")[:i + 1])) + 1
+            return off, "", ""
+    return -1, "not_selfextract", (
+        ".run 里找不到独占一行的 #__S2_PAYLOAD_BELOW__，不是自解压包，拒收")
+
+
 def validate(name, raw):
     """按协议校验一份内容。返回 (ok, code, detail, kv)。"""
     is_run = name.endswith(".run")
@@ -219,11 +238,14 @@ def validate(name, raw):
     if not raw:
         return False, "empty", "空文件", {}
     if is_run:
-        i = raw.find(RUN_MARK)
-        if i < 0:
-            return False, "not_selfextract", (
-                ".run 里找不到 #__S2_PAYLOAD_BELOW__，不是自解压包，拒收"), {}
-        head = raw[:i]
+        off, code, detail = payload_offset(raw)
+        if off < 0:
+            return False, code, detail, {}
+        payload = raw[off:]
+        if len(payload) < 16 or payload[:2] != b"\x1f\x8b":
+            return False, "bad_payload", (
+                "自解压包负载不是完整的 tar.gz（可能被截断或以文本方式另存损坏），拒收"), {}
+        head = raw[:off]
     else:
         head = raw[:4096]
     kv = parse_proto(head.decode("utf-8", "replace"))
@@ -286,7 +308,8 @@ def check_file(path, base, builtin=False):
         return True, "builtin", "内置区脚本（root 770，只能 root 跑）", 1
     name = os.path.basename(path)
     try:
-        raw = open(path, "rb").read()
+        with open(path, "rb") as f:
+            raw = f.read()
     except OSError as e:
         return False, "io", "读不到文件：%s" % e, 0
     sha = sha256_bytes(raw)
@@ -392,9 +415,9 @@ def risk(path, builtin=False):
         # 随包发的内置脚本（硬件自检 / 收集诊断 / 开关机声光特效）：内容由应用自己出、随 fpk 校验，
         # 用户口径是"不用密码、直接最高权限跑"，这里也就不再分级。
         return 0, "自家脚本", []
-    # 自家安装包：头部就是 #S2PKG 协议，走自己的校验，不在这里判
-    if parse_proto(raw[:4096].decode("utf-8", "replace")):
-        return 0, "自家安装包", []
+    # 不再按「头部有 #S2PKG 声明」免扫：上传协议要求所有脚本都带声明头，
+    # 若见到声明头就免扫，等于任何脚本加一行假声明即可绕过风险确认。
+    # 只有 builtin（随包内置、由 fpk 校验）才免扫，其余一律按内容分级。
     text = raw.decode("utf-8", "replace")
     code = _strip_noise(text)
     danger = [why for pat, why in RISK_DANGER if re.search(pat, code)]

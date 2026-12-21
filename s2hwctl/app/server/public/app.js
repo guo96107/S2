@@ -3403,8 +3403,16 @@ async function watchUpdate() {
       setMsg('', sawDown ? '应用正在重启，等待重新连接…' : '正在安装升级（停止旧版→安装→启动，约需 1–2 分钟）…');
       continue;
     }
+    if (data.rolled_back) {
+      fail('升级失败，已自动回滚到旧版：' + (data.rollback_msg || '已恢复并重启'), data.log);
+      return;
+    }
     if (data.install_rc !== 0) {
-      fail('升级失败：安装命令退出码 ' + data.install_rc + '，请查看安装日志或到应用中心手动安装', data.log);
+      fail('升级失败：' + (data.error || ('安装命令退出码 ' + data.install_rc)) + '，请查看安装日志或到应用中心手动安装', data.log);
+      return;
+    }
+    if (data.start_rc !== null && data.start_rc !== undefined && data.start_rc !== 0) {
+      fail('升级已安装但应用启动失败（退出码 ' + data.start_rc + '），请到应用中心手动启动', data.log);
       return;
     }
     donePolls++;
@@ -3726,7 +3734,7 @@ function fanCacheEls() {
 /* 0.0.3.3：后端采集三态翻译表，口径与原扩展卡 card.js 的 TX_* 完全一致。
    ctrl-src=温控来源（占空比谁给的）；temp-src=取温通道（硬盘温度从哪读）；
    hdd-pwr=硬盘电源状态（休眠时温度显示 —，因为压根没读）。 */
-var FAN_TX_CTRL = { 'curve': '应用曲线', 'thermal': '温度过高全速', 'manual': '手动设置', 'kernel': '系统接管', 'service': '原生服务', 'none': '未接管', 'external': '外部控制', 'default': '驱动自带', 'hold:default-fail': '保持上次' };
+var FAN_TX_CTRL = { 'curve': '应用曲线', 'thermal': '温度过高全速', 'manual': '手动设置', 'kernel': '系统接管', 'service': '原生服务', 'engine': '内嵌引擎', 'none': '未接管', 'external': '外部控制', 'default': '驱动自带', 'hold:default-fail': '保持上次' };
 var FAN_TX_TEMP = { 'hwmon': '系统传感器', 'smartctl': '活动盘 SMART', 'cached': '休眠盘缓存', 'asleep': '休眠无缓存', 'none': '读不到' };
 var FAN_TX_PWR = { 'active': '运行中', 'idle': '空闲', 'standby': '已休眠', 'sleeping': '已休眠', 'unknown': '未知' };
 function fanTxSet(el, table, val, muteWhenIdle) {
@@ -3752,6 +3760,7 @@ function fanSourceText(d, cpu, hdd) {
     if (duty > 0) {
       var src = d.duty_source;
       if (src === 'thermal') return '系统温控接管';
+      if (src === 'engine') return '内嵌引擎接管';
       if (src === 'default') return '系统默认转速';
       if (src === 'curve') return '降温回差 · 保持起转转速';
       return '温控曲线微调中';
