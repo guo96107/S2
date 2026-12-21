@@ -13,6 +13,7 @@ hwctl —— S2 硬件控制台的硬件控制层
    保证卸载/回滚后系统仍可自洽。
 """
 
+import base64
 import fcntl
 import glob
 import hashlib
@@ -3697,8 +3698,115 @@ def _update_desktop_entry_port(port):
         return False, str(exc)
 
 
+def _sync_wizard_config_port(port):
+    """把「应用设置 → 配置」表单里的端口初始值同步为当前运行端口。
+
+    fnOS 的应用设置表单只认 wizard/config 里的 initValue；包内默认写死 18899，
+    用户只是保存其它设置（如口令）时也会把 18899 提交回来，导致改过的端口被
+    重置。每次改端口 / 启动时把 initValue 改成真实端口，表单默认值就与运行时
+    一致，直接保存不会再把端口打回默认值。
+    """
+    root = _pkg_root()
+    if not root:
+        return False, "未找到应用包目录"
+    path = os.path.join(root, "wizard", "config")
+    if not os.path.isfile(path):
+        return False, "配置表单不存在：%s" % path
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        hit = False
+        if isinstance(data, list):
+            for step in data:
+                items = step.get("items") if isinstance(step, dict) else None
+                if not isinstance(items, list):
+                    continue
+                for item in items:
+                    if isinstance(item, dict) and item.get("field") == "wizard_port":
+                        item["initValue"] = str(port)
+                        hit = True
+        if not hit:
+            return False, "配置表单缺少 wizard_port 项"
+        _atomic_write(path, json.dumps(data, ensure_ascii=False, indent=4) + "\n")
+        return True, path
+    except Exception as exc:
+        return False, str(exc)
+
+
+# fnOS 应用中心把 app_env 的值按这个字节串循环异或后再 base64（无填充）存库。
+# 改端口后必须同步 app_env.wizard_port，否则「应用设置 → 常规 → 访问端口」
+# （appDetail.services[].urls.port 由 app_service.url 的 ${wizard_port} 展开）
+# 仍显示旧端口。
+_FNOS_ENV_KEY = b"2fh08923hgsadadasdfa37"
+
+
+def _encode_fnos_env_value(value):
+    raw = str(value).encode("utf-8")
+    x = bytes(b ^ _FNOS_ENV_KEY[i % len(_FNOS_ENV_KEY)] for i, b in enumerate(raw))
+    return base64.b64encode(x).decode("ascii").rstrip("=")
+
+
+def _run_psql(db, sql, timeout=5):
+    """以 postgres 用户执行一条 SQL（仅用于同步 fnOS 自身元数据，失败不致命）。"""
+    psql = shutil.which("psql") or "/usr/bin/psql"
+    if not os.path.isfile(psql):
+        return False, "未找到 psql"
+    cmds = []
+    runuser = shutil.which("runuser") or "/usr/sbin/runuser"
+    if os.path.isfile(runuser):
+        cmds.append([runuser, "-u", "postgres", "--", psql, "-d", db, "-qAt", "-c", sql])
+    su = shutil.which("su") or "/bin/su"
+    if os.path.isfile(su):
+        cmds.append([su, "-s", "/bin/sh", "postgres", "-c",
+                     "%s -d %s -qAt -c %s" % (shlex.quote(psql), shlex.quote(db),
+                                              shlex.quote(sql))])
+    last = "无法切换 postgres 用户"
+    for argv in cmds:
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        except Exception as exc:
+            last = str(exc)
+            continue
+        if r.returncode == 0:
+            return True, (r.stdout or "").strip()
+        last = (r.stderr or r.stdout or "rc=%d" % r.returncode).strip()[:200]
+    return False, last
+
+
+def _sync_appcenter_wizard_port(port):
+    """同步 fnOS 应用中心 app_env.wizard_port，让「常规 → 访问端口」跟随。"""
+    name = os.environ.get("S2_APP_NAME", "wocyber_S2")
+    enc = _encode_fnos_env_value(port)
+    sql = (
+        "UPDATE app_env SET v='%s' WHERE k='wizard_port' AND app_id="
+        "(SELECT id FROM app WHERE app_name='%s')" % (enc, name.replace("'", "''"))
+    )
+    ok, msg = _run_psql("appcenter", sql)
+    return ok, msg or "已同步 app_env.wizard_port"
+
+
+def _sync_sac_entry_port(port):
+    """同步桌面入口表 trim_sac.entry 的端口，让 fnOS 桌面图标立即跟随。"""
+    name = os.environ.get("S2_APP_NAME", "wocyber_S2")
+    sql = (
+        "UPDATE entry SET url=jsonb_set(url::jsonb,'{port}',to_jsonb('%d'::text))::text,"
+        "update_time=now(),updated_at=now() WHERE app_name='%s' "
+        "AND service_name='%s.main'" % (int(port), name.replace("'", "''"),
+                                         name.replace("'", "''"))
+    )
+    ok, msg = _run_psql("trim_sac", sql)
+    return ok, msg or "已同步桌面入口"
+
+
+def sync_port_files(port):
+    """启动时把 ui/config 与 wizard/config 的端口对齐到 settings.conf 的 PORT。"""
+    ui_ok, ui_msg = _update_desktop_entry_port(port)
+    wiz_ok, wiz_msg = _sync_wizard_config_port(port)
+    return {"ui": (ui_ok, ui_msg), "wizard": (wiz_ok, wiz_msg)}
+
+
 def op_set_port(params):
-    """改应用自身端口：写 settings.conf + 同步桌面入口，再由 server 触发重启"""
+    """改应用自身端口：settings.conf + 桌面入口 + 应用中心/桌面快捷方式元数据"""
     port = safe_int(params.get("port", 0), 0)
     if port < 1 or port > 65535:
         return False, "端口非法"
@@ -3706,9 +3814,22 @@ def op_set_port(params):
     settings = os.path.join(etc, "settings.conf")
     write_kv(settings, {"PORT": port})
     desktop_ok, desktop_msg = _update_desktop_entry_port(port)
-    if desktop_ok:
-        return True, "端口已写入 %d，桌面入口已同步，正在重启应用…" % port
-    return True, "端口已写入 %d，正在重启应用…（桌面入口同步失败：%s）" % (port, desktop_msg)
+    wiz_ok, wiz_msg = _sync_wizard_config_port(port)
+    env_ok, env_msg = _sync_appcenter_wizard_port(port)
+    sac_ok, sac_msg = _sync_sac_entry_port(port)
+    fails = []
+    if not desktop_ok:
+        fails.append("桌面入口:%s" % desktop_msg)
+    if not wiz_ok:
+        fails.append("配置表单:%s" % wiz_msg)
+    if not env_ok:
+        fails.append("应用中心端口:%s" % env_msg)
+    if not sac_ok:
+        fails.append("桌面快捷方式:%s" % sac_msg)
+    if not fails:
+        return True, "端口已写入 %d，桌面入口与访问端口已同步，正在重启应用…" % port
+    return True, "端口已写入 %d，正在重启应用…（部分同步失败：%s）" % (
+        port, "；".join(fails))
 
 
 # ---------------- 补丁模块（可插拔，运行时发现） ----------------

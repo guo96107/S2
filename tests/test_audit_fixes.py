@@ -143,6 +143,28 @@ class ConfigCallbackTests(unittest.TestCase):
         self.assertEqual(entry['title'], 'S2硬件控制')
         self.assertEqual(entry['url'], '/')
 
+    def test_syncs_wizard_config_port(self):
+        """保存设置后把配置表单的端口默认值同步为新端口，防止下次保存打回 18899。"""
+        self.write_settings('PORT=18899\nACCESS_TOKEN=abcdef123456\n')
+        pkg = self.tmp / 'pkg'
+        wiz = pkg / 'wizard'
+        wiz.mkdir(parents=True)
+        cfg = wiz / 'config'
+        cfg.write_text('[{"stepTitle": "访问端口", "items": ['
+                       '{"type": "text", "field": "wizard_port", '
+                       '"label": "Web 管理端口", "initValue": "18899"},'
+                       '{"type": "password", "field": "wizard_token", '
+                       '"label": "设置新口令", "initValue": ""}]}]\n',
+                       encoding='utf-8')
+        r = self.run_cb(wizard_port='19000', TRIM_PKG_ROOT=pkg.as_posix())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(cfg.read_text(encoding='utf-8'))
+        items = data[0]['items']
+        port_item = [i for i in items if i.get('field') == 'wizard_port'][0]
+        tok_item = [i for i in items if i.get('field') == 'wizard_token'][0]
+        self.assertEqual(port_item['initValue'], '19000')
+        self.assertEqual(tok_item['initValue'], '')  # 口令项的空默认值不能被误改
+
     def test_accepts_new_token(self):
         self.write_settings('PORT=18899\nACCESS_TOKEN=abcdef123456\n')
         r = self.run_cb(wizard_token='newpass_123')
@@ -168,6 +190,17 @@ class DesktopEntryPortTests(unittest.TestCase):
                             '            "port": "18899"\n'
                             '        }\n    }\n}\n', encoding='utf-8')
         self.hw = load_hwctl('hwctl_desktop_entry_%d' % id(self))
+        pkg = self.tmp / 'pkg'
+        (pkg / 'cmd').mkdir(parents=True)
+        (pkg / 'cmd' / 'main').write_text('#!/bin/sh\n', encoding='utf-8')
+        (pkg / 'manifest').write_text('app = wocyber_S2\n', encoding='utf-8')
+        wiz = pkg / 'wizard'
+        wiz.mkdir()
+        self.wiz_cfg = wiz / 'config'
+        self.wiz_cfg.write_text('[{"stepTitle": "访问端口", "items": ['
+                                '{"type": "text", "field": "wizard_port", '
+                                '"label": "Web 管理端口", "initValue": "18899"}]}]\n',
+                                encoding='utf-8')
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -185,8 +218,13 @@ class DesktopEntryPortTests(unittest.TestCase):
             'S2_ETC_DIR': self.etc.as_posix(),
             'S2_APP_DEST': self.dest.as_posix(),
             'S2_APP_NAME': 'wocyber_S2',
+            'S2_APP_CMD': (self.tmp / 'pkg' / 'cmd' / 'main').as_posix(),
         }
-        with patch.object(self.hw, 'fcntl', _Fcntl), patch.dict(os.environ, env):
+        with patch.object(self.hw, 'fcntl', _Fcntl), patch.dict(os.environ, env), \
+                patch.object(self.hw, '_sync_appcenter_wizard_port',
+                             return_value=(True, 'ok')) as m_env, \
+                patch.object(self.hw, '_sync_sac_entry_port',
+                             return_value=(True, 'ok')) as m_sac:
             ok, msg = self.hw.op_set_port({'port': 2188})
         self.assertTrue(ok, msg)
         self.assertIn('PORT=2188',
@@ -195,6 +233,16 @@ class DesktopEntryPortTests(unittest.TestCase):
         entry = data['.url']['wocyber_S2.main']
         self.assertEqual(entry['port'], '2188')
         self.assertEqual(entry['title'], 'S2硬件控制')
+        wiz = json.loads(self.wiz_cfg.read_text(encoding='utf-8'))
+        self.assertEqual(wiz[0]['items'][0]['initValue'], '2188')
+        m_env.assert_called_once_with(2188)
+        m_sac.assert_called_once_with(2188)
+
+    def test_encodes_fnos_app_env_value(self):
+        """fnOS app_env 存储值编码必须与真机一致，否则改端口后常规页不跟随。"""
+        self.assertEqual(self.hw._encode_fnos_env_value('true'), 'RhQdVQ')
+        self.assertEqual(self.hw._encode_fnos_env_value(18899), 'A15QCQE')
+        self.assertEqual(self.hw._encode_fnos_env_value(18898), 'A15QCQA')
 
 
 @unittest.skipUnless(BASH, '需要 bash 才能验证生命周期脚本')

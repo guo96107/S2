@@ -7022,6 +7022,13 @@ def main():
     # 把实际监听端口写回环境变量，供 hwctl.collect_sensor() / collect_status() 读取
     # （否则启动脚本没显式 export PORT 时，hwctl 读到空字符串，前端显示"端口 —"）
     os.environ["PORT"] = str(PORT)
+    # 启动时把桌面入口 ui/config 与「应用设置→配置」表单的端口初始值对齐到
+    # settings.conf 的 PORT，避免升级/重装后表单默认值仍是包内的 18899。
+    try:
+        hwctl.sync_port_files(PORT)
+    except Exception as e:
+        sys.stderr.write("端口配置同步跳过：%r\n" % (e,))
+        sys.stderr.flush()
     # 首次启用 / 新装：只补「还不存在」的配置为系统原生默认；升级或已有配置一个字节不动。
     # 放在起监听之前，保证首屏读到的就是原生默认。
     try:

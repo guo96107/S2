@@ -1,5 +1,5 @@
 appname               = wocyber_S2
-version = 0.0.7.79
+version = 0.0.7.80
 display_name = S2硬件控制
 desc                  = <b>S2控制台 · 飞牛 fnOS 硬件管家</b><br>把电源灯、硬盘灯、风扇温控、蜂鸣器与定时开关机收进一个可视化控制台，无需 SSH 即可随手调节；内置「脚本修复窗口」，拖入 .sh / .run 即可执行并实时查看日志。<br>不刷 DTB、不跑外部安装脚本、不做自愈、不装私有风扇驱动、不接管 GPIO，全部走内核标准接口（/sys/class/leds、hwmon、thermal、RTC、input、net）。<br><br>功能：<br>· 电源灯：随磁盘链路 up → 绿灯亮、down → 红灯亮；支持「系统」与「关闭」手动覆盖。<br>· 硬盘灯：默认交回内核 ata 触发器（有读写才闪、休眠常灭）；可切「休眠」（盘休眠时才亮橙，有盘槽位才显示）或「关闭」。<br>· 风扇温控：静音 / 性能 / 自定义三预置 + CPU 与硬盘各 4 锚点、两路取高；曲线写入配置，由守护进程算占空比写 hwmon 的 pwm1；硬盘温度用 smartctl 安全读取，休眠盘只读不唤醒；CPU 接近内核 thermal 被动阈值时由守护进程自动给 100%。<br>· 温度趋势：实时曲线展示 CPU 与硬盘温度、风扇占空比，支持警戒带与异常角标。<br>· 蜂鸣器：鸣叫时长毫秒级可调、拖动滑块即保存，一键试听，开关机提示音可独立开关；卸载后声光效果交回系统。<br>· 定时开关机：每日定时关机 + RTC 唤醒开机，默认关闭、按需启用，未启用时不占用界面。<br>· 脚本修复：拖入 .sh / .run 一键执行，内置只读的硬件自检与诊断收集脚本，实时输出、一键清空。<br>· 自定义模块：保留 patches.d 模块框架，按需自行装载。<br>· 访问端口：安装向导与应用设置中均可自定义。<br>· 系统信息：实时展示主机名、架构、内核、网络、处理器/硬盘温度与电源状态、风扇来源与访问端口。<br>· 界面：卡片化布局，Linear 风格，明暗主题，手机端提供概览 / 脚本分页。
 platform              = arm
@@ -16,7 +16,7 @@ desktop_uidir         = ui
 desktop_applaunchname = wocyber_S2.main
 ctl_stop              = true
 install_type          =
-changelog             = 0.0.7.79｜桌面入口端口跟随：改端口时同步 ui/config
-checksum=3c14264d8b86cd746ead67bd17bd5b8f
+changelog             = 0.0.7.80｜页面改端口同步应用中心与桌面图标，修复保存设置重置端口
+checksum=e2adc211bd202894cdbb6e5ce684507f
 sig_alg=ed25519
-sig=08b3121d78a2a1719a20bdb868af15eeed368e40400d0c800ecce1bb7ea1200f9382b8a5b4d6a3f4327023298fa698665e78e9c7351489bcf9f436f2143fad03
+sig=4cb5c1036d556859855815b1e44bdfd3bf4b73d06d2fd019f801a507e75cc13a4fbead4c19ad5a08c2c728f1e8fea6ed69c505ca436fa2ecb39db88d8e8eb106

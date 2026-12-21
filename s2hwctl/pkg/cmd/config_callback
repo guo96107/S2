@@ -72,4 +72,24 @@ if [ -n "$UI_CONFIG" ] && [ -f "$UI_CONFIG" ]; then
         echo "config_callback: 桌面入口端口同步失败" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
     fi
 fi
+# 配置表单默认端口同步：fnOS 表单只认 wizard/config 里的 initValue；包内默认是
+# 18899，用户只改口令等其它设置时也会把 18899 一起提交，导致端口被重置。这里把
+# 表单的端口默认值同步为本次生效端口，后续直接保存不会再打回 18899。
+WIZ_CFG=""
+for cand in "${TRIM_PKG_ROOT:-}" "/var/apps/${APP_NAME}"; do
+    if [ -n "$cand" ] && [ -f "${cand}/wizard/config" ]; then
+        WIZ_CFG="${cand}/wizard/config"
+        break
+    fi
+done
+if [ -n "$WIZ_CFG" ] && [ -f "$WIZ_CFG" ]; then
+    wiz_tmp="${WIZ_CFG}.tmp.$$"
+    if sed "s/\"initValue\"[[:space:]]*:[[:space:]]*\"[0-9]*\"/\"initValue\": \"${PORT}\"/" \
+        "$WIZ_CFG" > "$wiz_tmp" && mv "$wiz_tmp" "$WIZ_CFG"; then
+        echo "config_callback: 配置表单端口已同步为 ${PORT}" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    else
+        rm -f "$wiz_tmp"
+        echo "config_callback: 配置表单端口同步失败" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    fi
+fi
 exit 0
