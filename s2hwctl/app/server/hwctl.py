@@ -71,6 +71,13 @@ HEAL_STATE = "/var/lib/s2-dtb-guard/install.state"
 GLOW_INSTALLED_MARK = os.path.join(APP_CONF_DIR, "glow-installed")
 
 VAR_DIR = os.environ.get("S2_VAR_DIR", "/var/apps/wocyber_S2/var")
+# 升级/备份必须用真实路径：install-local 会先卸载应用并删掉 /var/apps/<app>
+# 下的 etc/var/target 软链。若升级目录（unpacked / wizard.env / install-result）
+# 与升级备份放在软链路径下，卸载后 install-local 读不到 wizard.env（真机报
+# wizard_port not found 且把应用卸掉不装回），执行器也写不回结果、读不到备份。
+REAL_VAR_DIR = os.path.realpath(VAR_DIR)
+REAL_ETC_DIR = os.path.realpath(
+    os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc"))
 SCRIPTS_DIR = os.path.join(VAR_DIR, "scripts")
 def share_scripts_dir():
     """外置脚本目录（唯一真源）。
@@ -1428,7 +1435,7 @@ def collect_sensor():
 # 再用 appcenter-cli install-fpk 后台安装（脱离服务会话，升级重启不会打断安装）。
 UPDATE_REPO = os.environ.get("S2_UPDATE_REPO", "guo96107/S2")
 UPDATE_API = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
-UPDATE_DIR = os.path.join(VAR_DIR, "updates")
+UPDATE_DIR = os.path.join(REAL_VAR_DIR, "updates")
 UPDATE_LOG = os.path.join(UPDATE_DIR, "install.log")
 UPDATE_RESULT_NAME = "install-result.json"
 UPDATE_JOB_NAME = "update-job.json"
@@ -1751,7 +1758,8 @@ def _backup_glow_for_upgrade():
     try:
         if not os.path.isfile(GLOW_INSTALLED_MARK):
             return ""
-        etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
+        etc = os.path.realpath(
+            os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc"))
         os.makedirs(etc, exist_ok=True)
         bak = os.path.join(etc, GLOW_UPGRADE_BAK_NAME)
         with open(GLOW_INSTALLED_MARK, "rb") as src, open(bak, "wb") as dst:
@@ -1910,7 +1918,8 @@ def _backup_for_upgrade(to_version=""):
       meta.json（含 app_root 内容根目录与 pkg_root 包根目录）
     任一步失败都清理半成品并返回空串 —— 调用方据此取消升级（fail-closed）。
     """
-    etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
+    etc = os.path.realpath(
+        os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc"))
     app_root = _update_app_root()
     if not app_root or not os.path.isdir(app_root):
         return ""
@@ -1952,13 +1961,25 @@ def _backup_for_upgrade(to_version=""):
             rel = os.path.join("system", str(len(system_items)))
             _copy(orig, os.path.join(backup, rel))
             system_items.append({"orig": orig, "rel": rel})
+        # 记录包根下的软链（真机 etc/var/target/home/meta/tmp → /volN/...）：
+        # install-local 卸载会删掉这些软链，回滚时按原样恢复。
+        pkg_links = {}
+        if pkg_root and os.path.isdir(pkg_root):
+            try:
+                for name in os.listdir(pkg_root):
+                    p = os.path.join(pkg_root, name)
+                    if os.path.islink(p):
+                        pkg_links[name] = os.readlink(p)
+            except OSError:
+                pkg_links = {}
         meta = {
             "from_version": app_version(),
             "to_version": to_version,
             "app_root": app_root,
             "pkg_root": pkg_root,
             "etc_dir": os.path.realpath(etc),
-            "var_dir": os.environ.get("S2_VAR_DIR", VAR_DIR),
+            "var_dir": REAL_VAR_DIR,
+            "pkg_links": pkg_links,
             "system_files": system_items,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
@@ -2131,7 +2152,8 @@ def update_install():
         "to_version": latest,
         "app_root": _update_app_root(),
         "pkg_root": _pkg_root(),
-        "etc_dir": os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc"),
+        "etc_dir": os.path.realpath(
+            os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")),
         "volume": vol,
         "cli": cli,
         "app_name": app_name,

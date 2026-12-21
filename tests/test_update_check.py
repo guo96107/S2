@@ -862,5 +862,37 @@ class UpdateCheckTests(unittest.TestCase):
             self.assertIn(tok, js)
 
 
+    def test_update_dir_uses_real_path_across_symlink(self):
+        """升级目录必须在软链真实路径：install-local 卸载会删掉 /var/apps/<app> 软链。"""
+        base = self.base / 'symlink_case'
+        real = base / 'realvar'
+        link = base / 'linkvar'
+        real.mkdir(parents=True)
+        os.symlink(real, link)
+        env = {
+            'S2_VAR_DIR': str(link),
+            'S2_MOD_STATE': str(base / 'mods'),
+            'S2_CARDS_STATE': str(base / 'cards' / 'active.json'),
+            'S2_APP_VERSION': '0.0.7.80',
+        }
+        modules = {}
+        if sys.platform == 'win32':
+            fcntl = types.ModuleType('fcntl')
+            fcntl.flock = lambda *a: None
+            fcntl.LOCK_EX = 2
+            fcntl.LOCK_UN = 3
+            modules['fcntl'] = fcntl
+        with patch.dict(os.environ, env, clear=False), patch.dict(sys.modules, modules):
+            spec = importlib.util.spec_from_file_location(
+                'hwctl_symlink_test', ROOT / 'app/server/hwctl.py')
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        self.assertEqual(os.path.realpath(mod.UPDATE_DIR),
+                         os.path.realpath(str(real / 'updates')))
+        self.assertTrue(
+            mod.UPDATE_DIR.startswith(os.path.realpath(str(real))),
+            mod.UPDATE_DIR)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

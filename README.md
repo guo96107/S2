@@ -2,7 +2,7 @@
 
 飞牛 fnOS 硬件控制台（`wocyber_S2`），适配 arm 平台、fnOS ≥ 0.9.0，默认端口 18899。
 
-当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.80）。
+当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.81）。
 
 ![S2 3D 登录页](docs/screenshot-login-3d.png)
 
@@ -17,7 +17,14 @@
 
 手机端按 UA 分流成纯密码页，不加载 3D 模型；密码显隐用「显示 / 隐藏」文字按钮，输入口令后点「进入控制台」或按回车提交（不再自动登录），登录成功后卡片淡出再跳转。未登录手机访问 `/` 直接返回密码页，首屏资源等密码框渲染后的空闲时段再预取。
 
-## 本次更新（0.0.7.80）
+## 本次更新（0.0.7.81）
+
+- 修复升级后应用被卸载却装不回来：升级目录（`unpacked`、`wizard.env`、`install-result.json`、`post-pending.json`）与升级备份改用数据卷真实路径，`install-local` 卸载删除 `/var/apps/<app>` 软链后仍能读到向导文件并写回结果
+- 升级执行器不再只信 `appcenter-cli` 退出码（实测安装失败、未安装启动都返回 0）：安装后核对版本与 `check` 状态，启动后核对 `status=running`，不符即按失败处理并回滚
+- 回滚时恢复卸载删掉的 `etc/var/target/home/meta/tmp` 软链（备份 `meta.json` 记录 `pkg_links`），避免恢复文件后启动找不到配置与数据目录
+- 真机验证：用真实路径 `install-local` 完整重装成功（卸载→安装→启动，版本/状态/监听端口正常），并已恢复真机 0.0.7.80 运行
+
+## 上一版（0.0.7.80）
 
 - 页面改端口全链路同步：`op_set_port()` 现在除 `settings.conf`、`ui/config` 外，还同步 fnOS 应用中心 `app_env.wizard_port`（「应用设置 → 常规 → 访问端口」来源）与 `trim_sac.entry.url.port`（桌面图标实际地址），桌面图标与常规页访问端口立即跟随新端口
 - 修复保存应用设置端口被重置：`config_callback` 与启动时把 `wizard/config` 的端口 `initValue` 同步为当前端口，不再因表单硬编码 `18899` 把已改端口打回默认值

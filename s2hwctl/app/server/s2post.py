@@ -34,7 +34,9 @@ def log(msg):
 
 def _updates_dir():
     var = os.environ.get("S2_VAR_DIR", "/var/apps/wocyber_S2/var")
-    return os.path.join(var, "updates")
+    # 与 hwctl.UPDATE_DIR 同口径：升级期间 /var/apps/<app> 会被卸载清掉，
+    # 升级标记必须落在数据卷真实路径上。
+    return os.path.join(os.path.realpath(var), "updates")
 
 
 def _pkg_root_candidates():

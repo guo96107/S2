@@ -121,6 +121,83 @@ class Runner(object):
                     pass
         return (124 if timed_out else rc), timed_out
 
+    # ---------------- 校验（appcenter-cli 失败也返回 0） ----------------
+    def _cli(self):
+        return self.job.get("cli") or shutil.which("appcenter-cli") or ""
+
+    def _cli_out(self, args, timeout=30):
+        """运行 appcenter-cli 并返回合并输出；不可用时返回 None。"""
+        cli = self._cli()
+        if not cli:
+            return None
+        try:
+            r = subprocess.run([str(cli)] + list(args), stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL, timeout=timeout)
+            return r.stdout.decode("utf-8", "replace").strip()
+        except Exception as e:  # noqa: BLE001
+            self.log("执行 appcenter-cli %s 失败：%s" % (" ".join(args), e))
+            return None
+
+    def _read_version(self):
+        """读安装后的版本：pkg_root/manifest 优先，回退 app_root/server/VERSION。"""
+        pkg_root = self.job.get("pkg_root") or ""
+        app_root = self.job.get("app_root") or ""
+        for p in (os.path.join(pkg_root, "manifest") if pkg_root else "",
+                  os.path.join(app_root, "manifest") if app_root else ""):
+            if not p or not os.path.isfile(p):
+                continue
+            try:
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    for ln in f:
+                        s = ln.strip()
+                        if s.startswith("version") and "=" in s:
+                            return s.split("=", 1)[1].strip()
+            except OSError:
+                pass
+        p = os.path.join(app_root, "server", "VERSION") if app_root else ""
+        if p and os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    return f.read().strip()
+            except OSError:
+                pass
+        return ""
+
+    def verify_install(self):
+        """核对实际安装结果。
+
+        真机实测：install-local 安装失败（如读不到 wizard.env 报
+        wizard_port not found）仍返回退出码 0，必须核对版本与安装状态。
+        """
+        want = str(self.job.get("to_version") or "").strip()
+        has_roots = bool(self.job.get("pkg_root") or self.job.get("app_root"))
+        got = self._read_version()
+        if want and has_roots and got != want:
+            return False, "安装后版本不符：期望 %s，实际 %s" % (want, got or "未安装")
+        out = self._cli_out(["check", self.job.get("app_name") or "wocyber_S2"])
+        if out is not None and "Not Installed" in out:
+            return False, "应用中心显示未安装"
+        return True, ""
+
+    def verify_running(self):
+        """核对应用确实在运行（appcenter-cli start 对未安装应用也返回 0）。"""
+        out = self._cli_out(["status", self.job.get("app_name") or "wocyber_S2"])
+        if out is not None:
+            if "running" not in out:
+                return False, "应用中心状态：%s" % (out or "未知")
+            return True, ""
+        main = os.path.join(self.job.get("pkg_root") or "", "cmd", "main")
+        if os.path.isfile(main):
+            try:
+                r = subprocess.run([main, "status"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=30)
+                if r.returncode != 0:
+                    return False, "cmd/main status 退出码 %s" % r.returncode
+            except Exception as e:  # noqa: BLE001
+                return False, "检查运行状态失败：%s" % e
+        return True, ""
+
     # ---------------- 回滚 ----------------
     def _meta(self):
         try:
@@ -203,6 +280,7 @@ class Runner(object):
                     self._copy_tree(src, dst)
             except Exception as e:  # noqa: BLE001
                 return False, "恢复安装目录失败：%s" % e
+            self._restore_pkg_links(meta)
         # 恢复应用目录之外的系统文件（daemon / unit / 标记 / 声光脚本）
         for item in meta.get("system_files") or []:
             rel = item.get("rel") or ""
@@ -216,6 +294,53 @@ class Runner(object):
             except Exception as e:  # noqa: BLE001
                 self.log("回滚：恢复系统文件 %s 失败：%s" % (orig, e))
         return True, ""
+
+    def _restore_pkg_links(self, meta):
+        """恢复卸载时被删掉的 /var/apps/<app> 软链（etc/var/target/home/meta/tmp）。
+
+        没有这些软链，即使文件恢复了 cmd/main 也找不到配置与数据目录；
+        新备份在 meta.json 的 pkg_links 里记录了全部软链，旧备份按目录兜底。
+        """
+        pkg_root = meta.get("pkg_root") or ""
+        app_root = meta.get("app_root") or ""
+        if not pkg_root:
+            return
+        links = meta.get("pkg_links") or {}
+        if not isinstance(links, dict) or not links:
+            links = {}
+            if meta.get("etc_dir"):
+                links["etc"] = meta["etc_dir"]
+            if meta.get("var_dir"):
+                links["var"] = meta["var_dir"]
+            if app_root:
+                links["target"] = app_root
+        for name, target in links.items():
+            if not name or not target:
+                continue
+            dst = os.path.join(pkg_root, name)
+            try:
+                if os.path.islink(dst):
+                    if os.path.realpath(dst) == os.path.realpath(target):
+                        continue
+                    os.unlink(dst)
+                elif os.path.isdir(dst):
+                    # 卸载后可能留下空目录（失败期间写进的日志合并回真实目录）
+                    if os.path.exists(target):
+                        for root, _dirs, files in os.walk(dst):
+                            rel = os.path.relpath(root, dst)
+                            troot = target if rel == "." else os.path.join(target, rel)
+                            os.makedirs(troot, exist_ok=True)
+                            for fn in files:
+                                src = os.path.join(root, fn)
+                                d = os.path.join(troot, fn)
+                                if not os.path.exists(d):
+                                    shutil.move(src, d)
+                    shutil.rmtree(dst, ignore_errors=True)
+                elif os.path.lexists(dst):
+                    os.unlink(dst)
+                os.symlink(target, dst)
+            except OSError as e:
+                self.log("回滚：恢复软链 %s 失败：%s" % (dst, e))
 
     def _build_rollback_pkg(self, meta):
         """用备份重建一个可交给 install-local 的旧版解包目录。"""
@@ -399,6 +524,12 @@ class Runner(object):
                 self.error = "安装超时"
             elif install_rc != 0:
                 self.error = "安装命令退出码 %s" % install_rc
+            elif install_rc == 0:
+                ok_inst, why = self.verify_install()
+                if not ok_inst:
+                    install_rc = 1
+                    self.error = "安装校验失败：%s" % why
+                    self.log(self.error)
         self.marker("%s%s" % (MARK_INSTALL, install_rc))
         if install_rc == 0 and not self.timed_out:
             start_cmd = self.job.get("start_cmd") or []
@@ -407,6 +538,11 @@ class Runner(object):
                 if start_rc != 0:
                     time.sleep(2)
                     start_rc, _to = self.run_cmd(start_cmd, START_TIMEOUT)
+                if start_rc == 0:
+                    ok_run, why_run = self.verify_running()
+                    if not ok_run:
+                        start_rc = 1
+                        self.log("启动校验失败：%s" % why_run)
                 self.marker("%s%s" % (MARK_START, start_rc))
                 if start_rc != 0 and not self.error:
                     self.error = "应用启动失败（退出码 %s）" % start_rc

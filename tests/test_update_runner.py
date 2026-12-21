@@ -317,6 +317,85 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(pending.exists())
         self.assertIn('应用启动失败', res['error'])
 
+    def test_install_rc0_but_version_mismatch_counts_as_failure(self):
+        """真机实测 install-local 失败也返回 0：必须核对安装版本，不能只看退出码。"""
+        app_root, _etc, backup, _sys = self._make_backup()
+        # 安装后仍是旧版 0.0.7.75（manifest 未变成 to_version），模拟卸载后安装失败
+        pending = self.base / 'post-pending.json'
+        pending.write_text('{}', encoding='utf-8')
+        job = self._job(
+            [self.py, '-c', 'print("fake-install-rc0")'],
+            [self.py, '-c', 'print("fake-start-rc0")'],
+            backup_dir=str(backup), post_pending=str(pending),
+            pkg_root=str(app_root), app_root=str(app_root))
+        with patch.object(self.r.Runner, '_reload_systemd',
+                          staticmethod(lambda: None)):
+            res = self._run(job)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['install_rc'], 1)
+        self.assertIn('安装校验失败', res['error'])
+        self.assertIn('0.0.7.76', res['error'])
+        self.assertTrue(res['rollback_attempted'])
+        self.assertNotIn(self.r.MARK_START, self.log.read_text(encoding='utf-8'),
+                         '安装校验失败后不应再执行启动命令')
+
+    def test_start_status_not_running_rolls_back(self):
+        """appcenter-cli start 对未安装应用也返回 0，必须核对 status=running。"""
+        app_root, _etc, backup, _sys = self._make_backup()
+        (app_root / 'manifest').write_text('version = 0.0.7.76\n', encoding='utf-8')
+        pending = self.base / 'post-pending.json'
+        pending.write_text('{}', encoding='utf-8')
+        job = self._job(
+            [self.py, '-c', 'pass'], [self.py, '-c', 'pass'],
+            backup_dir=str(backup), post_pending=str(pending),
+            pkg_root=str(app_root), app_root=str(app_root))
+        with patch.object(self.r.Runner, '_reload_systemd',
+                          staticmethod(lambda: None)), \
+             patch.object(self.r.Runner, '_cli_out',
+                          lambda self, args, timeout=30: 'noinstall'):
+            res = self._run(job)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['start_rc'], 1)
+        self.assertIn('应用启动失败', res['error'])
+        self.assertTrue(res['rolled_back'], res)
+
+    def test_restore_recreates_pkg_links_removed_by_uninstall(self):
+        """卸载会删掉 /var/apps/<app> 的 etc/var/target 软链，回滚必须补回。"""
+        content = self.base / 'content'
+        pkg = self.base / 'pkgroot'
+        etc_real = self.base / 'etc_real'
+        var_real = self.base / 'var_real'
+        backup = self.base / 'upgrade-backup'
+        for d in (content / 'server', pkg / 'cmd', backup / 'app' / 'server',
+                  backup / 'cmd', backup / 'etc', etc_real, var_real):
+            d.mkdir(parents=True, exist_ok=True)
+        (content / 'server' / 'old.py').write_text('old', encoding='utf-8')
+        (backup / 'app' / 'server' / 'old.py').write_text('old', encoding='utf-8')
+        (backup / 'manifest').write_text(
+            'appname = wocyber_S2\nversion = 0.0.7.75\npayload_type = app\n'
+            'checksum=old\nsig_alg=ed25519\nsig=' + '0' * 128 + '\n',
+            encoding='utf-8')
+        (backup / 'cmd' / 'main').write_text('#!/bin/sh\necho old\n', encoding='utf-8')
+        (etc_real / 'settings.conf').write_text('PORT=18899\n', encoding='utf-8')
+        # 模拟卸载后残留：pkg_root 下 etc/var/target 软链都没了，var 留下一个空目录
+        (pkg / 'var').mkdir(exist_ok=True)
+        meta = {
+            'from_version': '0.0.7.75', 'to_version': '0.0.7.76',
+            'app_root': str(content), 'pkg_root': str(pkg),
+            'etc_dir': str(etc_real), 'var_dir': str(var_real),
+            'pkg_links': {'etc': str(etc_real), 'var': str(var_real),
+                          'target': str(content)},
+            'system_files': [],
+        }
+        r = self.r.Runner(self._job([]), str(self.base / 'job.json'))
+        r.backup_dir = str(backup)
+        ok, why = r._restore_app_tree(meta)
+        self.assertTrue(ok, why)
+        self.assertEqual(os.path.realpath(pkg / 'etc'), os.path.realpath(etc_real))
+        self.assertEqual(os.path.realpath(pkg / 'var'), os.path.realpath(var_real))
+        self.assertEqual(os.path.realpath(pkg / 'target'), os.path.realpath(content))
+        self.assertTrue((pkg / 'etc' / 'settings.conf').is_file())
+
     def test_run_job_handles_runner_exception(self):
         job_path = self.base / 'bad-job.json'
         job_path.write_text(json.dumps({
