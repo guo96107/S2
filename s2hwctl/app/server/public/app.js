@@ -1271,7 +1271,7 @@ function renderLive(d) {
     nState.textContent = '已关灯';
     setBulb('p-bulb', 'grey');
   } else if (povr === 'restore') {
-    nState.classList.add('neutral');  /* 0.0.3.0 系统原生是正常态，不是警告 */
+    /* 0.0.7.85：中性灰只留给「关灯」，交回系统管理属于正常状态走默认蓝 */
     nState.textContent = '已交回系统管理' + (nl.up ? '（网线通，系统给绿灯）' : '（网线断，系统给红灯）');
     setBulb('p-bulb', nl.up ? 'g' : 'r');
   } else if (pstate === 'blink_red') {
@@ -1279,7 +1279,7 @@ function renderLive(d) {
     nState.textContent = '正在关机，红灯闪';
     setBulb('p-bulb', 'rb');
   } else if (pstate === 'off') {
-    nState.classList.add('neutral');  /* 0.0.3.0 灯灭是正常运行时状态 */
+    nState.classList.add('neutral');  /* 0.0.7.85：灯灭同「关灯」一样用中性灰（交回系统管理仍为蓝） */
     nState.textContent = '这盏灯现在不亮';
     setBulb('p-bulb', 'grey');
   } else if (pstate === 'green') {

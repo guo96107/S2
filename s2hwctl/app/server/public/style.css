@@ -287,7 +287,7 @@ button:focus:not(:focus-visible),.seg button:focus:not(:focus-visible),.nav-item
 .tip.on{opacity:1}
 .tip .t{font:11px var(--f-num);color:var(--faint);margin-bottom:4px}
 .tip .r{display:flex;align-items:center;gap:7px;padding:1px 0}
-.tip .r i{width:9px;height:3px;border-radius:2px}
+.tip .r i{width:7px;height:7px;border-radius:50%}  /* 0.0.7.85：提示框图例由短横线改圆点，与曲线同步圆点一致 */
 .tip .r b{margin-left:auto;font:600 12px var(--f-num)}
 @media(max-width:860px){.chart{min-height:200px}}
 

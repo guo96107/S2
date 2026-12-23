@@ -67,11 +67,11 @@ class PollSegmentRemovedTest(unittest.TestCase):
         )
 
     def test_version_bumps_for_changed_assets(self):
-        self.assertIn('href="style.css?v=317"', self.html)
+        self.assertIn('href="style.css?v=318"', self.html)
         self.assertIn('href="wocyber-compat.css?v=316"', self.html)
         self.assertNotIn('apple-design.css', self.html)
         self.assertIn('href="linear-design.css?v=349"', self.html)
-        self.assertIn('src="app.js?v=412"', self.html)
+        self.assertIn('src="app.js?v=413"', self.html)
 
 
 if __name__ == "__main__":
