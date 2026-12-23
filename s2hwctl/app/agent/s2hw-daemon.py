@@ -74,7 +74,7 @@ FAN_MODE_NATIVE = "native"     # MODE=native（卡片「系统默认」）：把
 CONF_DIR = "/etc/s2hwctl"
 FAN_CONF = os.path.join(CONF_DIR, "fan.conf")
 LED_CONF = os.path.join(CONF_DIR, "led-override.conf")
-STATUS = "/var/lib/s2hwctl/fan-status"
+STATUS = "/run/s2hwctl/fan-status"   # 运行时快照放 tmpfs：每 4 秒重写不磨损 eMMC
 LOG = "/var/log/s2hw-daemon.log"
 LED_DIR = "/sys/class/leds"
 # 2.0.5 内嵌温控引擎（镜像自带 SoC+HDD 风扇脚本）落点：只探测不调用 systemctl。
@@ -249,11 +249,17 @@ def _hw_temp_missing():
 
 
 def disk_power(dev):
-    """ATA 电源状态；实现在共享模块 hw_temp.py，两端同口径。"""
+    """ATA 电源状态；实现在共享模块 hw_temp.py，两端同口径。
+
+    这里不能传 run=subprocess.run：hw_temp 用「run 是否为 None」区分真跑与
+    测试注入，传了 run 就按注入路径处理、直接跳过 12 秒缓存。真机上表现为
+    灯态判断每拍 fork 一次 hdparm（0.0.7.82 实测 4 秒一次、约 2.6 万次/天），
+    而 hdparm -C 单次 4.2ms wall，纯属白烧。不传 run，缓存才生效。
+    """
     if hw_temp is None:  # pragma: no cover - 打包遗漏兜底
         _hw_temp_missing()
         return "unknown"
-    return hw_temp.disk_power(dev, run=subprocess.run)
+    return hw_temp.disk_power(dev)
 
 
 def fan_hwmon():
@@ -387,17 +393,40 @@ def kernel_trip_c():
     return best
 
 
+# 关机探测结果缓存（0.0.7.82 性能）：主循环每 TICK(4s) 调一次 system_stopping()，
+# 旧实现等于每 4 秒 fork 一次 systemctl（一天 21600 次；fork 一个 RSS 20MB 的
+# Python 再 exec systemctl 查 D-Bus，实测算下来是这条常驻链路里最大的一笔开销）。
+# 而 systemd 的 stopping 只在关机那几秒会变，真正即时的关机信号是关机钩子写的
+# SHUTDOWN_FLAG（每拍直查、不受缓存影响；调用点本身在 led-boot / led-shutdown
+# 标记存在时也会直接跳过）。所以只给「问 systemd」这一步加缓存：
+# 一天 21600 → 5400 次（4 秒一拍、15 秒窗口，实际每 16 秒查一次），检测延迟上限 15 秒
+# （关机本身也在十几秒量级，且应用的 systemd 单元随后就会收到 SIGTERM 走正常收尾）。
+STOPPING_TTL = 15.0
+# t = None 表示还没查过。不能拿 0.0 当哨兵：monotonic 是开机以来的秒数，设备
+# 刚起来 15 秒内会「命中」一个从没查过的缓存值。
+_STOPPING_PROBE = {"t": None, "val": False}
+
+
 def system_stopping():
-    """是否已进入关机流程：关机钩子写的标记优先，其次问 systemd。"""
+    """是否已进入关机流程：关机钩子写的标记优先，其次问 systemd（结果缓存 15 秒）。"""
     if os.path.exists(SHUTDOWN_FLAG):
         return True
+    now = time.monotonic()
+    seen = _STOPPING_PROBE["t"]
+    if seen is not None and now - seen < STOPPING_TTL:
+        return _STOPPING_PROBE["val"]
+    val = False
     try:
         out = subprocess.run(["systemctl", "is-system-running"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              timeout=3)
-        return b"stopping" in (out.stdout or b"")
+        val = b"stopping" in (out.stdout or b"")
     except (OSError, subprocess.SubprocessError):
-        return False
+        val = False
+    # 记查询结束时刻：3 秒超时的那一次不该把新鲜期提前用掉。
+    _STOPPING_PROBE["t"] = time.monotonic()
+    _STOPPING_PROBE["val"] = val
+    return val
 
 
 def default_iface():

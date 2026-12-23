@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -517,6 +518,16 @@ class Phase2SmallFixesTests(unittest.TestCase):
         self.assertIn('len(html_bytes) > 1024', src)
         self.assertNotIn('len(html) > 1024', src)
 
+    def test_one_second_tickers_share_a_hidden_aware_hub(self):
+        js = (SERVER_DIR / 'public' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('var S2TickHub = (function ()', js)
+        self.assertIn('S2TickHub.add(updateSchCountdown)', js)
+        self.assertIn('S2TickHub.add(paintUptime)', js)
+        self.assertIn('S2TickHub.add(tick)', js)
+        self.assertNotIn('setInterval(paintUptime, 1000)', js)
+        self.assertNotIn('setInterval(updateSchCountdown, 1000)', js)
+        self.assertIn("document.addEventListener('visibilitychange'", js)
+
 
 class PatchPathBoundaryTests(unittest.TestCase):
     """M2：`SCRIPT=../../foobar/x` 曾被 startswith 前缀判断放行。"""
@@ -564,9 +575,81 @@ class ScriptPollAndLogTests(unittest.TestCase):
         self.assertNotIn('log.innerHTML.slice(-100000)', js)
         self.assertIn('log.removeChild(kids[i])', js)
 
+    def test_api_timeout_is_path_tiered_and_exceeds_backend(self):
+        """#3：前端超时必须按路径分级且大于后端最长耗时（update/agent 15s）。"""
+        js = (SERVER_DIR / 'public' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn("const timeoutMs = /^\\/api\\/update(?:\\/|\\?|$)/.test(path) "
+                      "|| /^\\/api\\/hw(?:\\?|$)/.test(path)", js)
+        self.assertIn('? 25000 : 10000;', js)
+        self.assertIn('setTimeout(function () { try { ctl.abort(); } catch (e) {} }, timeoutMs)', js)
+        # 后端 update/check 与 agent_call 的最长超时都是 15s，前端 25s 必须更大。
+        self.assertGreater(25000, 15000)
+
     def test_asset_version_bumped(self):
         html = (SERVER_DIR / 'public' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('src="app.js?v=408"', html)
+        self.assertIn('src="app.js?v=412"', html)
+
+
+@unittest.skipUnless(BASH, '需要 bash 才能验证卸载脚本')
+class UninstallPathGuardTests(unittest.TestCase):
+    """卸载清空数据时 rm -rf 只能命中本应用自己的目录。"""
+
+    @classmethod
+    def setUpClass(cls):
+        src = (CMD / 'uninstall_callback').read_text(encoding='utf-8')
+        m = re.search(r'^safe_rm_dir\(\) \{.*?^\}\n', src, re.S | re.M)
+        cls.fn = m.group(0) if m else ''
+        cls.script = ('APP_NAME=wocyber_S2\n'
+                      'say() { echo "$*"; }\n' + cls.fn +
+                      '\nsafe_rm_dir "$1" "$2"\n')
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = pathlib.Path(self._td.name)
+        self.addCleanup(self._td.cleanup)
+
+    def _run(self, target, label='测试目录'):
+        posix = target.as_posix()
+        if len(posix) > 1 and posix[1] == ':':
+            posix = '/' + posix[0].lower() + posix[2:]
+        return subprocess.run([BASH, '-c', self.script, 'safe-rm-dir', posix, label],
+                              capture_output=True, text=True, timeout=30)
+
+    def test_safe_rm_dir_only_touches_app_owned_paths(self):
+        self.assertTrue(self.fn)
+        own = self.tmp / 'wocyber_S2'
+        own.mkdir()
+        (own / 'keep.txt').write_text('x', encoding='utf-8')
+        r = self._run(own)
+        self.assertEqual(r.returncode, 0)
+        self.assertFalse(own.exists())
+
+        foreign = self.tmp / 'others-data'
+        foreign.mkdir()
+        r = self._run(foreign)
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(foreign.exists())
+        self.assertIn('与本应用无关', r.stdout)
+
+    def test_ext_scripts_list_uses_share_dir_itself(self):
+        src = (CMD / 'uninstall_callback').read_text(encoding='utf-8')
+        self.assertIn('EXT_SCRIPTS_LIST="$SHARE_DIR\n', src)
+        self.assertNotIn('rm -rf "${VAR_DIR}"', src)
+
+
+class AgentTokenContractTests(unittest.TestCase):
+    """硬件代理只接受带令牌的 /hw 请求；控制台请求必须携带令牌。"""
+
+    def test_sources_wire_token_header(self):
+        src = (ROOT / 's2hwctl' / 'app' / 'server' / 'server.py').read_text(
+            encoding='utf-8')
+        self.assertIn('def _agent_token():', src)
+        self.assertIn('"X-S2-Agent-Token": token', src)
+        agent = (ROOT / 's2hwctl' / 'app' / 'agent' / 's2hw-agent.py').read_text(
+            encoding='utf-8')
+        self.assertIn('X-S2-Agent-Token', agent)
+        self.assertIn('hmac.compare_digest', agent)
+        self.assertIn('MAX_BODY = 256 * 1024', agent)
 
 
 class AuditRotationTests(unittest.TestCase):

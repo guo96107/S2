@@ -132,20 +132,27 @@ DISARM_MARK="/etc/s2hwctl/power-disarm"
 WAKE_HELPER="/usr/local/sbin/s2-power-wake.sh"
 
 # 关机识别：三路信号任一命中即视为关机流程。原因写进 SHUTDOWN_WHY 方便日志排查。
+# stop_process 里 disarm_schedule / disarm_glow 共用一次检测结果，避免重复 fork systemctl。
 SHUTDOWN_WHY=""
+SHUTDOWN_CHECKED=""
+SHUTDOWN_RC=1
 is_shutting_down() {
+    if [ "$SHUTDOWN_CHECKED" = "1" ]; then return "$SHUTDOWN_RC"; fi
     SHUTDOWN_WHY=""
+    SHUTDOWN_CHECKED=1
+    SHUTDOWN_RC=1
     [ -d /run/systemd/system ] || return 1
     local st jobs
     st="$(systemctl is-system-running 2>/dev/null)"
-    if [ "$st" = "stopping" ]; then SHUTDOWN_WHY="state=stopping"; return 0; fi
+    if [ "$st" = "stopping" ]; then SHUTDOWN_WHY="state=stopping"; SHUTDOWN_RC=0; return 0; fi
     jobs="$(systemctl list-jobs --no-legend 2>/dev/null)"
     if printf '%s\n' "$jobs" | grep -qE '(poweroff|reboot|halt|kexec|shutdown)\.target'; then
         SHUTDOWN_WHY="job=$(printf '%s\n' "$jobs" | grep -oE '(poweroff|reboot|halt|kexec|shutdown)\.target' | head -n 1)"
+        SHUTDOWN_RC=0
         return 0
     fi
     if [ -e /run/nologin ] || [ -e /run/systemd/shutdown/scheduled ]; then
-        SHUTDOWN_WHY="scheduled-shutdown"; return 0
+        SHUTDOWN_WHY="scheduled-shutdown"; SHUTDOWN_RC=0; return 0
     fi
     SHUTDOWN_WHY="state=${st:-unknown}"
     return 1
@@ -213,7 +220,7 @@ arm_glow() {
 
 disarm_glow() {
     # 真关机流程里不要删文件：systemd 正在 stopping 时只让 unit 自己收尾
-    [ "$(systemctl is-system-running 2>/dev/null)" = "stopping" ] && { log_msg "system stopping; glow left alone"; return 0; }
+    if is_shutting_down; then log_msg "system stopping; glow left alone"; return 0; fi
     [ -x "$GLOW_SH" ] || { log_msg "glow absent, nothing to disarm"; return 0; }
     sh "$GLOW_SH" --revert >>"$LOG_FILE" 2>&1 || true
     log_msg "glow stopped and removed (handed back to system)"
@@ -366,6 +373,8 @@ stop_process() {
         /usr/local/bin/s2hw-daemon --handback >/dev/null 2>&1 || true
     fi
     rm -f "$HANDOFF_FLAG" 2>/dev/null
+    # 关机识别只做一次，后面 disarm_schedule / disarm_glow 复用同一结果
+    is_shutting_down || true
     # 4) 灯交回系统后，把原生 led-set 拉起来，硬盘灯立刻回到「系统默认」而不是等 IO
     restore_ledset
     disarm_schedule

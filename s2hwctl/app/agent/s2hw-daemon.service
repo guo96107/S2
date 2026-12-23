@@ -20,7 +20,7 @@ TasksMax=64
 # 只读标准 sysfs + 写自己的 conf；不需要任何特权、不需要 chattr
 NoNewPrivileges=yes
 ProtectSystem=full
-ReadWritePaths=/etc/s2hwctl /var/lib/s2hwctl /var/log
+ReadWritePaths=/etc/s2hwctl /run/s2hwctl /var/lib/s2hwctl /var/log
 ProtectHome=yes
 PrivateTmp=yes
 

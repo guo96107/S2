@@ -131,7 +131,7 @@ class MobileLoginTests(unittest.TestCase):
         self.assertLess(send, warm, '手机页应先发响应再预热快照')
 
     def test_desktop_page_still_has_full_viewer(self):
-        src = pathlib.Path(SERVER_DIR / 'server.py').read_text(encoding='utf-8')
+        src = pathlib.Path(SERVER_DIR / 'login_desktop.html').read_text(encoding='utf-8')
         self.assertIn('WebGLRenderer', src)
         self.assertIn('id="renderer"', src)
         self.assertIn('window.__s2viewer', src)

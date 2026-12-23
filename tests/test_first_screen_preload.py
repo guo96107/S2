@@ -3,7 +3,6 @@ window is not wasted; versioned static assets are reachable before auth while
 API and HTML stay strictly gated. Guards against regressing either side.
 """
 import importlib.util
-import os
 import pathlib
 import re
 import sys
@@ -11,9 +10,8 @@ import tempfile
 import threading
 import types
 import unittest
-import urllib.parse
 from http.server import ThreadingHTTPServer
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -106,9 +104,12 @@ class FirstScreenPreloadTests(unittest.TestCase):
         self.assertEqual(gzip.decompress(packed), raw)
         self.assertLess(len(packed), len(raw) * 0.5, "gzip 后应小于原始一半")
         src = (SERVER_DIR / "server.py").read_text(encoding="utf-8")
-        self.assertIn('"index.html"):', src)          # 纳入预压缩清单
+        # index.html 同步压缩：模块加载后 GZIP_STATIC 立即可用，不依赖后台线程。
+        self.assertIn('_gzip_static_name("index.html")', src)
         self.assertIn('gzip_ok = (versioned_asset or rel == "index.html")', src)
         self.assertIn("no-cache", src)                 # HTML 缓存策略不变
+        # _static 请求未命中预热时要现场压缩兜底，避免后台竞态期返回未压缩资源。
+        self.assertIn("data = _gzip_static_for(rel)", src)
 
     def test_startup_io_warmup_is_async_and_gzip_prewarm_present(self):
         """启动预热不得阻塞监听：IO 预热放进后台线程；登录页 gzip 有自预热。"""
@@ -119,6 +120,10 @@ class FirstScreenPreloadTests(unittest.TestCase):
         # 登录页 gzip 预热线程存在，覆盖桌面页与手机页两种。
         self.assertIn("threading.Thread(target=_warm_login_gzip", src)
         self.assertIn('for path in ("/login", "/login?mobile=1")', src)
+        # 静态资源 gzip 从启动同步改为 level 6 + 后台预热，不阻塞监听建立。
+        self.assertIn("threading.Thread(target=_warm_static_gzip", src)
+        self.assertIn("GZIP_LEVEL = 6", src)
+        self.assertNotIn("gzip.compress(_f.read(), 9)", src)
 
     def test_login_page_contains_preload_tags_for_first_screen(self):
         status, body, _ = self._get("/login")

@@ -173,7 +173,7 @@ class UiConsistencyTests(unittest.TestCase):
         # 守卫本身不能给 .grid 写任何内联样式（否则会与样式表打架）
         guard = self.js.split("function guardOverviewGrid()", 1)[1]
         self.assertNotIn("setProperty(", guard.split("})();", 1)[0])
-        self.assertIn('src="app.js?v=408"', self.html)
+        self.assertIn('src="app.js?v=412"', self.html)
 
     def test_web_root_escalation_ui_and_server(self):
         """普通「运行」→ 输入 yes → 以 root 跑；两个按钮统一收尾并恢复窗口状态。"""
@@ -205,7 +205,6 @@ class UiConsistencyTests(unittest.TestCase):
     def test_script_delete_goes_to_trash(self):
         """0.0.7.42：删除 .sh / .run 只是移入回收站，不再直接 os.remove。"""
         js = self.js
-        html = self.html
         server = (ROOT / "s2hwctl" / "app" / "server" / "server.py").read_text(encoding="utf-8")
         hwctl = (ROOT / "s2hwctl" / "app" / "server" / "hwctl.py").read_text(encoding="utf-8")
         # 后端：独立回收站目录 + 搬移 / 还原 / 彻底删除三件套，并合并进原回收站

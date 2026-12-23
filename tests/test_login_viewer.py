@@ -2,8 +2,9 @@
 import pathlib
 import unittest
 
-SRC = (pathlib.Path(__file__).resolve().parents[1]
-       / 's2hwctl' / 'app' / 'server' / 'server.py').read_text(encoding='utf-8')
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SERVER_DIR = ROOT / 's2hwctl' / 'app' / 'server'
+SRC = (SERVER_DIR / 'login_desktop.html').read_text(encoding='utf-8')
 
 
 class LoginViewerTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class LoginViewerTests(unittest.TestCase):
         self.assertIn("location.replace('/')", SRC)
         self.assertIn("err.textContent = d.msg || '验证失败'", SRC)
         self.assertIn("err.textContent = '连接失败，请重试'", SRC)
-        self.assertIn('FIRST_SCREEN_PRELOADS', SRC)
+        self.assertIn('<!--S2_FIRST_SCREEN_PRELOADS-->', SRC)
 
     def test_login_password_uses_app_validation_without_native_bubble(self):
         self.assertIn('placeholder="请输入密码"', SRC)
@@ -135,6 +136,17 @@ class LoginViewerTests(unittest.TestCase):
         self.assertNotIn('class="masthead"', SRC)
         self.assertNotIn('class="gestures desktop-hints"', SRC)
         self.assertNotIn('id="power"', SRC)
+
+    def test_desktop_page_is_external_and_packaged(self):
+        """1MB three.js 模板不再内联进 server.py，但必须随包发布且仍被读取。"""
+        server = (SERVER_DIR / 'server.py').read_text(encoding='utf-8')
+        self.assertNotIn("html = (r'''<!doctype html>", server)
+        self.assertIn('html = _desktop_login_html()', server)
+        self.assertIn('DESKTOP_LOGIN_HTML_FILE', server)
+        repack = (ROOT / 's2hwctl' / 'repack.py').read_text(encoding='utf-8')
+        auto_pack = (ROOT / 's2hwctl' / 'auto_pack.py').read_text(encoding='utf-8')
+        self.assertIn('"server/login_desktop.html"', repack)
+        self.assertIn('"server/login_desktop.html"', auto_pack)
 
 
 if __name__ == '__main__':

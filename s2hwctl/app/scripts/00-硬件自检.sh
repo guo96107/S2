@@ -40,7 +40,9 @@ done
 
 sec "硬盘温度策略"
 echo "  温度由 s2hw-daemon 逐盘安全采集；休眠盘使用缓存，不直接读取 drivetemp 温度节点。"
-grep -E '^(hdd_max_temp|hdd_source|hdd_pwr|disks)=' /var/lib/s2hwctl/fan-status 2>/dev/null \
+FAN_STATUS_FILE=/run/s2hwctl/fan-status
+[ -f "$FAN_STATUS_FILE" ] || FAN_STATUS_FILE=/var/lib/s2hwctl/fan-status
+grep -E '^(hdd_max_temp|hdd_source|hdd_pwr|disks)=' "$FAN_STATUS_FILE" 2>/dev/null \
     || echo "  ! 尚无守护进程温度快照"
 
 sec "RTC 定时唤醒"
@@ -64,7 +66,7 @@ systemctl is-active s2hw-daemon >/dev/null 2>&1 \
     || echo "  ! s2hw-daemon 未运行（灯/风扇由内核默认行为接管）"
 echo "  fan.conf:      $(grep -v '^#' "$CONF_DIR/fan.conf" 2>/dev/null | tr '\n' ' ')"
 echo "  led-override:  $(grep -v '^#' "$CONF_DIR/led-override.conf" 2>/dev/null | tr '\n' ' ')"
-echo "  fan-status:    $(grep -v '^#' /var/lib/s2hwctl/fan-status 2>/dev/null | tr '\n' ' ')"
+echo "  fan-status:    $(grep -v '^#' "$FAN_STATUS_FILE" 2>/dev/null | tr '\n' ' ')"
 
 sec "兼容模块（patches.d）"
 if [ -d /etc/s2hwctl/patches.d ]; then

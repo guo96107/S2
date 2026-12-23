@@ -97,7 +97,6 @@ class UpdateCheckTests(unittest.TestCase):
         with patch.dict(os.environ, {'S2_APP_VERSION': '1.2.3.4'}):
             self.assertEqual(self.hw.app_version(), '1.2.3.4')
         with patch.dict(os.environ, {'S2_APP_VERSION': ''}):
-            import re
             self.assertRegex(self.hw.app_version(), r'^\d+\.\d+\.\d+\.\d+$')
 
     # ---- 检查更新 ----
@@ -146,7 +145,8 @@ class UpdateCheckTests(unittest.TestCase):
 
     # ---- 升级包校验 ----
     def _make_fpk(self, path, version='0.0.7.65', bad_checksum=False,
-                  payload_type='app', sign=True, tamper=None):
+                  payload_type='app', sign=True, tamper=None,
+                  pkg_checksum=True, tamper_cmd=False):
         os.makedirs(os.path.dirname(str(path)), exist_ok=True)
         app = io.BytesIO()
         with tarfile.open(fileobj=app, mode='w:gz') as t:
@@ -158,16 +158,24 @@ class UpdateCheckTests(unittest.TestCase):
         md5 = hashlib.md5(app_bytes).hexdigest()
         if bad_checksum:
             md5 = '0' * 32
+        cmd = b'#!/bin/bash\nexit 0\n'
         lines = ['appname = wocyber_S2', 'version = %s' % version]
         if payload_type is not None:
             lines.append('payload_type = %s' % payload_type)
         lines.append('checksum=%s' % md5)
+        if pkg_checksum:
+            sys.path.insert(0, str(ROOT))
+            import pkg_integrity
+            digest = pkg_integrity.members_digest([
+                ('app.tgz', 'f', app_bytes), ('cmd/main', 'f', cmd)])
+            lines.append('pkg_checksum=%s' % digest)
         man = ('\n'.join(lines) + '\n')
         if sign:
             man = self.hw.s2update_sig.sign_manifest_text(man, self.seed)
         if tamper == 'version':
             man = man.replace('version = %s' % version, 'version = 9.9.9.9')
-        cmd = b'#!/bin/bash\nexit 0\n'
+        if tamper_cmd:
+            cmd = b'#!/bin/bash\necho pwned\n'
         with tarfile.open(path, 'w:gz') as t:
             for name, data in (('manifest', man.encode()),
                                ('app.tgz', app_bytes), ('cmd/main', cmd)):
@@ -191,6 +199,17 @@ class UpdateCheckTests(unittest.TestCase):
         junk.write_bytes(b'not a tar')
         ok, why = self.hw._verify_update_fpk(junk, '0.0.7.65')
         self.assertFalse(ok)
+
+    def test_verify_fpk_rejects_tampered_top_level_and_accepts_legacy(self):
+        tampered = self._make_fpk(
+            Path(self.hw.UPDATE_DIR) / 'tampered_cmd.fpk', tamper_cmd=True)
+        ok, why = self.hw._verify_update_fpk(tampered, '0.0.7.65')
+        self.assertFalse(ok)
+        self.assertIn('顶层文件校验', why)
+        # 旧版已签名包没有 pkg_checksum 字段：保持兼容，不被新校验器拒绝。
+        legacy = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'legacy.fpk',
+                                pkg_checksum=False)
+        self.assertEqual(self.hw._verify_update_fpk(legacy, '0.0.7.65'), (True, ''))
 
     def test_verify_fpk_rejects_unsigned_tampered_and_wrong_payload(self):
         unsigned = self._make_fpk(Path(self.hw.UPDATE_DIR) / 'unsigned.fpk',

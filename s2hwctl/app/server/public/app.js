@@ -332,9 +332,25 @@ async function api(path, body) {
   const opt = { headers: {} };
   if (body) { opt.method='POST'; opt.headers['Content-Type']='application/json'; opt.headers['X-S2-Request']='1'; opt.body=JSON.stringify(body); }
   const fbh = (body || /^\/api\/script\/get/.test(path)) ? fbBegin() : null;
-  let r, data={};
+  let r, data={}, timer = 0, ctl = null;
+  /* 弱网/半开连接下 fetch 可能长期悬挂：加超时，避免轮询 busy 标记永久卡住。
+     超时按路径分级，必须大于后端最长耗时：update/check 走 GitHub（后端 15s）、
+     /api/hw 经硬件代理（后端 15s），若前端先 abort 会把正常的慢响应误报成设备故障。
+     普通状态轮询仍用 10s。 */
+  const timeoutMs = /^\/api\/update(?:\/|\?|$)/.test(path) || /^\/api\/hw(?:\?|$)/.test(path)
+    ? 25000 : 10000;
+  if (typeof AbortController !== 'undefined') {
+    ctl = new AbortController();
+    opt.signal = ctl.signal;
+    timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, timeoutMs);
+  }
   try { r=await fetch(path,opt); try { data=await r.json(); } catch(e) { data={}; } }
-  catch(e) { fbEnd(fbh,false); return {ok:false,code:'network',msg:'连不上设备：'+((e&&e.message)||'网络错误')}; }
+  catch(e) {
+    fbEnd(fbh,false);
+    if (e && e.name === 'AbortError') return {ok:false,code:'timeout',msg:'请求超时，请检查设备连接'};
+    return {ok:false,code:'network',msg:'连不上设备：'+((e&&e.message)||'网络错误')};
+  }
+  finally { if (timer) clearTimeout(timer); }
   if (data && data.access_required) { location.replace('/login'); return {ok:false,code:'access_required',msg:data.msg||'请先输入控制台访问口令'}; }
   fbEnd(fbh,data&&data.ok!==false&&r.ok);
   /* 同源桌面/手机标签共用设备端配置；写入成功后通知其他打开的页面回读权威状态。 */
@@ -361,6 +377,37 @@ if (window.S2ConfigSync) {
 window.addEventListener('storage', function (event) {
   if (event.key === 's2-config-sync' && !document.hidden) refreshFull();
 });
+/* 单一秒级节拍：运行时长、顶栏时钟、定时关机倒数共用一个 setInterval；
+   页面隐藏时整体暂停，回到前台立即补一拍，避免后台空转。 */
+var S2TickHub = (function () {
+  var subs = [], timer = 0;
+  function tick() {
+    for (var i = 0; i < subs.length; i++) {
+      try { subs[i](); } catch (e) { if (window.console) console.warn('[S2TickHub]', e); }
+    }
+  }
+  function start() {
+    if (timer || document.hidden) return;
+    tick();
+    timer = setInterval(tick, 1000);
+  }
+  function stop() {
+    if (timer) { clearInterval(timer); timer = 0; }
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) stop(); else start();
+  });
+  return {
+    add: function (fn) {
+      if (typeof fn !== 'function') return function () {};
+      subs.push(fn);
+      if (!document.hidden) start();
+      return function () { var i = subs.indexOf(fn); if (i >= 0) subs.splice(i, 1); };
+    },
+    start: start,
+    stop: stop
+  };
+})();
 
 /* 0.0.7.7：成功提示由前端按"刚才请求了什么"生成，短而准；后端文案只在失败、
    或后端返回了需要用户知道的附加情况时才用（例如定时开机未生效、模块未通过校验）。 */
@@ -1309,7 +1356,8 @@ function renderLive(d) {
     dState.classList.add('neutral');  /* 0.0.3.0 关灯是主动正常操作，不用警告橙 */
     dState.textContent = '已关灯';
   } else if (dovr === 'orange') {
-    dState.classList.add('neutral');  /* 0.0.3.0 休眠橙是正常选项，不是警告 */
+    /* 休眠橙是正常选项，不是警告；但也不用中性灰：与电源灯绿灯等正常态统一走默认蓝，
+       两卡并排时不再一蓝一灰（0.0.3.0 曾加 neutral，0.0.7.83 起统一）。 */
     /* 0.0.3.9：文案与右上角两颗预览灯同口径——有盘橙、空槽熄灭 */
     dState.textContent = '休眠：有盘槽位亮橙，无盘槽位熄灭　当前：'
       + [0, 1].map((i) => '槽' + (i + 1) + ' ' + (slotHasDisk(i) ? '橙色（休眠）' : '熄灭')).join(' · ');
@@ -1449,7 +1497,8 @@ function updateSchCountdown() {
 }
 /* 每秒刷新；开关/时间变化后立即刷一次（onchange 由下方 applyPowerSchedule 链路驱动，
    这里额外绑定一次 change 让倒计时即时响应，不改变下发逻辑）。 */
-setInterval(updateSchCountdown, 1000);
+/* 隐藏标签时 S2TickHub 统一暂停，回来补一拍 */
+S2TickHub.add(updateSchCountdown);
 if (typeof $ === 'function') {
   var _schEn = $('#sch-enable'), _schTm = $('#sch-shutdown');
   if (_schEn) _schEn.addEventListener('change', updateSchCountdown);
@@ -3404,7 +3453,11 @@ async function watchUpdate() {
       continue;
     }
     if (data.rolled_back) {
-      fail('升级失败，已自动回滚到旧版：' + (data.rollback_msg || '已恢复并重启'), data.log);
+      if (data.rollback_running === false) {
+        fail('升级失败，已回滚到旧版但未能确认应用启动：' + (data.rollback_msg || '请到应用中心检查状态'), data.log);
+      } else {
+        fail('升级失败，已自动回滚到旧版：' + (data.rollback_msg || '已恢复并重启'), data.log);
+      }
       return;
     }
     if (data.install_rc !== 0) {
@@ -3455,7 +3508,22 @@ async function installUpdate() {
   toast((r && r.msg) || '升级失败', false);
 }
 
+var fullRefreshBusy = false;
+var fullRefreshPending = false;
 async function refreshFull() {
+  if (fullRefreshBusy) { fullRefreshPending = true; return; }
+  fullRefreshBusy = true;
+  try {
+    await refreshFullOnce();
+  } finally {
+    fullRefreshBusy = false;
+    if (fullRefreshPending) {
+      fullRefreshPending = false;
+      setTimeout(function () { refreshFull(); }, 0);
+    }
+  }
+}
+async function refreshFullOnce() {
   try {
     const r = await api('/api/state');
     if (r.data) {
@@ -3630,7 +3698,7 @@ function syncUptime(d) {
 
 function startUptime() {
   paintUptime();
-  setInterval(paintUptime, 1000);
+  S2TickHub.add(paintUptime);
 }
 
 /* ---------- 新 UI：顶部时钟 + 导航分段 ---------- */
@@ -3644,8 +3712,7 @@ function initChrome() {
         + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
       if (typeof paintStripClock === 'function') paintStripClock();
     };
-    tick();
-    setInterval(tick, 1000);
+    S2TickHub.add(tick);
   }
   /* 仓库风格：顶栏三视图切换（概览 / 控制 / 脚本） */
   var navItems = Array.prototype.slice.call(document.querySelectorAll('.nav-item[data-view]'));

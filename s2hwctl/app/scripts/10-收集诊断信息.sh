@@ -44,7 +44,9 @@ journalctl -u s2hw-daemon --no-pager -n 80 2>/dev/null || tail -80 /var/log/s2hw
 sec "应用 / 配置"
 echo "  s2hw-daemon: $(systemctl is-active s2hw-daemon 2>/dev/null)"
 echo "  fan.conf:"; grep -v '^#' "$CONF_DIR/fan.conf" 2>/dev/null | sed 's/^/    /'
-echo "  fan-status:"; grep -v '^#' /var/lib/s2hwctl/fan-status 2>/dev/null | sed 's/^/    /'
+FAN_STATUS_FILE=/run/s2hwctl/fan-status
+[ -f "$FAN_STATUS_FILE" ] || FAN_STATUS_FILE=/var/lib/s2hwctl/fan-status
+echo "  fan-status:"; grep -v '^#' "$FAN_STATUS_FILE" 2>/dev/null | sed 's/^/    /'
 
 sec "兼容模块（patches.d）"
 if [ -d /etc/s2hwctl/patches.d ]; then ls -1 /etc/s2hwctl/patches.d 2>/dev/null | sed 's/^/  /'; else echo "  （无）"; fi

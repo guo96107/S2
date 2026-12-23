@@ -127,7 +127,7 @@ done
 chmod +x "$S"/*.sh 2>/dev/null
 
 # ---- 硬件守护：s2hw-daemon（灯 / 风扇 / 温度，只走标准 sysfs）----
-mkdir -p /etc/s2hwctl /var/lib/s2hwctl
+mkdir -p /etc/s2hwctl /var/lib/s2hwctl /run/s2hwctl
 # 0.0.6.8：文件内容没变就不重写、不改 mtime。后面据此跳过 daemon-reload / restart，
 # 覆盖安装同一版本时不再白等 systemd 两拍。
 DAEMON_CHANGED=0

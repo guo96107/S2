@@ -1,6 +1,5 @@
 """P2-1（20 号脚本 v2.0.0）与 P2-2（SATA/USB 兼容模块重打包与完整性校验）。"""
 import hashlib
-import os
 from pathlib import Path
 import shutil
 import sys

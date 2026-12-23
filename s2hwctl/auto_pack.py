@@ -5,7 +5,9 @@ What it does, in order:
   2. Read the current version from pkg/manifest and bump the 4th segment.
   3. Update pkg/manifest (version + changelog) and README.md version.
   4. Pick the newest release FPK as the repack input.
-  5. Call repack.py to build the new FPK (it also syncs pkg/app.tgz).
+  5. Call repack.py to build the new FPK (it also syncs pkg/app.tgz), named
+     S2-hwctl-<version>-arm.fpk in releases/ (no Chinese-named copy since
+     0.0.7.82; --message only goes into the manifest changelog).
   6. Verify release structure, checksum and source/package byte equality.
   7. Write a stamp file so unchanged sources are not packaged twice.
 
@@ -36,6 +38,7 @@ ROOT = W.parent
 if str(W) not in sys.path:
     sys.path.insert(0, str(W))
 import sign_update  # noqa: E402  更新清单 ed25519 签名
+import pkg_integrity  # noqa: E402  FPK 顶层成员完整性摘要
 MANIFEST = W / "pkg" / "manifest"
 README = ROOT / "README.md"
 RELEASES = ROOT / "releases"
@@ -122,9 +125,14 @@ def latest_release():
     return candidates[-1][2]
 
 
-def safe_filename(message):
-    s = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", message).strip(" ._")
-    return s[:28] or "自动打包"
+def release_name(version):
+    """发布包文件名固定为纯 ASCII：S2-hwctl-<版本>-arm.fpk。
+
+    0.0.7.82 起不再生成「S2控制台-<版本>-<摘要>.fpk」那份中文名副本：更新器与
+    GitHub Release 的资产名都按 S2-hwctl-<版本>-arm.fpk 找，两份同名内容只会让人
+    分不清哪份是发布的；本次改动摘要仍然写进 manifest 的 changelog。
+    """
+    return "S2-hwctl-%s-arm.fpk" % version
 
 
 def update_manifest(version, message):
@@ -155,6 +163,7 @@ def verify_package(fp, version):
             raise RuntimeError("release missing members: %s" % sorted(missing))
         manifest = t.extractfile("manifest").read().decode("utf-8")
         app = t.extractfile("app.tgz").read()
+        pkg_digest = pkg_integrity.digest_from_tar(t)
         wizard_files = {}
         for rel in ("wizard/install", "wizard/config", "wizard/upgrade",
                     "wizard/uninstall", "wizard/README.md"):
@@ -179,6 +188,11 @@ def verify_package(fp, version):
         raise RuntimeError("release manifest signed version mismatch")
     if fields.get("payload_type") != "app":
         raise RuntimeError("release manifest payload_type != app")
+    pcs = fields.get("pkg_checksum", "")
+    if not pcs:
+        raise RuntimeError("release manifest has no pkg_checksum")
+    if pcs != pkg_digest:
+        raise RuntimeError("release pkg_checksum mismatch")
 
     # 向导与随包说明必须和源码逐字节一致；repack 的 PKG_REPL 漏列会让
     # 文案只在源码里修改，包内仍是旧版本（0.0.7.78 的 wizard/README.md）。
@@ -196,7 +210,8 @@ def verify_package(fp, version):
                 raise RuntimeError("packaged %s is stale" % rel)
         # 新增的共享温度模块与更新安全模块（验签/执行器/收尾）必须随包，
         # 且必须与源码逐字节一致；漏掉会让 daemon 启动后 import 失败。
-        for rel in ("agent/hw_temp.py", "server/ed25519.py", "server/s2update_sig.py",
+        for rel in ("agent/hw_temp.py", "server/login_desktop.html",
+                    "server/ed25519.py", "server/s2update_sig.py",
                     "server/s2update_runner.py", "server/s2post.py",
                     "server/s2update_pubkey.txt"):
             if rel not in names:
@@ -245,7 +260,7 @@ def main():
         raise SystemExit("version already released: %s" % version)
 
     src_fp = latest_release()
-    out_fp = RELEASES / ("S2控制台-%s-%s.fpk" % (version, safe_filename(args.message)))
+    out_fp = RELEASES / release_name(version)
     if out_fp.exists():
         raise SystemExit("output already exists: %s" % out_fp)
 

@@ -16,10 +16,12 @@
 """
 
 import argparse
+import glob
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -34,6 +36,47 @@ START_TIMEOUT = 120
 ROLLBACK_INSTALL_TIMEOUT = 240
 SKIP_APP_DIRS = {"var", "etc", "upgrade-backup", "__pycache__"}
 PKG_TOP_FILES = ("manifest", "cmd", "wizard", "config")
+APP_NAME_DEFAULT = "wocyber_S2"
+# 系统文件回滚白名单：meta.json 来自应用可写目录，不能让执行器以 root 任意写文件。
+SYSTEM_FILE_PREFIXES = (
+    "/usr/local/bin/",
+    "/usr/local/lib/s2hwctl/",
+    "/usr/local/sbin/",
+    "/etc/systemd/system/",
+    "/lib/systemd/system-shutdown/",
+    "/etc/s2hwctl/",
+)
+SYSTEM_FILE_EXACT = ("/etc/s2-power-schedule.conf",)
+CLI_DIR_PREFIXES = ("/usr/local/bin/", "/usr/bin/", "/bin/")
+
+
+def _allowed_roots():
+    """允许升级任务/备份元数据引用的目录根（含测试/迁移覆盖）。"""
+    roots = []
+    for pat in ("/vol*/@appcenter", "/vol*/@appdata", "/vol*/@appconf",
+                "/vol*/@appshare"):
+        roots.extend(glob.glob(pat))
+    app_name = os.environ.get("S2_APP_NAME", APP_NAME_DEFAULT)
+    roots.append("/var/apps/%s" % app_name)
+    extra = os.environ.get("S2_UPDATE_ALLOWED_ROOTS", "")
+    for p in extra.split(os.pathsep):
+        p = p.strip()
+        if p:
+            roots.append(os.path.realpath(p))
+    return [os.path.realpath(r) for r in roots if r]
+
+
+def _within_roots(path, roots):
+    rp = os.path.realpath(path)
+    for r in roots:
+        if rp == r or rp.startswith(r + os.sep):
+            return True
+    return False
+
+
+def _test_cmds():
+    """测试替身命令开关（仅 root 可设置执行器环境变量；生产不设置）。"""
+    return os.environ.get("S2_UPDATE_TEST_CMDS", "") == "1"
 
 
 def _now():
@@ -44,14 +87,29 @@ class Runner(object):
     def __init__(self, job, job_path):
         self.job = job
         self.job_path = job_path
-        self.log_path = job.get("log_path") or os.path.join(
-            os.path.dirname(job_path), "install.log")
-        self.result_path = job.get("result_path") or os.path.join(
-            os.path.dirname(job_path), "install-result.json")
+        # 日志/结果路径必须落在允许根内。job 来自升级目录里的 JSON，可能被篡改，
+        # 若直接采用 job 里的路径，校验失败分支会以 root 往任意路径写日志/结果。
+        # 越界时回退到 job_path（由 systemd 固定传入，可信）同目录的固定文件名——
+        # 正常升级下 log/result 本就在 UPDATE_DIR 下，与 job_path 同目录，行为不变。
+        base = os.path.dirname(os.path.abspath(job_path)) or "."
+        roots = _allowed_roots()
+        log_path = str(job.get("log_path") or "")
+        if not log_path or not os.path.isabs(log_path) or \
+           ".." in log_path.replace("\\", "/").split("/") or \
+           not _within_roots(log_path, roots):
+            log_path = os.path.join(base, "install.log")
+        self.log_path = log_path
+        result_path = str(job.get("result_path") or "")
+        if not result_path or not os.path.isabs(result_path) or \
+           ".." in result_path.replace("\\", "/").split("/") or \
+           not _within_roots(result_path, roots):
+            result_path = os.path.join(base, "install-result.json")
+        self.result_path = result_path
         self.backup_dir = job.get("backup_dir") or ""
         self.timed_out = False
         self.rollback_attempted = False
         self.rolled_back = False
+        self.rollback_running = False
         self.rollback_msg = ""
         self.rollback_method = ""
         self.error = ""
@@ -67,6 +125,23 @@ class Runner(object):
 
     def marker(self, line):
         self.log(line)
+
+    @staticmethod
+    def _safe_remove(value):
+        """只删除落在允许根内的路径。
+
+        校验失败分支说明 job 已被判定为篡改，此时绝不能信任 job 里的任何路径，
+        否则 root 执行器等价于「任务写什么路径就删什么文件」。
+        """
+        if not value or not isinstance(value, str) or not os.path.isabs(value):
+            return
+        if ".." in value.replace("\\", "/").split("/") or \
+           not _within_roots(value, _allowed_roots()):
+            return
+        try:
+            os.remove(value)
+        except OSError:
+            pass
 
     # ---------------- 执行命令 ----------------
     def run_cmd(self, cmd, timeout):
@@ -164,13 +239,17 @@ class Runner(object):
                 pass
         return ""
 
-    def verify_install(self):
+    def verify_install(self, expected_version=None):
         """核对实际安装结果。
 
         真机实测：install-local 安装失败（如读不到 wizard.env 报
         wizard_port not found）仍返回退出码 0，必须核对版本与安装状态。
+        expected_version 用于回滚时校验旧版本号，默认校验 job 的 to_version。
         """
-        want = str(self.job.get("to_version") or "").strip()
+        if expected_version is None:
+            want = str(self.job.get("to_version") or "").strip()
+        else:
+            want = str(expected_version).strip()
         has_roots = bool(self.job.get("pkg_root") or self.job.get("app_root"))
         got = self._read_version()
         if want and has_roots and got != want:
@@ -224,7 +303,157 @@ class Runner(object):
             os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
             shutil.copy2(src, dst, follow_symlinks=False)
 
+    @staticmethod
+    def _posix_path(path):
+        """把 realpath 结果规范为 POSIX 风格；测试在 Windows 上跑 POSIX 作业路径。"""
+        p = os.path.realpath(path).replace("\\", "/")
+        # Windows 盘符前缀（C:/...）去掉，便于与 /usr/bin 等 POSIX 前缀比对。
+        if len(p) > 1 and p[1] == ":":
+            p = p[2:]
+        return p
+
+    @classmethod
+    def _trusted_cli(cls, exe):
+        """判断可执行文件是否为可信系统 appcenter-cli。
+
+        必须无条件校验 cmd[0]/start_cmd[0]，不能依赖 job 提供的 cli 字段——
+        否则篡改任务只需把 cli 置空即可让任意同名二进制以 root 运行。
+        """
+        if not isinstance(exe, str) or not exe:
+            return False
+        real = cls._posix_path(exe)
+        which = shutil.which("appcenter-cli") or ""
+        if which and real == cls._posix_path(which):
+            return True
+        # 用 dirname 精确匹配（而非 endswith），避免 /tmp/x/usr/bin/appcenter-cli 伪装。
+        parent = real.rsplit("/", 1)[0] + "/" if "/" in real else ""
+        for prefix in CLI_DIR_PREFIXES:
+            if parent == prefix.rstrip("/") + "/":
+                return True
+        return False
+
+    def _validate_paths(self, mapping, what):
+        roots = _allowed_roots()
+        for key, val in mapping.items():
+            if not val:
+                continue
+            if not isinstance(val, str) or not os.path.isabs(val):
+                return False, "%s %s 不是绝对路径" % (what, key)
+            if ".." in val.replace("\\", "/").split("/") or not _within_roots(val, roots):
+                return False, "%s %s 不在允许目录内：%s" % (what, key, val)
+        return True, ""
+
+    def _validate_job(self):
+        if not isinstance(self.job, dict):
+            return False, "任务格式错误"
+        ok, why = self._validate_paths({
+            "app_root": self.job.get("app_root"),
+            "pkg_root": self.job.get("pkg_root"),
+            "etc_dir": self.job.get("etc_dir"),
+            "backup_dir": self.job.get("backup_dir"),
+            "env_path": self.job.get("env_path"),
+            "result_path": self.job.get("result_path"),
+            "log_path": self.job.get("log_path"),
+            "post_pending": self.job.get("post_pending"),
+        }, "任务")
+        if not ok:
+            return False, why
+        cmd = self.job.get("cmd") or []
+        start_cmd = self.job.get("start_cmd") or []
+        if _test_cmds():
+            for name, c in (("安装", cmd), ("启动", start_cmd)):
+                if c and (not isinstance(c, list) or not all(isinstance(x, str) for x in c)):
+                    return False, "%s命令格式错误" % name
+            return True, ""
+        cli = str(self.job.get("cli") or "")
+        if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) for x in cmd):
+            return False, "安装命令格式错误"
+        if os.path.basename(cmd[0]) != "appcenter-cli" or len(cmd) < 2 or cmd[1] != "install-local":
+            return False, "安装命令不在白名单内"
+        # 无条件校验可执行文件本身：cli 字段可为空/被篡改，不能再依赖它做信任判断。
+        if not self._trusted_cli(cmd[0]):
+            return False, "不允许的安装命令路径：%s" % cmd[0]
+        if cli:
+            if not self._trusted_cli(cli):
+                return False, "不允许的 appcenter-cli 路径：%s" % cli
+            if os.path.realpath(cmd[0]) != os.path.realpath(cli):
+                return False, "安装命令与任务 cli 不一致"
+        roots = _allowed_roots()
+        i = 2
+        while i < len(cmd):
+            flag = cmd[i]
+            if flag not in ("-d", "-e", "-v", "-a") or i + 1 >= len(cmd):
+                return False, "安装命令包含不允许的参数：%s" % flag
+            val = cmd[i + 1]
+            if flag in ("-d", "-e"):
+                if not os.path.isabs(val) or ".." in val.replace("\\", "/").split("/") \
+                   or not _within_roots(val, roots):
+                    return False, "安装命令路径不在允许目录内：%s" % val
+            elif flag == "-v":
+                if not val.isdigit():
+                    return False, "安装卷号不合法"
+            elif flag == "-a":
+                if val != "yes":
+                    return False, "安装确认参数不合法"
+            i += 2
+        if start_cmd:
+            if not isinstance(start_cmd, list) or len(start_cmd) != 3 or \
+               not all(isinstance(x, str) for x in start_cmd):
+                return False, "启动命令格式错误"
+            if os.path.basename(start_cmd[0]) != "appcenter-cli" or start_cmd[1] != "start":
+                return False, "启动命令不在白名单内"
+            if not self._trusted_cli(start_cmd[0]):
+                return False, "不允许的启动命令路径：%s" % start_cmd[0]
+            if cli and os.path.realpath(start_cmd[0]) != os.path.realpath(cli):
+                return False, "启动命令与任务 cli 不一致"
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", start_cmd[2]):
+                return False, "应用名不合法"
+        return True, ""
+
+    def _validate_meta(self, meta):
+        if not isinstance(meta, dict):
+            return False, "备份元数据格式错误"
+        ok, why = self._validate_paths({
+            "app_root": meta.get("app_root"),
+            "pkg_root": meta.get("pkg_root"),
+            "etc_dir": meta.get("etc_dir"),
+            "var_dir": meta.get("var_dir"),
+        }, "备份元数据")
+        if not ok:
+            return False, why
+        roots = _allowed_roots()
+        links = meta.get("pkg_links") or {}
+        if not isinstance(links, dict):
+            return False, "备份软链格式错误"
+        for name, target in links.items():
+            if not isinstance(name, str) or not isinstance(target, str):
+                return False, "备份软链格式错误"
+            if not name or name in (".", "..") or "/" in name or "\\" in name:
+                return False, "备份软链名不合法：%s" % name
+            if not os.path.isabs(target) or ".." in target.replace("\\", "/").split("/") \
+               or not _within_roots(target, roots):
+                return False, "备份软链目标不在允许目录内：%s" % target
+        for item in meta.get("system_files") or []:
+            if not isinstance(item, dict):
+                return False, "系统文件备份格式错误"
+            orig = item.get("orig") or ""
+            rel = item.get("rel") or ""
+            if not isinstance(orig, str) or not os.path.isabs(orig) \
+               or ".." in orig.replace("\\", "/").split("/"):
+                return False, "系统文件路径不合法：%s" % orig
+            if not (orig in SYSTEM_FILE_EXACT
+                    or any(orig.startswith(p) for p in SYSTEM_FILE_PREFIXES)
+                    or _within_roots(orig, roots)):
+                return False, "系统文件不在白名单内：%s" % orig
+            if not isinstance(rel, str) or not rel or os.path.isabs(rel) \
+               or ".." in rel.replace("\\", "/").split("/"):
+                return False, "备份文件相对路径不合法：%s" % rel
+        return True, ""
+
     def _restore_app_tree(self, meta):
+        ok_meta, why_meta = self._validate_meta(meta)
+        if not ok_meta:
+            return False, "备份元数据校验失败：%s" % why_meta
         app_root = meta.get("app_root") or ""
         backup_app = os.path.join(self.backup_dir, "app")
         if not app_root or not os.path.isdir(backup_app):
@@ -344,6 +573,9 @@ class Runner(object):
 
     def _build_rollback_pkg(self, meta):
         """用备份重建一个可交给 install-local 的旧版解包目录。"""
+        ok_meta, why_meta = self._validate_meta(meta)
+        if not ok_meta:
+            return "", "备份元数据校验失败：%s" % why_meta
         backup_app = os.path.join(self.backup_dir, "app")
         if not os.path.isdir(backup_app):
             return "", "备份缺少应用目录"
@@ -383,6 +615,8 @@ class Runner(object):
                 continue
             if s.startswith("sig") and "=" in s:
                 continue
+            if s.startswith("pkg_checksum") and "=" in s:
+                continue
             if s.startswith("checksum") and "=" in s:
                 out.append("checksum=%s" % md5)
                 seen_cs = True
@@ -414,24 +648,44 @@ class Runner(object):
             rc, _to = self.run_cmd(cmd, START_TIMEOUT)
         return rc
 
+    def _verify_rolled_back(self, expected_version):
+        """回滚后不能只信 rc=0：start 对未安装应用也返回 0，必须核对版本与运行状态。"""
+        # 期望版本为空时 verify_install 会跳过版本比对，只剩「有个应用在跑」，
+        # 旧版没装上也可能被误判成功。没有可信期望版本就一律判失败。
+        if not str(expected_version or "").strip():
+            return False, "回滚期望版本为空，无法校验旧版是否已装回"
+        ok_inst, why = self.verify_install(expected_version)
+        if not ok_inst:
+            return False, why
+        ok_run, why_run = self.verify_running()
+        if not ok_run:
+            return False, why_run
+        return True, ""
+
     def rollback(self):
         self.rollback_attempted = True
         if not self.backup_dir or not os.path.isdir(self.backup_dir):
             self.rollback_msg = "没有可用的升级前备份"
             return False
         meta = self._meta()
-        self.log("开始回滚到 v%s..." % (meta.get("from_version") or "旧版"))
+        from_ver = meta.get("from_version") or ""
+        self.log("开始回滚到 v%s..." % (from_ver or "旧版"))
         ok, why = self._restore_app_tree(meta)
         if ok:
             self._reload_systemd()
             rc = self._start_old()
             if rc == 0:
-                self.rolled_back = True
-                self.rollback_method = "restore+start"
-                self.rollback_msg = "已从备份恢复旧版并重新启动"
-                self.log(self.rollback_msg)
-                return True
-            self.log("回滚：直接恢复后启动失败（rc=%s），尝试用旧版包重装" % rc)
+                ok_ver, why_ver = self._verify_rolled_back(from_ver)
+                if ok_ver:
+                    self.rolled_back = True
+                    self.rollback_running = True
+                    self.rollback_method = "restore+start"
+                    self.rollback_msg = "已从备份恢复旧版并重新启动"
+                    self.log(self.rollback_msg)
+                    return True
+                self.log("回滚：直接恢复后校验失败（%s），尝试用旧版包重装" % why_ver)
+            else:
+                self.log("回滚：直接恢复后启动失败（rc=%s），尝试用旧版包重装" % rc)
         else:
             self.log("回滚：%s，尝试用旧版包重装" % why)
         # 兜底：重建旧版解包目录，再走一次 install-local
@@ -459,7 +713,13 @@ class Runner(object):
             self.rollback_msg = "旧版已装回但启动失败（退出码 %s）" % rc
             self.log("回滚失败：%s" % self.rollback_msg)
             return False
+        ok_ver, why_ver = self._verify_rolled_back(from_ver)
+        if not ok_ver:
+            self.rollback_msg = "旧版已装回但校验失败：%s" % why_ver
+            self.log("回滚失败：%s" % self.rollback_msg)
+            return False
         self.rolled_back = True
+        self.rollback_running = True
         self.rollback_method = "install-local"
         self.rollback_msg = "已重新安装旧版并启动"
         self.log(self.rollback_msg)
@@ -490,6 +750,7 @@ class Runner(object):
             "timed_out": bool(self.timed_out),
             "rollback_attempted": bool(self.rollback_attempted),
             "rolled_back": bool(self.rolled_back),
+            "rollback_running": bool(self.rollback_running),
             "rollback_method": self.rollback_method,
             "rollback_msg": self.rollback_msg,
             "error": self.error,
@@ -501,6 +762,10 @@ class Runner(object):
             os.makedirs(os.path.dirname(self.result_path) or ".", exist_ok=True)
             with open(tmp, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(result, f, ensure_ascii=False, indent=2)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
             os.replace(tmp, self.result_path)
         except OSError as e:
             self.log("写结果文件失败：%s" % e)
@@ -515,6 +780,19 @@ class Runner(object):
         cmd = self.job.get("cmd") or []
         install_rc = 127
         start_rc = None
+        ok_job, why_job = self._validate_job()
+        if not ok_job:
+            self.error = "升级任务校验失败：%s" % why_job
+            self.log(self.error)
+            self.marker("%s%s" % (MARK_INSTALL, install_rc))
+            # 校验失败多为任务被篡改；含口令的 wizard.env 与收尾标记都要清掉，
+            # 但只能用 _safe_remove 清理允许根内的路径——越界路径可能是攻击者
+            # 借「清理」之名诱导 root 删除的任意文件。
+            self._clear_post_pending()
+            self._safe_remove(self.job.get("env_path") or "")
+            result = self.write_result(started_at, install_rc, start_rc)
+            self.marker(MARK_DONE)
+            return result
         if not cmd:
             self.error = "缺少安装命令"
         else:
@@ -561,12 +839,7 @@ class Runner(object):
                 self.rollback_msg = "回滚异常：%r" % (e,)
                 self.log(self.rollback_msg)
             self._clear_post_pending()
-        env_path = self.job.get("env_path") or ""
-        if env_path:
-            try:
-                os.remove(env_path)
-            except OSError:
-                pass
+        self._safe_remove(self.job.get("env_path") or "")
         result = self.write_result(started_at, install_rc, start_rc)
         self.marker(MARK_DONE)
         self.log("=== S2 升级结束：%s ===" % (
@@ -575,12 +848,7 @@ class Runner(object):
         return result
 
     def _clear_post_pending(self):
-        pp = self.job.get("post_pending") or ""
-        if pp:
-            try:
-                os.remove(pp)
-            except OSError:
-                pass
+        self._safe_remove(self.job.get("post_pending") or "")
 
 
 def run_job(job_path):

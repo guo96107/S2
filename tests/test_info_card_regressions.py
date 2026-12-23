@@ -114,6 +114,98 @@ class InfoCardRegressionTests(unittest.TestCase):
         with mock.patch("builtins.open", side_effect=fake_open):
             self.assertEqual(hwctl.sys_version(), "Debian GNU/Linux 12")
 
+    def test_static_collect_fields_are_cached_across_both_endpoints(self):
+        hwctl = load_hwctl()
+        with mock.patch.dict(hwctl._STATIC_COLLECT, {"t": 0.0, "val": {}}), \
+             mock.patch.object(hwctl, "host_model", side_effect=["model-a", "model-b"]) as model, \
+             mock.patch.object(hwctl.subprocess, "run", side_effect=fake_run):
+            a = hwctl.collect_sensor()
+            b = hwctl.collect_status()
+        self.assertEqual(a["host_model"], "model-a")
+        self.assertEqual(b["host_model"], "model-a")
+        self.assertEqual(model.call_count, 1)
+
+    def test_write_invalidates_static_cache_for_led_override(self):
+        """改灯光后必须立刻读到新值，不能被 60 秒静态缓存挡住或回写旧值。"""
+        hwctl = load_hwctl()
+        def kv(p, *a, **k):
+            if "led-override" in str(p):
+                return {"POWER_LED": power[0], "SATA_LED": "restore"}
+            return {}
+        power = ["auto"]
+        with mock.patch.dict(hwctl._STATIC_COLLECT, {"t": 0.0, "val": {}}), \
+             mock.patch.object(hwctl, "read_kv", side_effect=kv), \
+             mock.patch.object(hwctl.subprocess, "run", side_effect=fake_run):
+            first = hwctl.collect_status()
+            self.assertEqual(first["conf"]["led_override"]["power"], "auto")
+            power[0] = "off"                 # 用户把电源灯改成 off
+            hwctl.invalidate_state_cache()   # dispatch 写操作后的失效调用
+            second = hwctl.collect_status()
+            self.assertEqual(second["conf"]["led_override"]["power"], "off")
+
+    def test_static_collect_discards_inflight_result_after_write(self):
+        """竞态：采集期间写操作失效缓存，旧值不得在采集结束时回写并锁 TTL。"""
+        hwctl = load_hwctl()
+        power = ["auto"]
+        def kv(p, *a, **k):
+            if "led-override" in str(p):
+                return {"POWER_LED": power[0], "SATA_LED": "restore"}
+            return {}
+        invalidated = {"done": False}
+        orig_sys_version = hwctl.sys_version
+        def slow_sys_version(*a, **k):
+            # 模拟在采集中途（读到旧 override 之后）用户改灯光并触发失效。
+            if not invalidated["done"]:
+                invalidated["done"] = True
+                power[0] = "off"
+                hwctl.invalidate_state_cache()
+            return orig_sys_version(*a, **k)
+        with mock.patch.dict(hwctl._STATIC_COLLECT, {"t": 0.0, "val": {}}), \
+             mock.patch.object(hwctl, "read_kv", side_effect=kv), \
+             mock.patch.object(hwctl, "sys_version", side_effect=slow_sys_version), \
+             mock.patch.object(hwctl.subprocess, "run", side_effect=fake_run):
+            snap = hwctl.collect_status()
+        # 采集读到的旧值可以返回给本次请求，但绝不能写进缓存。
+        self.assertEqual(snap["conf"]["led_override"]["power"], "auto")
+        self.assertEqual(hwctl._STATIC_COLLECT["val"], {}, "在途旧值不得回写缓存")
+        # 下一次请求应读到改后的新值。
+        with mock.patch.object(hwctl, "read_kv", side_effect=kv), \
+             mock.patch.object(hwctl.subprocess, "run", side_effect=fake_run):
+            nxt = hwctl.collect_status()
+        self.assertEqual(nxt["conf"]["led_override"]["power"], "off")
+
+    def test_led_list_uses_short_ttl_cache_and_invalidates_on_write(self):
+        """LED sysfs 遍历每 2 秒两处调用要命中缓存；写操作后立即重读。"""
+        hwctl = load_hwctl()
+        calls = {"n": 0}
+        def fake_list():
+            calls["n"] += 1
+            return [{"name": "power:green", "brightness": str(calls["n"])}]
+        with mock.patch.dict(hwctl._LED_LIST, {"t": 0.0, "val": None}), \
+             mock.patch.object(hwctl, "_list_leds_uncached", side_effect=fake_list):
+            a = hwctl.list_leds()
+            b = hwctl.list_leds()
+            self.assertEqual(calls["n"], 1, "同一 TTL 内应只遍历一次 sysfs")
+            self.assertEqual(a[0]["brightness"], "1")
+            self.assertEqual(b[0]["brightness"], "1")
+            hwctl.invalidate_state_cache()
+            c = hwctl.list_leds()
+            self.assertEqual(calls["n"], 2, "写操作后应清缓存并重读")
+            self.assertEqual(c[0]["brightness"], "2")
+
+    def test_state_cache_is_bounded(self):
+        hwctl = load_hwctl()
+        old = hwctl._STATE_MAX_KEYS
+        try:
+            hwctl._STATE_MAX_KEYS = 3
+            hwctl._STATE_CACHE.clear()
+            for i in range(12):
+                hwctl._state_cached("key-%d" % i, lambda i=i: i)
+            self.assertLessEqual(len(hwctl._STATE_CACHE), 3)
+        finally:
+            hwctl._STATE_MAX_KEYS = old
+            hwctl._STATE_CACHE.clear()
+
     def test_first_render_escapes_backend_values(self):
         self.assertIn("function escHtml(v)", self.js)
         self.assertIn("var value = r[1] || '—';", self.js)

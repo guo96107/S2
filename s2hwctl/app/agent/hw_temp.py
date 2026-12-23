@@ -16,18 +16,24 @@ import glob
 import os
 import re
 import subprocess
+import threading
 import time
 
 
 HDD_DEVS = ("sda", "sdb")
 CACHE_TTL = 30.0
+POWER_CACHE_TTL = 12.0       # ATA CHECK POWER MODE 结果缓存：一天 43200 次 hdparm → 7200 次
 SMARTCTL_BIN = "/usr/sbin/smartctl"
 HWMON_GLOB = "/sys/class/hwmon/hwmon*"
+# 不同厂商把温度放在不同属性：194 最常见，部分盘是 190，少数用 220。
+SMART_TEMP_ATTRS = ("190", "194", "220")
 
 HDD_TEMP_CACHE = {}
 HDD_TEMP_LAST_SRC = "none"
 HDD_POWER_STATES = {}
+_POWER_CACHE = {}
 _IO_LAST = {}
+_TEMP_LOCK = threading.Lock()
 
 
 def _read(path, default=""):
@@ -45,14 +51,23 @@ def _read_int(path, default=None):
         return default
 
 
-def disk_power(dev, run=None):
+def disk_power(dev, run=None, now=None, cache=None, ttl=POWER_CACHE_TTL):
     """ATA 电源状态：active / standby / sleeping / unknown。
 
     `hdparm -C` 只发 CHECK POWER MODE，不读扇区、不唤醒盘，
-    也不会重置盘的 spindown 倒计时。
+    也不会重置盘的 spindown 倒计时。真实调用按 12 秒缓存，注入 run 的
+    测试路径不缓存（保证每次断言都拿到真实调用）。
     """
     if not dev:
         return "unknown"
+    real_run = run is None
+    cache = _POWER_CACHE if cache is None else cache
+    now = time.monotonic() if now is None else now
+    if real_run:
+        with _TEMP_LOCK:
+            hit = cache.get(dev)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
     runner = run or subprocess.run
     try:
         r = runner(["hdparm", "-C", "/dev/" + dev],
@@ -62,12 +77,17 @@ def disk_power(dev, run=None):
     except Exception:
         return "unknown"
     if "sleeping" in t:
-        return "sleeping"
-    if "standby" in t:
-        return "standby"
-    if "active" in t or "idle" in t:
-        return "active"
-    return "unknown"
+        val = "sleeping"
+    elif "standby" in t:
+        val = "standby"
+    elif "active" in t or "idle" in t:
+        val = "active"
+    else:
+        val = "unknown"
+    if real_run:
+        with _TEMP_LOCK:
+            cache[dev] = (now, val)
+    return val
 
 
 def smartctl_hdd_temp(dev, run=None, bin_path=SMARTCTL_BIN):
@@ -80,12 +100,21 @@ def smartctl_hdd_temp(dev, run=None, bin_path=SMARTCTL_BIN):
                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                    timeout=4, universal_newlines=True)
         txt = r.stdout or ""
-        if re.search(r"standby", txt, re.I) and "Temperature_Celsius" not in txt:
+        if re.search(r"standby", txt, re.I) and not any(
+                ln.split() and ln.split()[0] in SMART_TEMP_ATTRS
+                and "temp" in ln.split()[1].lower()
+                for ln in txt.splitlines() if len(ln.split()) > 1):
             return None
-        m = re.search(
-            r"^\s*194\s+Temperature_Celsius\s+\S+\s+\d+\s+\d+\s+\d+\s+"
-            r"\S+\s+\S+\s+\S+\s+(\d+)", txt, re.M)
-        return float(m.group(1)) if m else None
+        for ln in txt.splitlines():
+            parts = ln.split()
+            if len(parts) < 4 or parts[0] not in SMART_TEMP_ATTRS \
+               or "temp" not in parts[1].lower():
+                continue
+            # SMART 属性行末尾是归一化当前值：194/190/220 都按同一口径取。
+            for v in reversed(parts[2:]):
+                if v.isdigit():
+                    return float(v)
+        return None
     except Exception:
         return None
 
@@ -160,13 +189,15 @@ def hdd_temps(devs=HDD_DEVS, power_fn=None, smart_fn=None, hwmon_fn=None,
 
     out = []
     sources = set()
-    HDD_POWER_STATES.clear()
+    with _TEMP_LOCK:
+        HDD_POWER_STATES.clear()
 
     for dev in devs:
         if not exists_fn("/dev/" + dev):
             continue
         power = power_fn(dev)
-        HDD_POWER_STATES[dev] = power
+        with _TEMP_LOCK:
+            HDD_POWER_STATES[dev] = power
         cached = cache.get(dev)
         cached_val = None if not cached else cached.get("val")
 
@@ -201,7 +232,8 @@ def hdd_temps(devs=HDD_DEVS, power_fn=None, smart_fn=None, hwmon_fn=None,
                 sources.add(src)
 
         if temp is not None:
-            cache[dev] = {"t": now, "val": temp, "src": src}
+            with _TEMP_LOCK:
+                cache[dev] = {"t": now, "val": temp, "src": src}
             out.append((dev, temp))
         elif cached_val is not None:
             # 读取失败：保留上一次有效温度，不因 TTL 到期把它抹掉。
@@ -210,14 +242,16 @@ def hdd_temps(devs=HDD_DEVS, power_fn=None, smart_fn=None, hwmon_fn=None,
         else:
             sources.add("none")
 
-    if "cached" in sources:
-        HDD_TEMP_LAST_SRC = "cached"
-    elif "smartctl" in sources:
-        HDD_TEMP_LAST_SRC = "smartctl"
-    elif "hwmon" in sources:
-        HDD_TEMP_LAST_SRC = "hwmon"
-    elif "asleep" in sources:
-        HDD_TEMP_LAST_SRC = "asleep"
-    else:
-        HDD_TEMP_LAST_SRC = "none"
+    # 多盘同框时优先报告最新鲜的来源：hwmon 实读 > SMART 实读 > 缓存 > 休眠。
+    with _TEMP_LOCK:
+        if "hwmon" in sources:
+            HDD_TEMP_LAST_SRC = "hwmon"
+        elif "smartctl" in sources:
+            HDD_TEMP_LAST_SRC = "smartctl"
+        elif "cached" in sources:
+            HDD_TEMP_LAST_SRC = "cached"
+        elif "asleep" in sources:
+            HDD_TEMP_LAST_SRC = "asleep"
+        else:
+            HDD_TEMP_LAST_SRC = "none"
     return out

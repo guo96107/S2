@@ -35,8 +35,6 @@ class PollSegmentRemovedTest(unittest.TestCase):
         self.assertIn("pollSec * 1000", self.js)
 
     def test_html_tags_balanced(self):
-        void = {"input", "br", "hr", "img", "meta", "link", "source", "area",
-                "base", "col", "embed", "param", "track", "wbr"}
         tracked = {"div", "main", "section", "nav", "aside", "header", "footer",
                    "article", "form", "table", "ul", "ol", "li", "span", "button",
                    "label", "select", "option", "textarea", "p"} | {"h%d" % i for i in range(1, 7)}
@@ -73,7 +71,7 @@ class PollSegmentRemovedTest(unittest.TestCase):
         self.assertIn('href="wocyber-compat.css?v=316"', self.html)
         self.assertNotIn('apple-design.css', self.html)
         self.assertIn('href="linear-design.css?v=349"', self.html)
-        self.assertIn('src="app.js?v=408"', self.html)
+        self.assertIn('src="app.js?v=412"', self.html)
 
 
 if __name__ == "__main__":

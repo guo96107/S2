@@ -57,7 +57,8 @@ APP_CONF_DIR = "/etc/s2hwctl"
 APP_BEEP_CONF = os.path.join(APP_CONF_DIR, "beep.conf")
 LED_OVERRIDE_CONF = os.path.join(APP_CONF_DIR, "led-override.conf")
 FAN_CONF = os.path.join(APP_CONF_DIR, "fan.conf")          # 曲线锚点：卡片与 CLI 的唯一写面
-FAN_STATUS = "/var/lib/s2hwctl/fan-status"                 # 守护进程每拍写的实时快照
+FAN_STATUS = "/run/s2hwctl/fan-status"                      # 守护进程每拍写的实时快照（tmpfs，避免磨损 eMMC）
+FAN_STATUS_LEGACY = "/var/lib/s2hwctl/fan-status"          # 旧版本落盘路径，兼容读取与降级
 APP_SCHED_CONF = "/etc/s2-power-schedule.conf"
 # 0.0.7.5：旧版本写进配置、但从未被任何代码读取的废弃键，保存时删除
 SCHED_LEGACY_KEYS = ("WEEKDAYS", "SKIP_DATES", "MAINTENANCE_UNTIL")
@@ -239,6 +240,16 @@ _STATE_CACHE = {}
 _STATE_REFRESHING = set()
 _STATE_LOCK = threading.Lock()
 _STATE_GEN = 0          # 代次：写操作 invalidate 后，在途的后台刷新结果作废
+_STATE_MAX_KEYS = 256   # 缓存键上限：服务模块/脚本长期增减时不让缓存无界增长
+
+
+def _prune_state_cache_locked():
+    """在 _STATE_LOCK 内调用：按时间淘汰最旧的键，保留热键。"""
+    extra = len(_STATE_CACHE) - _STATE_MAX_KEYS
+    if extra <= 0:
+        return
+    for key in sorted(_STATE_CACHE, key=lambda k: _STATE_CACHE[k][0])[:extra]:
+        _STATE_CACHE.pop(key, None)
 
 
 def _state_cached(key, fn):
@@ -259,7 +270,9 @@ def _state_cached(key, fn):
                                      daemon=True).start()
             return hit[1]
     val = fn()
-    _STATE_CACHE[key] = (now, val)
+    with _STATE_LOCK:
+        _STATE_CACHE[key] = (now, val)
+        _prune_state_cache_locked()
     return val
 
 
@@ -274,6 +287,7 @@ def _refresh_state(key, fn, gen):
         with _STATE_LOCK:
             if gen == _STATE_GEN:
                 _STATE_CACHE[key] = (time.monotonic(), val)
+                _prune_state_cache_locked()
     except Exception:  # noqa
         pass
     finally:
@@ -282,11 +296,27 @@ def _refresh_state(key, fn, gen):
 
 
 def invalidate_state_cache():
-    """写操作后清缓存并推进代次，让下一次状态采集同步读到真实结果。"""
+    """写操作后清缓存并推进代次，让下一次状态采集同步读到真实结果。
+
+    静态采集缓存里含用户可改的 led_override（灯光覆盖）；写操作后必须一并清掉，
+    否则改完灯光界面最多 60 秒仍显示旧值、甚至被旧值回写覆盖。_STATIC_COLLECT
+    定义在后面，这里运行时按名字取，不影响定义顺序。
+    """
     global _STATE_GEN
     with _STATE_LOCK:
         _STATE_GEN += 1
         _STATE_CACHE.clear()
+    static = globals().get("_STATIC_COLLECT")
+    if static is not None:
+        lock = globals().get("_STATIC_COLLECT_LOCK")
+        if lock is not None:
+            with lock:
+                static["t"] = 0.0
+                static["val"] = {}
+    led_list = globals().get("_LED_LIST")
+    if led_list is not None:
+        led_list["t"] = 0.0
+        led_list["val"] = None
 
 
 def is_root():
@@ -526,7 +556,16 @@ def service_active(name):
 
 
 # ---------------- LED ----------------
-def list_leds():
+# LED sysfs 每 2 秒被 collect_sensor/collect_status 各读一次：每个灯要 listdir
+# 加读 trigger/brightness/max_brightness 三个文件。前端当前并不消费 leds 字段，
+# 但为兼容旧调用保留该字段，用 5 秒短 TTL 缓存挡住高频 sysfs IO。5 秒略长于
+# daemon 的 4 秒写拍，既能跟上灯光变化，又避免每拍遍历。写操作经
+# invalidate_state_cache() 一并清掉，操作后立即读到新态。
+LED_LIST_TTL = 5.0
+_LED_LIST = {"t": 0.0, "val": None}
+
+
+def _list_leds_uncached():
     leds = []
     if not os.path.isdir(LED_DIR):
         return leds
@@ -540,6 +579,17 @@ def list_leds():
             "trigger": (re.findall(r"\[(.*?)\]", triggers) or ["none"])[0],
         })
     return leds
+
+
+def list_leds():
+    now = time.monotonic()
+    hit = _LED_LIST["val"]
+    if hit is not None and now - _LED_LIST["t"] < LED_LIST_TTL:
+        return [dict(x) for x in hit]
+    val = _list_leds_uncached()
+    _LED_LIST["t"] = now
+    _LED_LIST["val"] = val
+    return [dict(x) for x in val]
 
 
 # ---------------- 标准 sysfs 发现（不写死 GPIO / pwmchip / 网卡名） ----------------
@@ -730,6 +780,8 @@ def _temp_int(v):
 def read_fan_status():
     """守护写下的实时快照；守护没起来时用 sysfs 直读兜底，界面不至于一片 —。"""
     d = read_kv(FAN_STATUS)
+    if not d:
+        d = read_kv(FAN_STATUS_LEGACY)
     ct = cpu_temp()
     d_cpu = d.get("cpu_temp", "")
     d_hdd = d.get("hdd_max_temp", "")
@@ -996,6 +1048,7 @@ def sys_kernel():
 # 刻意不走 _state_cached：那个缓存会把旧值返回给差分，算出来永远是 0。
 _CPU_SAMPLE = {"t": 0.0, "total": 0, "idle": 0}
 _CPU_LAST = {"usage": None}
+_CPU_STATIC = {}           # 型号/核数：进程运行期间不变，避免每 2 秒重读 /proc/cpuinfo
 _CPU_LOCK = threading.Lock()
 # 间隔小于此值就不重算，避免多标签页并发轮询把分母压到 0 而出现假 100%。
 _CPU_MIN_GAP = 0.5
@@ -1023,7 +1076,7 @@ def _product_from_model(model):
     return re.sub(r"\bBoard\s+", "", s, flags=re.I).strip()
 
 
-def _cpu_model():
+def _cpu_model_uncached():
     """CPU 型号。x86 在 /proc/cpuinfo 有 model name；ARM 常常只有 Hardware
     或 Processor 这类泛化字段。最后才退回设备树 model —— 但那是整机型号，
     只能取其中的 SoC 代号，否则 CPU 行会出现一长串板卡名。"""
@@ -1047,7 +1100,13 @@ def _cpu_model():
     return _soc_from_model(model) or model
 
 
-def _cpu_cores():
+def _cpu_model():
+    if "model" not in _CPU_STATIC:
+        _CPU_STATIC["model"] = _cpu_model_uncached()
+    return _CPU_STATIC["model"]
+
+
+def _cpu_cores_uncached():
     """核心数。数 /proc/cpuinfo 的 processor 行；失败退回 os.cpu_count。"""
     try:
         with open("/proc/cpuinfo", "r", errors="replace") as f:
@@ -1060,6 +1119,12 @@ def _cpu_cores():
         return os.cpu_count() or 0
     except Exception:
         return 0
+
+
+def _cpu_cores():
+    if "cores" not in _CPU_STATIC:
+        _CPU_STATIC["cores"] = _cpu_cores_uncached()
+    return _CPU_STATIC["cores"]
 
 
 def _cpu_freq_mhz(kind="scaling_cur_freq"):
@@ -1370,17 +1435,26 @@ def host_model():
     return ""
 
 
-def collect_sensor():
-    """仅返回实时传感器数据——温度、转速、服务、网络链路、灯光覆盖。
-    不读配置文件、不扫脚本/补丁目录。供前端 2 秒轮询使用。
+# 静态/慢变字段：两个轮询端点每 2 秒都要发一次，但 /proc/cpuinfo、DMI、fnOS
+# 版本文件、设备树 model 与 LED_OVERRIDE_CONF 在进程运行期间基本不变。
+# 60 秒 TTL 只包住「静态基座」，温度/占用/IO/服务状态仍逐拍实采。
+_STATIC_COLLECT_TTL = 60.0
+_STATIC_COLLECT = {"t": 0.0, "val": {}}
+_STATIC_COLLECT_LOCK = threading.Lock()
 
-    0.0.7.29：这里也要带 cpu/gpu。前端 refresh() 每 2 秒拿本接口的数据去刷
-    系统信息卡，只给 status 带 cpu/gpu 的话，首帧正确、第二帧就因字段缺失
-    把整块隐藏了。采样状态是模块级共享的，两个接口交替调用不会算错。"""
-    fs = read_fan_status()
-    mp, mu, mt = mem_info()
-    io = io_rates()
-    return {
+
+def _static_collect_fields():
+    # 采集期间可能发生写操作触发 invalidate_state_cache()（清静态缓存 + 推进
+    # _STATE_GEN）。若用采集前的 now 把在途结果写回，会把旧 led_override 重新
+    # 塞进缓存并锁 60 秒。用代次校验：采集前后代次变化就丢弃本次结果，不写回。
+    gen_before = _STATE_GEN
+    now = time.monotonic()
+    with _STATIC_COLLECT_LOCK:
+        hit = _STATIC_COLLECT["val"]
+        if hit and now - _STATIC_COLLECT["t"] < _STATIC_COLLECT_TTL:
+            return dict(hit)
+    override = read_kv(LED_OVERRIDE_CONF)
+    val = {
         "root": is_root(),
         "uid": os.geteuid(),
         "app_version": app_version(),
@@ -1389,10 +1463,37 @@ def collect_sensor():
         "kernel": sys_kernel(),
         "sys_version": sys_version(),
         "boot_time": sys_boot_time(),
-        "cpu": cpu_info(),
         "host_model": host_model(),
         "port": os.environ.get("PORT", ""),
         "agent": os.environ.get("S2_AGENT_URL", ""),
+        "led_override": {
+            "power": override.get("POWER_LED", "restore"),
+            "sata": override.get("SATA_LED", "restore"),
+        },
+    }
+    with _STATIC_COLLECT_LOCK:
+        # 在锁内读代次：invalidate 先推进 _STATE_GEN 再拿本锁清缓存，
+        # 只要在它推进之后写回，这里就能发现并放弃，避免旧值回写。
+        if _STATE_GEN != gen_before:
+            return dict(val)
+        _STATIC_COLLECT["t"] = time.monotonic()
+        _STATIC_COLLECT["val"] = val
+    return dict(val)
+
+
+def collect_sensor():
+    """仅返回实时传感器数据——温度、转速、服务、网络链路、灯光覆盖。
+   不读配置文件、不扫脚本/补丁目录。供前端 2 秒轮询使用。
+
+    0.0.7.29：这里也要带 cpu/gpu。前端 refresh() 每 2 秒拿本接口的数据去刷
+    系统信息卡，只给 status 带 cpu/gpu 的话，首帧正确、第二帧就因字段缺失
+    把整块隐藏了。采样状态是模块级共享的，两个接口交替调用不会算错。"""
+    base = _static_collect_fields()
+    fs = read_fan_status()
+    mp, mu, mt = mem_info()
+    io = io_rates()
+    base.update({
+        "cpu": cpu_info(),
         "mem_pct": mp,
         "mem_used": mu,
         "mem_total": mt,
@@ -1417,16 +1518,10 @@ def collect_sensor():
         "services": {s: service_active(s) for s in HW_SERVICES},
         "net_link": net_link_info(),
         "uptime": uptime_secs(),
-        "led_override": {
-            "power": read_kv(LED_OVERRIDE_CONF).get("POWER_LED", "restore"),
-            "sata": read_kv(LED_OVERRIDE_CONF).get("SATA_LED", "restore"),
-        },
         "leds": list_leds(),
-        "conf": {"led_override": {
-            "power": read_kv(LED_OVERRIDE_CONF).get("POWER_LED", "restore"),
-            "sata": read_kv(LED_OVERRIDE_CONF).get("SATA_LED", "restore"),
-        }},
-    }
+        "conf": {"led_override": dict(base["led_override"])},
+    })
+    return base
 
 
 # ---------------- 应用自动升级（GitHub Releases） ----------------
@@ -1648,11 +1743,40 @@ def _update_download(asset, dest_dir):
     raise RuntimeError("下载失败")  # 不可达：循环内要么 return 要么 raise
 
 
+def _fpk_members_digest(t):
+    """除 manifest 外全部 FPK 成员的完整性摘要（与 s2hwctl/pkg_integrity.py 同算法）。"""
+    entries = []
+    for m in t.getmembers():
+        if m.name == "manifest":
+            continue
+        if m.isfile():
+            data = t.extractfile(m).read()
+            kind = "f"
+        elif m.isdir():
+            data = b""
+            kind = "d"
+        else:
+            data = b""
+            kind = "o"
+        entries.append((m.name, kind, data))
+    entries.sort(key=lambda x: x[0])
+    h = hashlib.sha256()
+    for name, kind, data in entries:
+        h.update(name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(kind.encode("ascii"))
+        h.update(b"\0")
+        h.update(hashlib.sha256(data).digest())
+    return h.hexdigest()
+
+
 def _verify_update_fpk(path, version):
     """校验升级包：结构完整、清单签名有效、载荷类型在白名单、版本与 checksum 一致。
 
     验签 fail-closed：内置公钥缺失/格式错、签名缺失/算法不对/验签失败、
     payload_type 不在白名单，任一条都直接拒绝升级。
+    manifest 带 pkg_checksum 时同时校验顶层文件完整性；旧版已签名包没有
+    该字段时保持兼容（字段受签名保护，无法被中途剥离）。
     """
     try:
         with tarfile.open(path, "r:gz") as t:
@@ -1662,6 +1786,7 @@ def _verify_update_fpk(path, version):
                     return False, "安装包缺少 %s" % req
             man = t.extractfile("manifest").read().decode("utf-8", errors="replace")
             app = t.extractfile("app.tgz").read()
+            pkg_digest = _fpk_members_digest(t)
     except Exception as e:  # noqa
         return False, "不是有效的 fpk 安装包（%s）" % e
     ok_sig, why_sig, fields = s2update_sig.verify_manifest_text(man)
@@ -1677,6 +1802,9 @@ def _verify_update_fpk(path, version):
         return False, "安装包 manifest 缺校验和"
     if c != hashlib.md5(app).hexdigest():
         return False, "安装包校验和不一致"
+    pcs = fields.get("pkg_checksum", "")
+    if pcs and pcs != pkg_digest:
+        return False, "升级包顶层文件校验不一致"
     return True, ""
 
 
@@ -1781,7 +1909,8 @@ def _update_wizard_env():
     不替换已安装应用（0.0.7.25 仍在）；带上向导变量（端口/访问口令/开机自启）
     再执行才会真正升级。文件含访问口令，权限 0600，安装命令结束后由包装脚本删除。
     """
-    etc = os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc")
+    etc = os.path.realpath(
+        os.environ.get("S2_ETC_DIR", "/var/apps/wocyber_S2/etc"))
     kv = read_kv(os.path.join(etc, "settings.conf"))
     port = str(kv.get("PORT", "")).strip()
     token = str(kv.get("ACCESS_TOKEN", "")).strip()
@@ -1983,9 +2112,13 @@ def _backup_for_upgrade(to_version=""):
             "system_files": system_items,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
-        with open(os.path.join(backup, "meta.json"), "w",
-                  encoding="utf-8", newline="\n") as f:
+        meta_path = os.path.join(backup, "meta.json")
+        with open(meta_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(meta, f, ensure_ascii=False, indent=2)
+        try:
+            os.chmod(meta_path, 0o600)
+        except OSError:
+            pass
         if not _copy_update_runner(backup):
             raise OSError("升级执行器缺失")
         return backup
@@ -2050,8 +2183,8 @@ def _read_update_result():
 def update_log_info(limit=4000):
     """解析安装日志与 install-result.json：尾部文本、退出码、回滚状态。"""
     info = {"log": "", "done": False, "install_rc": None, "start_rc": None,
-            "rolled_back": False, "rollback_msg": "", "error": "",
-            "result": {}}
+            "rolled_back": False, "rollback_running": False,
+            "rollback_msg": "", "error": "", "result": {}}
     try:
         with open(UPDATE_LOG, "r", encoding="utf-8", errors="replace") as f:
             data = f.read()
@@ -2075,6 +2208,7 @@ def update_log_info(limit=4000):
         if info["start_rc"] is None and res.get("start_rc") is not None:
             info["start_rc"] = res.get("start_rc")
         info["rolled_back"] = bool(res.get("rolled_back"))
+        info["rollback_running"] = bool(res.get("rollback_running"))
         info["rollback_msg"] = str(res.get("rollback_msg") or "")
         info["error"] = str(res.get("error") or "")
         if info["rolled_back"]:
@@ -2170,6 +2304,11 @@ def update_install():
             json.dump({"version": latest, "from_version": chk.get("current", ""),
                        "stage": unpacked, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
                       f, ensure_ascii=False, indent=2)
+        for p in (job_path, post_pending):
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
         with open(UPDATE_LOG, "w", encoding="utf-8") as lf:
             lf.write("$ %s\n" % " ".join(shlex.quote(str(x)) for x in cmd))
         launch = _update_launch(job_path, UPDATE_LOG, runner)
@@ -2188,23 +2327,16 @@ def update_install():
 
 
 def collect_status():
+    base = _static_collect_fields()
     fs = read_fan_status()
     mp, mu, mt = mem_info()
     io = io_rates()
-    st = {
-        "root": is_root(),
-        "uid": os.geteuid(),
-        "app_version": app_version(),
-        "hostname": sysfs_read("/proc/sys/kernel/hostname", ""),
-        "arch": sys_arch(),
-        "kernel": sys_kernel(),
-        "sys_version": sys_version(),
-        "boot_time": sys_boot_time(),
+    st = dict(base)
+    st.update({
         # CPU / 内存在 status 与 sensor 里都返回：前端两条轮询链路都会刷系统信息卡，
         # 只在其中一条带字段的话，另一条一到就会因缺字段把整块隐藏。
         # 占用率的采样状态是模块级共享的，交替调用不影响差分。
         "cpu": cpu_info(),
-        "host_model": host_model(),
         "mem_pct": mp,
         "mem_used": mu,
         "mem_total": mt,
@@ -2226,10 +2358,7 @@ def collect_status():
         "conf": {
             "beep": load_app_conf(APP_BEEP_CONF),
             "fan": read_fan_conf(),
-            "led_override": {
-                "power": read_kv(LED_OVERRIDE_CONF).get("POWER_LED", "restore"),
-                "sata": read_kv(LED_OVERRIDE_CONF).get("SATA_LED", "restore"),
-            },
+            "led_override": dict(base["led_override"]),
             "power_schedule": {
                 "enabled": read_kv(APP_SCHED_CONF).get("ENABLED", "0"),
                 "shutdown_time": read_kv(APP_SCHED_CONF).get("SHUTDOWN_TIME", ""),
@@ -2246,16 +2375,15 @@ def collect_status():
             "fan_hwmon": os.path.basename(fan_hwmon()),
             "thermal_cooling": fan_cooling_cdev(),
         },
-        "scripts": list_scripts(),
-        "patches": [patch_view(m) for m in scan_patch_modules()],
+        "scripts": _state_cached("list_scripts", list_scripts),
+        "patches": [patch_view(m) for m in
+                    _state_cached("patch_modules", scan_patch_modules)],
         "patch_warnings": PATCH_SCAN_WARNINGS,
         "heal_record": heal_record(),
-        "port": os.environ.get("PORT", ""),
-        "agent": os.environ.get("S2_AGENT_URL", ""),
         "net_link": net_link_info(),
         # 每项此刻是否等于系统原生默认：界面据此把「改过的项」标橙
         "native": native_flags(),
-    }
+    })
     return st
 
 

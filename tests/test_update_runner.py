@@ -5,7 +5,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tarfile
 import tempfile
@@ -34,8 +33,14 @@ class RunnerTests(unittest.TestCase):
         self.log = self.base / 'install.log'
         self.result = self.base / 'install-result.json'
         self.py = sys.executable
+        self._env = patch.dict(os.environ, {
+            'S2_UPDATE_ALLOWED_ROOTS': str(self.base),
+            'S2_UPDATE_TEST_CMDS': '1',
+        })
+        self._env.start()
 
     def tearDown(self):
+        self._env.stop()
         self.tmp.cleanup()
 
     def _job(self, cmd, start_cmd=None, **kw):
@@ -349,15 +354,45 @@ class RunnerTests(unittest.TestCase):
             [self.py, '-c', 'pass'], [self.py, '-c', 'pass'],
             backup_dir=str(backup), post_pending=str(pending),
             pkg_root=str(app_root), app_root=str(app_root))
+        status_calls = {'n': 0}
+
+        def fake_cli(self, args, timeout=30):
+            if args and args[0] == 'status':
+                status_calls['n'] += 1
+                # 首次启动校验返回未运行触发回滚；回滚后旧版应恢复为 running
+                return 'noinstall' if status_calls['n'] == 1 else 'running'
+            if args and args[0] == 'check':
+                return 'Installed'
+            return ''
+
         with patch.object(self.r.Runner, '_reload_systemd',
                           staticmethod(lambda: None)), \
-             patch.object(self.r.Runner, '_cli_out',
-                          lambda self, args, timeout=30: 'noinstall'):
+             patch.object(self.r.Runner, '_cli_out', fake_cli):
             res = self._run(job)
         self.assertFalse(res['ok'])
         self.assertEqual(res['start_rc'], 1)
         self.assertIn('应用启动失败', res['error'])
         self.assertTrue(res['rolled_back'], res)
+        self.assertTrue(res['rollback_running'])
+
+    def test_rollback_rc0_but_status_not_running_is_not_reported_as_success(self):
+        """回滚后 start 返回 0 但应用中心状态不是 running，不能误报已恢复。"""
+        _app_root, _etc, backup, _sys = self._make_backup()
+        job = self._job(
+            [self.py, '-c', 'import sys; sys.exit(1)'],
+            [self.py, '-c', 'pass'],
+            backup_dir=str(backup))
+        with patch.object(self.r.Runner, '_reload_systemd',
+                          staticmethod(lambda: None)), \
+             patch.object(self.r.Runner, '_cli_out',
+                          lambda self, args, timeout=30: 'noinstall'), \
+             patch.object(self.r.Runner, 'run_cmd',
+                          lambda self, cmd, timeout: (0, False)):
+            res = self._run(job)
+        self.assertFalse(res['ok'])
+        self.assertFalse(res['rolled_back'], res)
+        self.assertFalse(res['rollback_running'], res)
+        self.assertIn('校验失败', res['rollback_msg'])
 
     def test_restore_recreates_pkg_links_removed_by_uninstall(self):
         """卸载会删掉 /var/apps/<app> 的 etc/var/target 软链，回滚必须补回。"""
@@ -395,6 +430,137 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(os.path.realpath(pkg / 'var'), os.path.realpath(var_real))
         self.assertEqual(os.path.realpath(pkg / 'target'), os.path.realpath(content))
         self.assertTrue((pkg / 'etc' / 'settings.conf').is_file())
+
+    def test_job_rejects_arbitrary_command_outside_test_mode(self):
+        """生产模式只允许 appcenter-cli install-local/start，不接受任意命令。"""
+        job = self._job([self.py, '-c', 'print("pwn")'])
+        with patch.dict(os.environ, {'S2_UPDATE_TEST_CMDS': ''}):
+            res = self._run(job)
+        self.assertFalse(res['ok'])
+        self.assertIn('任务校验失败', res['error'])
+        self.assertIn('白名单', res['error'])
+        self.assertFalse(self.log.exists() and 'pwn' in self.log.read_text(encoding='utf-8'))
+
+    def test_job_accepts_production_install_local_command(self):
+        cli = '/usr/bin/appcenter-cli'
+        unpacked = self.base / 'updates' / 'unpacked'
+        unpacked.mkdir(parents=True)
+        env_file = self.base / 'updates' / 'wizard.env'
+        env_file.write_text('wizard_port=18899\n', encoding='utf-8')
+        job = self._job(
+            [cli, 'install-local', '-d', str(unpacked), '-e', str(env_file),
+             '-v', '1', '-a', 'yes'],
+            [cli, 'start', 'wocyber_S2'],
+            cli=cli)
+        job['result_path'] = str(self.base / 'updates' / 'install-result.json')
+        job['log_path'] = str(self.base / 'updates' / 'install.log')
+        r = self.r.Runner(job, str(self.base / 'updates' / 'update-job.json'))
+        with patch.dict(os.environ, {'S2_UPDATE_TEST_CMDS': ''}):
+            ok, why = r._validate_job()
+        self.assertTrue(ok, why)
+
+    def test_job_rejects_paths_outside_allowed_roots(self):
+        job = self._job([self.py, '-c', 'pass'])
+        job['app_root'] = str(self.base / '..' / 'outside')
+        r = self.r.Runner(job, str(self.base / 'job.json'))
+        ok, why = r._validate_job()
+        self.assertFalse(ok)
+        self.assertIn('不在允许目录', why)
+
+    def test_meta_rejects_unsafe_links_and_system_files(self):
+        meta = {
+            'app_root': str(self.base / 'app'),
+            'pkg_root': str(self.base / 'pkg'),
+            'etc_dir': str(self.base / 'etc'),
+            'pkg_links': {'../evil': str(self.base / 'x')},
+        }
+        r = self.r.Runner(self._job([]), str(self.base / 'job.json'))
+        ok, why = r._validate_meta(meta)
+        self.assertFalse(ok)
+        self.assertIn('软链名', why)
+        foreign = Path(self.base.anchor) / 'Windows' / 'win.ini'
+        meta = {
+            'app_root': str(self.base / 'app'),
+            'pkg_root': str(self.base / 'pkg'),
+            'etc_dir': str(self.base / 'etc'),
+            'system_files': [{'orig': str(foreign), 'rel': 'system/0'}],
+        }
+        ok, why = r._validate_meta(meta)
+        self.assertFalse(ok)
+        self.assertIn('白名单', why)
+
+    def test_invalid_job_cleans_token_env_and_pending(self):
+        """任务被篡改导致校验失败时，含口令的 wizard.env 与收尾标记不能残留。"""
+        env = self.base / 'wizard.env'
+        env.write_text('wizard_port=18899\n', encoding='utf-8')
+        pending = self.base / 'post-pending.json'
+        pending.write_text('{}', encoding='utf-8')
+        job = self._job([self.py, '-c', 'pass'],
+                        env_path=str(env), post_pending=str(pending))
+        job['app_root'] = str(self.base / '..' / 'outside')  # 越界路径触发校验失败
+        res = self._run(job)
+        self.assertFalse(res['ok'])
+        self.assertIn('校验失败', res['error'])
+        self.assertFalse(env.exists(), '口令文件应被清理')
+        self.assertFalse(pending.exists(), '收尾标记应被清理')
+
+    def test_invalid_job_does_not_delete_files_outside_allowed_roots(self):
+        """F-006：校验失败分支不得借「清理」之名删除允许根外的任意文件。"""
+        with tempfile.TemporaryDirectory() as outside_dir:
+            outside = Path(outside_dir)
+            victim_env = outside / 'wizard.env'
+            victim_env.write_text('secret', encoding='utf-8')
+            victim_pending = outside / 'post-pending.json'
+            victim_pending.write_text('{}', encoding='utf-8')
+            job = self._job([self.py, '-c', 'pass'],
+                            env_path=str(victim_env), post_pending=str(victim_pending))
+            job['app_root'] = str(self.base / '..' / 'outside')  # 触发校验失败
+            res = self._run(job)
+            self.assertFalse(res['ok'])
+            self.assertIn('校验失败', res['error'])
+            self.assertTrue(victim_env.exists(), '越界 env_path 不得被删除')
+            self.assertTrue(victim_pending.exists(), '越界 post_pending 不得被删除')
+
+    def test_invalid_job_does_not_write_outside_allowed_roots(self):
+        """F-006：log_path/result_path 越界时须回退到 job_path 同目录，不得写任意路径。"""
+        with tempfile.TemporaryDirectory() as outside_dir:
+            outside = Path(outside_dir)
+            victim_log = outside / 'install.log'
+            victim_result = outside / 'install-result.json'
+            job = self._job([self.py, '-c', 'pass'],
+                            log_path=str(victim_log), result_path=str(victim_result))
+            job['app_root'] = str(self.base / '..' / 'outside')  # 触发校验失败
+            res = self._run(job)
+            self.assertFalse(res['ok'])
+            self.assertFalse(victim_log.exists(), '越界 log_path 不得被写入')
+            self.assertFalse(victim_result.exists(), '越界 result_path 不得被写入')
+            self.assertTrue((self.base / 'install-result.json').is_file(),
+                            '结果应回退写到 job_path 同目录')
+
+    def test_empty_cli_rejects_arbitrary_appcenter_cli_path(self):
+        """F-001：cli 为空时，cmd[0] 仍须为可信 appcenter-cli，任意同名二进制被拒。"""
+        evil = self.base / 'evil' / 'appcenter-cli'
+        evil.parent.mkdir(parents=True, exist_ok=True)
+        evil.write_text('#!/bin/sh\n', encoding='utf-8')
+        unpacked = self.base / 'updates' / 'unpacked'
+        unpacked.mkdir(parents=True, exist_ok=True)
+        env_file = self.base / 'updates' / 'wizard.env'
+        env_file.write_text('wizard_port=18899\n', encoding='utf-8')
+        job = self._job(
+            [str(evil), 'install-local', '-d', str(unpacked),
+             '-e', str(env_file), '-v', '1', '-a', 'yes'], cli='')
+        r = self.r.Runner(job, str(self.base / 'updates' / 'update-job.json'))
+        with patch.dict(os.environ, {'S2_UPDATE_TEST_CMDS': ''}):
+            ok, why = r._validate_job()
+        self.assertFalse(ok, 'cli 为空时任意路径的 appcenter-cli 必须被拒绝')
+        self.assertIn('路径', why)
+
+    def test_verify_rolled_back_rejects_empty_version(self):
+        """F-008：回滚期望版本为空时不得空跑通过。"""
+        r = self.r.Runner(self._job([]), str(self.base / 'job.json'))
+        ok, why = r._verify_rolled_back('')
+        self.assertFalse(ok)
+        self.assertIn('版本', why)
 
     def test_run_job_handles_runner_exception(self):
         job_path = self.base / 'bad-job.json'

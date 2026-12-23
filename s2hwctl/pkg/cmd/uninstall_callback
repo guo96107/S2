@@ -13,6 +13,37 @@ DEST="${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}"
 LOG=/var/log/s2hwctl-deploy.log
 say() { echo "[uninstall] $*" | tee -a "$LOG" 2>/dev/null || echo "[uninstall] $*"; }
 
+# 删除目录前的安全校验：必须是绝对路径、无相对段、非系统根，且属于本应用
+# （或本应用固定的模块状态目录）。防止 TRIM_PKGVAR / TRIM_DATA_SHARE_PATHS
+# 异常时 rm -rf 误删系统或用户其他数据。
+safe_rm_dir() {
+    local p="${1:-}" label="${2:-$1}"
+    [ -n "$p" ] || return 0
+    case "$p" in
+        /*) ;;
+        *) say "拒绝删除非绝对路径：$label"; return 0 ;;
+    esac
+    case "/$p/" in
+        */../*|*/./*) say "拒绝删除含相对段的路径：$label"; return 0 ;;
+    esac
+    local rp
+    rp="$(readlink -f -- "$p" 2>/dev/null || echo "$p")"
+    rp="${rp%/}"
+    [ -n "$rp" ] || return 0
+    case "$rp" in
+        /|/var|/etc|/usr|/home|/root|/boot|/vol[0-9]|/vol[0-9]/@appdata|/vol[0-9]/@appconf|/vol[0-9]/@appshare)
+            say "拒绝删除系统/根目录：$label"; return 0 ;;
+    esac
+    case "$rp" in
+        */"$APP_NAME"|*/"$APP_NAME"/*|*/"$APP_NAME"-*|/var/lib/s2-modules) ;;
+        *)
+            say "拒绝删除与本应用无关的路径：$label"
+            return 0 ;;
+    esac
+    [ -e "$rp" ] || return 0
+    rm -rf -- "$rp" 2>/dev/null
+}
+
 # 0.0.7.9：从 unit 文件目录缓存单元名；卸载无需调用 systemctl list-unit-files，
 # daemon 与两个电源 unit 合并停用，减少卸载时的 D-Bus 往返。
 _UNIT_LIST=""
@@ -222,7 +253,10 @@ SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
 SHARE_DIR="${SHARE_DIR%%:*}"
 SHARE_DIR="${SHARE_DIR%/}"
 EXT_SCRIPTS_LIST=""
-[ -n "$SHARE_DIR" ] && EXT_SCRIPTS_LIST="${SHARE_DIR}-scripts"
+# TRIM_DATA_SHARE_PATHS 给的就是最终目录本身（如 /vol1/@appshare/wocyber_S2-scripts），
+# 与 install/upgrade 的 EXT_SCRIPTS 同口径；旧版误拼的 -scripts 仍顺带清理。
+[ -n "$SHARE_DIR" ] && EXT_SCRIPTS_LIST="$SHARE_DIR
+${SHARE_DIR}-scripts"
 EXT_SCRIPTS_LIST="$EXT_SCRIPTS_LIST
 /vol1/@appshare/${APP_NAME}-scripts
 /vol1/@appshare/${APP_NAME}/scripts
@@ -251,14 +285,14 @@ else
 fi
 
 if [ "${wizard_data_action:-keep}" = "delete" ]; then
-    rm -rf "${VAR_DIR}" 2>/dev/null
+    safe_rm_dir "${VAR_DIR}" "应用数据目录"
     # 模块三态库（已装 / 待安装区）跟着应用数据走
-    rm -rf "${S2_MOD_STATE:-/var/lib/s2-modules}" 2>/dev/null
-    # 共享目录可能是一串冒号分隔的路径：逐个删
+    safe_rm_dir "${S2_MOD_STATE:-/var/lib/s2-modules}" "模块状态目录"
+    # 共享目录可能是一串冒号分隔的路径：逐个校验后删除
     S2_OLD_IFS="$IFS"
     IFS=':'
     for sp in ${TRIM_DATA_SHARE_PATHS:-}; do
-        [ -n "$sp" ] && rm -rf "$sp" 2>/dev/null
+        [ -n "$sp" ] && safe_rm_dir "$sp" "共享目录"
     done
     IFS="$S2_OLD_IFS"
 

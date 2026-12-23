@@ -49,6 +49,24 @@ class TemperatureFallbackTests(unittest.TestCase):
         self.assertEqual(status["fan_source"], "smartctl")
         self.assertEqual(status["disks"], "sda=41")
 
+    def test_falls_back_to_legacy_snapshot_path(self):
+        """新快照在 /run（tmpfs），旧版守护写的 /var/lib 路径仍应兼容读取。"""
+        calls = []
+
+        def fake_read_kv(path):
+            calls.append(path)
+            if path == self.hwctl.FAN_STATUS:
+                return {}
+            return {"cpu_temp": "55", "hdd_max_temp": "38",
+                    "hdd_source": "hwmon", "disks": "sda=38"}
+
+        with mock.patch.object(self.hwctl, "read_kv", side_effect=fake_read_kv):
+            status = self.hwctl.read_fan_status()
+        self.assertEqual(calls[:2], [self.hwctl.FAN_STATUS, self.hwctl.FAN_STATUS_LEGACY])
+        self.assertEqual(status["cpu_temp"], 55)
+        self.assertEqual(status["hdd_max_temp"], 38)
+        self.assertEqual(status["disks"], "sda=38")
+
 
 if __name__ == "__main__":
     unittest.main()

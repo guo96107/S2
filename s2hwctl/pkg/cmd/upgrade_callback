@@ -81,7 +81,7 @@ done
 chmod +x "$S"/*.sh 2>/dev/null
 
 # ---- 硬件守护 ----
-mkdir -p /etc/s2hwctl /var/lib/s2hwctl
+mkdir -p /etc/s2hwctl /var/lib/s2hwctl /run/s2hwctl
 # 0.0.6.8：和 install_callback 同口径 —— 内容没变就不重写、不改 mtime，
 # 后面据此跳过 daemon-reload / restart，同版本覆盖升级不再白等 systemd 两拍。
 DAEMON_CHANGED=0

@@ -121,6 +121,9 @@ appcenter-cli start s2hwctl
 - **root 模式**（默认声明 `"run-as": "root"`）：直接写 sysfs / conf、重启服务。
   第三方 root 应用只能在应用中心「手动安装」，不能上架应用商店 —— 自用无影响。
 - **应用用户模式**：页面只读。把 `app/agent/s2hw-agent.py` 以 root 部署为服务后，
+  代理启动时在 `/run/s2hwctl/agent.token` 生成随机鉴权令牌（仅 root 与 `wocyber_S2`
+  组可读），控制台请求自动携带 `X-S2-Agent-Token`；只接受 `POST /hw` 且请求体上限
+  256KB。令牌文件无法写入时代理拒绝启动。
   页面会把 `{op, params}` 转发到 `http://127.0.0.1:8899` 代为执行：
 
 ```bash
@@ -149,7 +152,7 @@ systemctl daemon-reload && systemctl enable --now s2hw-agent
 | `s2hw-daemon.py` + unit | `/usr/local/bin/s2hw-daemon`、`/etc/systemd/system/s2hw-daemon.service` |
 | `s2-power-schedule.sh` | `/usr/local/sbin`（生成 `s2-power-shutdown.timer` / `s2-power-wake.service`） |
 | 只读诊断脚本 | `${TRIM_PKGVAR}/scripts`（`00-硬件自检.sh`、`10-收集诊断信息.sh`、`_common.sh`） |
-| 配置 | `/etc/s2hwctl/fan.conf`、`led-override.conf`、`beep.conf`；运行时快照 `/var/lib/s2hwctl/fan-status` |
+| 配置 | `/etc/s2hwctl/fan.conf`、`led-override.conf`、`beep.conf`；运行时快照 `/run/s2hwctl/fan-status` |
 | 卡片 | `/usr/local/share/s2-cards/fan-curve` |
 | 兼容模块 | 只铺到外置脚本区，由用户自己装；落点仍是 `/etc/s2hwctl/patches.d/<id>/` |
 

@@ -6,6 +6,7 @@ W = Path(__file__).parent
 if str(W) not in sys.path:
     sys.path.insert(0, str(W))
 import sign_update  # noqa: E402  清单 ed25519 签名（checksum 更新后重签）
+import pkg_integrity  # noqa: E402  顶层成员完整性摘要（manifest 内 pkg_checksum）
 SRC = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
 NOW = int(time.time())
@@ -22,6 +23,7 @@ APP_DROP = {
 APP_ADD = {
     n: W / "app" / n for n in (
         "agent/hw_temp.py",
+        "server/login_desktop.html",
         "server/ed25519.py",
         "server/s2update_sig.py",
         "server/s2update_runner.py",
@@ -161,16 +163,40 @@ new_app = gz(rebuild(app_tgz, {k: v.read_bytes() for k, v in APP_REPL.items()},
 md5 = hashlib.md5(new_app).hexdigest()
 
 manifest = re.sub(r"(?m)^checksum=.*$", f"checksum={md5}", manifest)
+# 顶层成员完整性：除 manifest 外全部成员（含 cmd/、wizard/、config/、ui/）的摘要。
+# 先按最终成员集合计算（manifest 不参与），写入 manifest 后再重签。
+manifest = re.sub(r"(?m)^pkg_checksum=.*\n?", "", manifest).rstrip("\n") + "\n"
+pkg = {k: v.read_bytes() for k, v in PKG_REPL.items() if k != "manifest"}
+pkg["app.tgz"] = new_app
+pkg_entries = []
+with tarfile.open(fileobj=io.BytesIO(outer), mode="r:*") as t:
+    for m in t.getmembers():
+        if m.name == "manifest":
+            continue
+        if m.name in pkg:
+            data = pkg[m.name]
+            kind = "f"
+        elif m.isfile():
+            data = t.extractfile(m).read()
+            kind = "f"
+        elif m.isdir():
+            data = b""
+            kind = "d"
+        else:
+            data = b""
+            kind = "o"
+        pkg_entries.append((m.name, kind, data))
+pkg_digest = pkg_integrity.members_digest(pkg_entries)
+manifest = manifest + "pkg_checksum=%s\n" % pkg_digest
 PKG_REPL["manifest"].write_bytes(manifest.encode("utf-8"))
-# 签名覆盖 manifest 全部字段（含 checksum），必须在 checksum 改写之后重签，
-# 否则包里仍是旧 checksum 的签名，设备侧验签必失败。
+# 签名覆盖 manifest 全部字段（含 checksum 与 pkg_checksum），必须在改写之后重签，
+# 否则包里仍是旧摘要的签名，设备侧验签必失败。
 sign_update.sign_file(str(PKG_REPL["manifest"]))
 
-pkg = {k: v.read_bytes() for k, v in PKG_REPL.items()}
-pkg["app.tgz"] = new_app
+pkg["manifest"] = PKG_REPL["manifest"].read_bytes()
 OUT.write_bytes(gz(rebuild(outer, pkg)))
 # Keep the working-tree app.tgz in sync with the release. Several tests read
 # s2hwctl/pkg/app.tgz directly; without this they silently guard the old build.
 (W / "pkg" / "app.tgz").write_bytes(new_app)
-print(f"app.tgz md5={md5}  size={len(new_app)}")
+print(f"app.tgz md5={md5}  pkg_checksum={pkg_digest}  size={len(new_app)}")
 print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")

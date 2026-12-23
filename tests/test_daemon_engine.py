@@ -1,9 +1,7 @@
 """P2-4：daemon 与镜像内嵌温控引擎协同探测（避免双写 governor）。"""
 import importlib.util
 from pathlib import Path
-import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 

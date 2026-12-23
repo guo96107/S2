@@ -29,6 +29,7 @@ class SharedHddTempTests(unittest.TestCase):
         self.m.HDD_TEMP_LAST_SRC = "none"
         self.m.HDD_POWER_STATES.clear()
         self.m._IO_LAST.clear()
+        self.m._POWER_CACHE.clear()
 
     def test_standby_drive_uses_cache_without_any_probe(self):
         cache = {"sda": {"t": 1, "val": 44.0, "src": "hwmon"}}
@@ -159,6 +160,41 @@ class SharedHddTempTests(unittest.TestCase):
         self.assertEqual(temp, 41.0)
         self.assertEqual(run.call_args.args[0],
                          ["/usr/sbin/smartctl", "-n", "standby", "-A", "/dev/sda"])
+
+    def test_smartctl_accepts_190_and_220_attributes(self):
+        for attr, name in (("190", "Airflow_Temperature_Cel"),
+                           ("220", "Temperature_Celsius")):
+            out = "%s %s 0x0022 045 040 000 Old_age Always - 45\n" % (attr, name)
+            run = mock.Mock(return_value=mock.Mock(stdout=out))
+            with mock.patch.object(self.m.os.path, "exists", return_value=True):
+                self.assertEqual(self.m.smartctl_hdd_temp("sda", run=run), 45.0)
+
+    def test_disk_power_result_is_cached_for_real_invocations(self):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(stdout="drive state is:  standby\n")
+
+        with mock.patch.object(self.m.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(self.m.disk_power("sda", now=100), "standby")
+            self.assertEqual(self.m.disk_power("sda", now=105), "standby")
+            self.assertEqual(self.m.disk_power("sda", now=120), "standby")
+        self.assertEqual(len(calls), 2, "12 秒内的 ATA 状态应命中缓存")
+
+    def test_multi_disk_source_priority_prefers_fresh_hwmon(self):
+        cache = {"sdb": {"t": 10, "val": 40.0, "src": "smartctl"}}
+        with mock.patch.object(self.m, "disk_power", return_value="active"):
+            temps = self.m.hdd_temps(
+                devs=("sda", "sdb"),
+                power_fn=self.m.disk_power,
+                smart_fn=mock.Mock(return_value=None),
+                hwmon_fn=lambda dev: 46.0 if dev == "sda" else None,
+                io_fn=lambda dev: True,
+                exists_fn=lambda p: p in ("/dev/sda", "/dev/sdb"),
+                now=1000, cache=cache)
+        self.assertEqual(len(temps), 2)
+        self.assertEqual(self.m.HDD_TEMP_LAST_SRC, "hwmon")
 
     def test_drivetemp_uses_block_mapping_not_hwmon_number(self):
         hw = "/sys/class/hwmon/hwmon0"

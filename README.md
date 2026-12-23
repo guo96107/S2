@@ -2,7 +2,7 @@
 
 飞牛 fnOS 硬件控制台（`wocyber_S2`），适配 arm 平台、fnOS ≥ 0.9.0，默认端口 18899。
 
-当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.81）。
+当前源码版本以 `s2hwctl/pkg/manifest` 为准（0.0.7.84）。
 
 ![S2 3D 登录页](docs/screenshot-login-3d.png)
 
@@ -17,7 +17,29 @@
 
 手机端按 UA 分流成纯密码页，不加载 3D 模型；密码显隐用「显示 / 隐藏」文字按钮，输入口令后点「进入控制台」或按回车提交（不再自动登录），登录成功后卡片淡出再跳转。未登录手机访问 `/` 直接返回密码页，首屏资源等密码框渲染后的空闲时段再预取。
 
-## 本次更新（0.0.7.81）
+## 本次更新（0.0.7.84）
+
+- 灯光卡片状态说明条配色统一：硬盘灯「休眠」档不再使用中性灰（`.state.neutral`），与电源灯绿灯等正常状态统一走默认主题蓝，两张卡片并排时不再一蓝一灰；「关灯 / 交回系统 / 灯灭」等中性状态仍保持灰色
+- 同步前端资源版本 `app.js?v=412`
+- 注：本次发布同时包含 0.0.7.82、0.0.7.83 的全部改动（线上上一版为 0.0.7.81）
+
+## 上一版（0.0.7.83）
+
+- 守护进程的硬盘电源查询改走共享 12 秒缓存：`s2hw-daemon.py` 的 `disk_power()` 旧写法把 `run=subprocess.run` 传给 `hw_temp.disk_power()`，而共享模块用「`run` 是否为 `None`」区分真跑与测试注入，传了就按注入路径跳过 `_POWER_CACHE`，于是灯态判断每拍（`TICK=4`）都 fork 一次 `hdparm -C`。去掉这个实参后回到 `POWER_CACHE_TTL=12` 的缓存，一天从 21600 次降到 7200 次
+- 语义代价：盘转 standby 后 `SATA_LED=orange` 的灯变橙最多晚 12 秒（之前是下一拍即变）；`SHUTDOWN_FLAG`、`system_stopping()` 那条 15 秒缓存不受影响
+- 新增 `tests/test_daemon_disk_power_cache.py`（4 项）：TTL 内只 fork 一次、standby/sleeping/unknown 解析、空设备不 fork、源码不得再传 `run=subprocess.run` 回归守卫
+- 真机（[IP已脱敏]，RK3568/aarch64）0.0.7.82 → 0.0.7.83 实测：`hdparm -C /dev/sda` 相邻间隔 12.0 秒（旧逻辑在 0.0.7.82 上 40 秒 12 次、约 21600 次/天），`systemctl is-system-running` 仍是 16 秒节拍（60 秒 4 次）；120 秒窗口 child CPU 500ms → 170~190ms（两轮），self CPU 1520ms → 1280~1330ms。测量边界与逐项口径见 `docs/PERF_REVIEW_0.0.7.83.md`
+
+## 上一版（0.0.7.82）
+
+- 守护进程关机探测加 15 秒缓存：主循环每拍（`TICK=4`）调 `system_stopping()`，旧实现每次都 fork 一个 `systemctl is-system-running`（一天 21600 次）；改为结果缓存 15 秒后一天 5400 次，主循环被 spawn 阻塞的时间从约 213 秒/天降到约 54 秒/天（x86 实测 `systemctl` 单次 9.87ms）。关机钩子写的 `SHUTDOWN_FLAG` 仍每拍直查、不受缓存影响，systemd 状态感知延迟上限 15 秒
+- 新增 `tests/test_daemon_shutdown_probe.py`（9 项）：标记命中不 fork、四种 systemd 输出解析、`OSError` 不抛、窗口内复用、60 拍只 fork 15 次、过期后采信新结论、开机 1 秒首次必查、`TICK ≤ TTL ≤ 30`
+- 发布包命名固定为 `S2-hwctl-<版本>-arm.fpk`，不再生成 `S2控制台-<版本>-<摘要>.fpk` 中文名副本（更新器与 GitHub Release 资产都按前者找），改动摘要仍写入 manifest 的 `changelog`
+- 性能复核结论与测量边界见 `docs/PERF_REVIEW_0.0.7.82.md`：前端每拍 JS 约 1.2ms（`drawChart`）、采集一轮约 2.1~2.3ms，其余候选收益在毫秒级，未改
+- 真机（[IP已脱敏]，RK3568/aarch64）实测：`systemctl is-system-running` 单次 25.68ms wall / 16.05ms CPU，装 0.0.7.82 后出现间隔精确 16.0 秒、60 秒 4 次（旧逻辑同口径为 30 次/120 秒），折算每天少阻塞约 415 秒、少烧约 349 秒 CPU；120 秒窗口 child CPU 750ms → 500ms
+- 真机上的另一个已知成本（这次没改）：`SATA_LED=orange` 且盘处于 standby 时，`_pwm_loop()` 用 100Hz 软件 PWM 把绿灯压成半亮，占 3.43% 单核；本机所有 gpio-leds 的 `max_brightness=1`，没有硬件调光可替代，属视觉设计取舍
+
+## 上一版（0.0.7.81）
 
 - 修复升级后应用被卸载却装不回来：升级目录（`unpacked`、`wizard.env`、`install-result.json`、`post-pending.json`）与升级备份改用数据卷真实路径，`install-local` 卸载删除 `/var/apps/<app>` 软链后仍能读到向导文件并写回结果
 - 升级执行器不再只信 `appcenter-cli` 退出码（实测安装失败、未安装启动都返回 0）：安装后核对版本与 `check` 状态，启动后核对 `status=running`，不符即按失败处理并回滚
@@ -206,10 +228,13 @@ docs/             README 配图
 `app/` 是要装的东西，`pkg/cmd/` 决定怎么装怎么卸，`pkg/wizard/` 决定问用户什么。
 发布链路：改 `app/` → 跑 `tests/` → `auto_pack.py` 打包 → 上传 GitHub Release。
 
+打包产物命名固定为 `releases/S2-hwctl-<版本>-arm.fpk`（纯 ASCII，例：`S2-hwctl-0.0.7.84-arm.fpk`）。
+0.0.7.82 起不再生成 `S2控制台-<版本>-<摘要>.fpk` 那份中文名副本：更新器与 GitHub Release 资产都按 `S2-hwctl-<版本>-arm.fpk` 这个名字找，留两份只会分不清哪份是发布版；`--message` 的摘要仍然写进 `pkg/manifest` 的 `changelog`。
+
 ## 开发
 
 ```bash
-python s2hwctl/auto_pack.py --message "本次改动摘要"   # 改完自动打包
+python s2hwctl/auto_pack.py --message "本次改动摘要"   # 改完自动打包，产出 releases/S2-hwctl-<版本>-arm.fpk
 python -m unittest discover tests                      # 离线回归
 python tools/preview_server.py                         # 本地预览（18899）
 ```
