@@ -20,6 +20,11 @@ TasksMax=64
 # 只读标准 sysfs + 写自己的 conf；不需要任何特权、不需要 chattr
 NoNewPrivileges=yes
 ProtectSystem=full
+# 0.0.7.86：/run 是 tmpfs，设备重启后 /run/s2hwctl 不存在；ReadWritePaths 指向
+# 不存在的路径会让 systemd 建命名空间直接失败（226/NAMESPACE，每 3 秒重启循环，
+# 页面一直显示「启动中」）。交给 systemd 在启动前建好目录，别再依赖安装回调。
+RuntimeDirectory=s2hwctl
+RuntimeDirectoryMode=0755
 ReadWritePaths=/etc/s2hwctl /run/s2hwctl /var/lib/s2hwctl /var/log
 ProtectHome=yes
 PrivateTmp=yes

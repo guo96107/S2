@@ -265,6 +265,9 @@ start_process() {
     rm -f "$HANDOFF_FLAG" 2>/dev/null
     if [ -d /run/systemd/system ]; then
         take_over_ledset
+        # 0.0.7.86：/run 为 tmpfs，重启后目录会消失；旧版 unit 的 ReadWritePaths
+        # 指向它时 systemd 会 226/NAMESPACE 拒绝启动，启动前先兜底建目录。
+        mkdir -p /run/s2hwctl 2>/dev/null || true
         systemctl start s2hw-daemon >/dev/null 2>&1 || true
     fi
     arm_schedule
